@@ -157,3 +157,29 @@ $id = $order->get_id();
 $order->delete( false );
 check( 'trashed', array( 'trash', array( 'ready' => 2, 'made_to_order' => 5 ) ), array( reload_order( $id )->get_status(), Stock::get_free_quantities( reload_product( $item ) ) ) );
 check( 'as WooCommerce counts it', -5, wc_get_held_stock_quantity( reload_product( $item ) ) );
+
+// A hold reads past other checkouts by locking what it reads. Everything after it reads without locks.
+$item    = bucket_product( 1, 5 );
+$order   = create_order( array( array( $item, 2 ) ), 'pending' );
+$locking = static fn( string $sql ): int => substr_count( $sql, 'LOCK IN SHARE MODE' );
+$holds   = array();
+add_filter( 'query', $watch = static function ( $sql ) use ( &$holds, $locking ) {
+	if ( str_contains( $sql, 'INSERT INTO' ) && str_contains( $sql, 'wc_reserved_stock' ) ) {
+		$holds[] = $locking( $sql );
+	}
+	return $sql;
+} );
+wc_reserve_stock_for_order( $order );
+remove_filter( 'query', $watch );
+check( 'the hold locks both counts and the other holds', array( 3 ), $holds );
+$reads = array();
+add_filter( 'query', $watch = static function ( $sql ) use ( &$reads, $locking ) {
+	if ( str_contains( $sql, 'wc_reserved_stock' ) ) {
+		$reads[] = $locking( $sql );
+	}
+	return $sql;
+} );
+check( 'held', 2 - 5, (int) wc_get_held_stock_quantity( reload_product( $item ) ) ); // Less the units that can be made.
+wc_get_held_stock_quantity( reload_product( $item ), $order->get_id() );
+remove_filter( 'query', $watch );
+check( 'reads after it lock nothing', array( 0, 0 ), $reads );

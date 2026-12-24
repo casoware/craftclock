@@ -40,7 +40,8 @@ final class Stock {
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
 
 		// Cart and checkout limits.
-		add_filter( 'woocommerce_order_hold_stock_minutes', array( __CLASS__, 'remember_holding_order' ), 20, 2 );
+		add_filter( 'woocommerce_order_hold_stock_minutes', array( __CLASS__, 'remember_holding_order' ), PHP_INT_MAX, 2 );
+		add_action( 'woocommerce_order_note_added', array( __CLASS__, 'forget_holding_order' ) );
 		add_filter( 'woocommerce_query_for_reserved_stock', array( __CLASS__, 'count_made_to_order_units' ), 20, 3 );
 		add_filter( 'woocommerce_quantity_input_max', array( __CLASS__, 'max_quantity' ), 20, 2 );
 		add_filter( 'woocommerce_cart_product_not_enough_stock_message', array( __CLASS__, 'not_enough_message' ), 20, 2 );
@@ -547,9 +548,16 @@ final class Stock {
 	 * @return int
 	 */
 	public static function remember_holding_order( $minutes, $order ) {
-		self::$holding_order_id = $order->get_id();
+		self::$holding_order_id = $minutes ? $order->get_id() : 0;
 		self::forget_cart_allocation();
 		return $minutes;
+	}
+
+	/**
+	 * WooCommerce ends a hold with a note on the order.
+	 */
+	public static function forget_holding_order(): void {
+		self::$holding_order_id = 0;
 	}
 
 	/**
