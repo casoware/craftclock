@@ -11,6 +11,10 @@
 	padding: 2px 6px;
 }
 
+.cwcc-badge span {
+	white-space: nowrap;
+}
+
 .cwcc-badge-ready {
 	background: #e3f0d3;
 	color: #3f5c12;
@@ -159,10 +163,102 @@
 
 /* A count that the chosen mode does not use. */
 #cwcc_bulk_availability input:disabled {
-	visibility: hidden;
+	display: none;
+}
+
+#cwcc_bulk_availability td small {
+	color: #646970;
+	display: block;
+}
+
+/* A number that means something else since the mode was changed. */
+#woocommerce-product-data .cwcc-stock-check {
+	color: #8a5a00;
+	font-weight: 600;
+}
+
+#woocommerce-product-data .form-field .cwcc-stock-help,
+#woocommerce-product-data .form-field .cwcc-stock-check {
+	clear: both;
+	display: block;
+	margin: 0;
+	padding: 4px 0 0;
 }
 
 #cwcc_bulk_availability .cwcc-changed {
 	border-color: #2271b1;
 	box-shadow: inset 3px 0 0 #2271b1;
+}
+
+/* On a phone the columns do not fit, and a number without its heading says nothing: one block for each variation. */
+@media (max-width: 782px) {
+	#cwcc_bulk_availability table,
+	#cwcc_bulk_availability thead,
+	#cwcc_bulk_availability tbody {
+		display: block;
+	}
+
+	#cwcc_bulk_availability thead {
+		position: static;
+	}
+
+	#cwcc_bulk_availability thead tr:first-child th:not(.cwcc-check) {
+		display: none;
+	}
+
+	#cwcc_bulk_availability tr {
+		align-items: center;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 14px;
+		padding: 8px;
+	}
+
+	#cwcc_bulk_availability tbody tr + tr {
+		border-top: 1px solid #dcdcde;
+	}
+
+	#cwcc_bulk_availability .cwcc-fill {
+		background: #f6f7f7;
+	}
+
+	#cwcc_bulk_availability th,
+	#cwcc_bulk_availability td,
+	#cwcc_bulk_availability tbody tr + tr td {
+		border: 0;
+		padding: 0;
+	}
+
+	#cwcc_bulk_availability .cwcc-check {
+		width: auto;
+	}
+
+	#cwcc_bulk_availability th.cwcc-check::after {
+		content: attr(data-label);
+		margin-left: 14px;
+	}
+
+	#cwcc_bulk_availability td small {
+		display: inline;
+		margin-left: 4px;
+	}
+
+	#cwcc_bulk_availability td:nth-child(3),
+	#cwcc_bulk_availability .cwcc-shoppers-see {
+		flex: 1 0 100%;
+	}
+
+	#cwcc_bulk_availability select {
+		max-width: none;
+	}
+
+	#cwcc_bulk_availability td[data-label]::before {
+		content: attr(data-label) ": ";
+		font-weight: 600;
+	}
+
+	#cwcc_bulk_availability .cwcc-empty,
+	#cwcc_bulk_availability .cwcc-fill td:first-child {
+		display: none;
+	}
 }
