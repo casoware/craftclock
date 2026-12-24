@@ -41,7 +41,8 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
     "availability": "buckets",
     "made_to_order_quantity": 5,
     "state": "ready_to_ship",
-    "warning": null
+    "warning": null,
+    "waiting_customers": null
   }
 }
 ```
@@ -83,7 +84,7 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 ```
 
 - Send only what changes. Values you leave out stay as they are.
-- `state` and `warning` are ignored on write, so you can send back a value you read.
+- `state`, `warning` and `waiting_customers` are ignored on write, so you can send back a value you read.
 - Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
 - An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
 - Send `made_to_order_quantity` as a number only for an item that is `buckets`, or becomes so in the same request. `null` changes nothing, so you can send back what you read.
@@ -93,8 +94,27 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 - On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
 - Counts are absolute values. A sale between your read and your write is overwritten. Write them after a stock count, right after a fresh read, and not on a timer. When you know how many units came or went, [adjust](#adjust) the counts instead.
 
-!!! warning "Back-in-stock mails"
-    Raising either count of a sold-out item changes its `stock_status` to `instock`, also when you only added made-to-order units. Other plugins act on that change, for example with back-in-stock mails to customers. [More about this](availability.md#things-to-check).
+## Waiting customers
+
+A plugin that tells customers when a sold-out item is back can be [connected to CraftClock](availability.md#customers-who-are-waiting). Then:
+
+| Field in `casoware_craftclock` | Meaning |
+|---|---|
+| `waiting_customers` | Read only. How many customers wait to hear that they can buy the item. `null` when no plugin counts them. |
+| `tell_waiting_customers` | Only in a request, and it counts for that request only. `true`: tell them, if the item can be bought. `false`: do not tell them; they stay on the list. |
+
+If you leave out `tell_waiting_customers`, they are told when `stock_status` changes from `outofstock` to `instock`, also when you only added made-to-order units, and not otherwise.
+
+To let a person decide, write with `false` first and ask if `waiting_customers` in the response is above 0. After a yes, send `true` on its own:
+
+```json
+{ "casoware_craftclock": { "tell_waiting_customers": true } }
+```
+
+[Adjustments](#adjust) have both fields, too.
+
+- A plugin that is not connected cannot be held back: it acts on every change to `instock`.
+- Requests with the login of a browser instead of an API key count as made by a merchant. Without `tell_waiting_customers` nobody is told, and the admin asks that user afterwards.
 
 ## Adjust
 
@@ -129,6 +149,7 @@ Three units were built. They are on the shelf now and can no longer be made:
       "made_to_order_quantity": 2,
       "state": "ready_to_ship",
       "stock_status": "instock",
+      "waiting_customers": null,
       "repeated": false
     }
   ]
@@ -142,6 +163,7 @@ Three units were built. They are on the shelf now and can no longer be made:
 | `made_to_order_quantity` | The same for units that can be made. Only for `buckets` items. |
 | `request_id` | Required. Your own ID for this change: 1 to 100 letters, digits and `-` `_` `.` `:`. Upper and lower case are different. |
 | `allow_negative` | `true` lets `stock_quantity` go below 0. The made-to-order count never does. |
+| `tell_waiting_customers` | `true` or `false`, for customers who [wait for the item](#waiting-customers) |
 
 - At least one of the two numbers must be other than 0. A request can have up to 100 adjustments.
 - Each adjustment is applied completely or not at all. One that fails does not stop the others.
@@ -155,7 +177,8 @@ Three units were built. They are on the shelf now and can no longer be made:
 If you get no answer, or an answer you cannot use, send the same adjustment with the same `request_id`. It never changes the counts twice, also when both requests arrive at the same moment.
 
 - A repeat gets the first answer with `"repeated": true`. Its counts are those after the first request, not today's.
-- The same `request_id` with another item, number or `allow_negative` is an error, and nothing changes.
+- The same `request_id` with another item, number, `allow_negative` or `tell_waiting_customers` is an error, and nothing changes.
+- A repeat never tells waiting customers again.
 - An adjustment that was refused does not use up its `request_id`.
 - The store remembers a `request_id` for 30 days. After that it counts as new.
 
@@ -196,6 +219,7 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 - an `availability` other than the four values;
 - a `made_to_order_quantity` that is negative or a fraction;
 - a number as `made_to_order_quantity` for an item that is not `buckets` and does not become so in the request;
+- a `tell_waiting_customers` that is not `true` or `false`;
 - `buckets`, or a `made_to_order_quantity`, on a variable product itself. Set them on its variations;
 - `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;
 - any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `state` follows the tag, because [only that is used](availability.md#with-an-older-woocommerce).

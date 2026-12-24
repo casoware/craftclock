@@ -22,3 +22,40 @@ add_filter(
 	'woocommerce_add_cart_item_data',
 	static fn( array $data ): array => isset( $_REQUEST['engraving'] ) ? $data + array( 'engraving' => sanitize_text_field( wp_unslash( $_REQUEST['engraving'] ) ) ) : $data
 );
+
+/*
+ * A plugin that keeps customers who wait for an item, as documented for Waiting_Customers. Only while a case uses it.
+ * It counts in options and writes down whom it told, and why: a change of stock status, or the plugin's action.
+ */
+function cwcc_test_waiting_customers(): void {
+	static $is_active = false;
+	if ( $is_active ) {
+		return;
+	}
+	$is_active = true;
+
+	$read = static fn( int $id ): int => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT option_value FROM {$GLOBALS['wpdb']->options} WHERE option_name = %s", "cwcc_test_waiting_$id" ) );
+	$tell = static function ( int $id, string $why ) use ( $read ): void {
+		if ( $read( $id ) ) {
+			$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->options, array( 'option_value' => 0 ), array( 'option_name' => "cwcc_test_waiting_$id" ) );
+			file_put_contents( WP_CONTENT_DIR . '/uploads/told.log', "$id $why\n", FILE_APPEND );
+		}
+	};
+	add_filter( 'cwcc_waiting_customers', static fn( $count, $id ) => $count + $read( $id ), 10, 2 );
+	add_action( 'cwcc_tell_waiting_customers', static fn( $id ) => $tell( $id, 'action' ) );
+	foreach ( array( 'product', 'variation' ) as $type ) {
+		add_action(
+			"woocommerce_{$type}_set_stock_status",
+			static function ( $id, $status ) use ( $tell ): void {
+				if ( 'instock' === $status && apply_filters( 'cwcc_may_tell_waiting_customers', true, $id ) ) {
+					$tell( $id, 'status' );
+				}
+			},
+			999,
+			2
+		);
+	}
+}
+if ( get_option( 'cwcc_test_integration' ) ) {
+	cwcc_test_waiting_customers();
+}

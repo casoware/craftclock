@@ -64,7 +64,7 @@ An order with only in-stock items takes units from stock. Once the order needs a
 
 = Can other plugins send back-in-stock mails when I only add made-to-order units? =
 
-Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. Check the mail text of such a plugin or pause it before you add made-to-order units.
+Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. If the plugin is connected to CraftClock, you are asked with every save whether the waiting customers are told. If not, check its mail text or pause it before you add made-to-order units. The documentation shows developers how to connect one.
 
 = What happens to those items if the plugin is turned off? =
 

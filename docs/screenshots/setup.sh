@@ -22,6 +22,14 @@ add_filter( 'pre_wp_mail', static function ( $sent, $mail ) {
 }, 10, 2 );
 PHP
 
+# Stand in for a plugin that keeps customers who wait for an item.
+cat > wp-content/mu-plugins/demo-waiting-customers.php <<'PHP'
+<?php
+add_filter( 'cwcc_waiting_customers', static function ( $count, $id ) {
+	return $count + ( array( 'CABLE-3m' => 14, 'CABLE-5m' => 3 )[ get_post_meta( $id, '_sku', true ) ] ?? 0 );
+}, 10, 2 );
+PHP
+
 wp option update woocommerce_coming_soon no
 wp option update woocommerce_onboarding_profile '{"skipped":true}' --format=json
 wp option update woocommerce_show_marketplace_suggestions no

@@ -262,3 +262,57 @@
 		display: none;
 	}
 }
+
+/* Question about waiting customers, before saving. */
+.cwcc-dialog {
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+	box-sizing: border-box;
+	color: #1d2327;
+	max-width: 520px;
+	padding: 20px 24px;
+	width: calc(100% - 32px);
+}
+
+.cwcc-dialog::backdrop {
+	background: rgba(0, 0, 0, 0.5);
+}
+
+.cwcc-dialog h2 {
+	font-size: 18px;
+	line-height: 1.4;
+	margin: 0 0 12px;
+	outline: none;
+}
+
+.cwcc-dialog p,
+.cwcc-dialog li {
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.cwcc-dialog ul,
+.cwcc-questions {
+	max-height: 40vh;
+	overflow-y: auto;
+}
+
+.cwcc-dialog ul {
+	list-style: disc;
+	margin: 12px 0;
+	padding-left: 20px;
+}
+
+.cwcc-dialog-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+@media (max-width: 600px) {
+	.cwcc-dialog-buttons {
+		flex-direction: column;
+	}
+}

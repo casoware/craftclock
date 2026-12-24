@@ -18,7 +18,7 @@ final class Adjustments {
 	private const MAX_UNITS = 1000000000;
 	private const KEEP_DAYS = 30;
 
-	private const FIELDS = array( 'id', 'stock_quantity', 'made_to_order_quantity', 'request_id', 'allow_negative' );
+	private const FIELDS = array( 'id', 'stock_quantity', 'made_to_order_quantity', 'request_id', 'allow_negative', 'tell_waiting_customers' );
 
 	/** Database errors in this request before the current step. */
 	private static int $errors = 0;
@@ -87,6 +87,8 @@ final class Adjustments {
 								'made_to_order_quantity' => $field( array( 'integer', 'null' ), __( 'The same for units that can be made to order, only for items whose availability is "buckets".', 'casoware-craftclock' ) ),
 								'request_id'             => $field( 'string', __( 'Your own ID for this change: 1 to 100 letters, digits and - _ . : characters. The same ID never changes stock twice.', 'casoware-craftclock' ) ),
 								'allow_negative'         => $field( 'boolean', __( 'Let stock_quantity go below 0.', 'casoware-craftclock' ), array( 'default' => false ) ),
+								'tell_waiting_customers' => $field( 'boolean', __( 'Request: true tells the customers who wait for the item, if it can be bought, false does not. Left out, they are told when the item goes from sold out to available.', 'casoware-craftclock' ) ),
+								'waiting_customers'      => $field( array( 'integer', 'null' ), __( 'How many customers wait to hear that they can buy the item. Null when no other plugin counts them.', 'casoware-craftclock' ), array( 'readonly' => true ) ),
 								'state'                  => $field( 'string', __( 'What a shopper who buys the item on its own gets now.', 'casoware-craftclock' ), array( 'readonly' => true ) ),
 								'stock_status'           => $field( 'string', __( 'WooCommerce stock status.', 'casoware-craftclock' ), array( 'readonly' => true ) ),
 								'repeated'               => $field( 'boolean', __( 'Whether this ID was applied before. The rest is the first answer then.', 'casoware-craftclock' ), array( 'readonly' => true ) ),
@@ -156,6 +158,7 @@ final class Adjustments {
 			'made_to_order'  => (int) ( $values['made_to_order_quantity'] ?? 0 ),
 			'allow_negative' => rest_sanitize_boolean( $values['allow_negative'] ?? false ),
 			'request_id'     => $values['request_id'],
+			'tell'           => isset( $values['tell_waiting_customers'] ) ? rest_sanitize_boolean( $values['tell_waiting_customers'] ) : null,
 		);
 
 		self::expect_answers();
@@ -226,6 +229,9 @@ final class Adjustments {
 		if ( array_key_exists( 'allow_negative', $values ) && ! rest_is_boolean( $values['allow_negative'] ) ) {
 			return __( 'allow_negative must be true or false.', 'casoware-craftclock' );
 		}
+		if ( array_key_exists( 'tell_waiting_customers', $values ) && ! rest_is_boolean( $values['tell_waiting_customers'] ) ) {
+			return __( 'tell_waiting_customers must be true or false.', 'casoware-craftclock' );
+		}
 		return '';
 	}
 
@@ -243,7 +249,7 @@ final class Adjustments {
 			return new \WP_Error( 'casoware_craftclock_request_id_used', __( 'This request_id was used for another adjustment. Nothing was changed.', 'casoware-craftclock' ), array( 'status' => 409 ) );
 		}
 		// The first call can have ended between the change and its answer.
-		$result = null === $record->result ? Stock::locked( array( $change['id'] ), static fn() => self::finish( $change ) ) : json_decode( $record->result, true );
+		$result = null === $record->result ? Stock::locked( array( $change['id'] ), static fn() => self::finish( $change ) ) : json_decode( $record->result, true ) + array( 'waiting_customers' => null );
 		return is_wp_error( $result ) ? $result : array_merge( $result, array( 'repeated' => true ) );
 	}
 
@@ -278,6 +284,7 @@ final class Adjustments {
 		if ( ! self::is_enough( $change, $units ) ) {
 			return self::not_enough( $product, $units );
 		}
+		Waiting_Customers::remember( $product );
 		if ( self::apply( $change ) ) {
 			$result = self::finish( $change, $product );
 			return is_wp_error( $result ) ? $result : array_merge( $result, array( 'repeated' => false ) );
@@ -384,6 +391,7 @@ final class Adjustments {
 			'made_to_order_quantity' => null,
 			'state'                  => 'out_of_stock',
 			'stock_status'           => 'outofstock',
+			'waiting_customers'      => null,
 		);
 		if ( $product ) {
 			$product->read_meta_data( true );
@@ -394,7 +402,9 @@ final class Adjustments {
 		}
 		if ( $product ) {
 			try {
+				Waiting_Customers::set_answer( $product, $change['tell'] );
 				self::announce( $change, $product );
+				Waiting_Customers::follow_answer( $change['id'] );
 			} catch ( \Throwable $error ) {
 				// Another plugin failed. The units are counted, and the client has to know that.
 				wc_get_logger()->error( $error->getMessage(), array( 'source' => 'casoware-craftclock' ) );
@@ -406,6 +416,7 @@ final class Adjustments {
 					'made_to_order_quantity' => null === Rest::get_quantity( $product ) ? null : $units['made_to_order'],
 					'state'                  => Stock::get_state( $product ),
 					'stock_status'           => $product->get_stock_status(),
+					'waiting_customers'      => Waiting_Customers::count( $change['id'] ),
 				)
 			);
 		}
@@ -430,10 +441,12 @@ final class Adjustments {
 	}
 
 	/**
-	 * An adjustment as text, to tell a repeat from another one with the same ID.
+	 * An adjustment as text, to tell a repeat from another one with the same ID. The answer about waiting customers belongs
+	 * to it. Without one the text stays as earlier versions stored it.
 	 */
 	private static function describe( array $change ): string {
-		return implode( ' ', array( $change['id'], $change['ready'], $change['made_to_order'], (int) $change['allow_negative'] ) );
+		return implode( ' ', array( $change['id'], $change['ready'], $change['made_to_order'], (int) $change['allow_negative'] ) ) .
+			( null === $change['tell'] ? '' : ( $change['tell'] ? ' tell' : ' quiet' ) );
 	}
 
 	private static function invalid( string $message ): \WP_Error {

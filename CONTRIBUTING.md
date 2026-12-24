@@ -17,12 +17,14 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `includes/class-admin.php` | Product editor fields, bulk table, badges, per-line counts on the order screen |
 | `includes/class-rest.php` | The `casoware_craftclock` REST field |
 | `includes/class-adjustments.php` | The REST route for relative stock changes, and the table of their request IDs |
+| `includes/class-waiting-customers.php` | Asks the merchant whether customers who wait for an item are told; the hooks for plugins that keep them |
 | `includes/class-product-page.php` | Loads the product page script |
 | `includes/class-sellable-simple.php`, `class-sellable-variation.php` | Product classes that let the classic cart sell from both counts |
 | `includes/class-updater.php` | WordPress update data from this repository's latest GitHub release |
 | `assets/js/blocks.js`, `assets/css/blocks.css` | The notice in the Cart and Checkout blocks |
 | `assets/js/product.js` | Product page text that follows the chosen quantity |
 | `assets/js/admin.js`, `assets/css/admin.css` | Product editor and admin badges |
+| `assets/js/waiting-customers.js` | The question before saving. Loaded only when customers wait. |
 | `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
 | `bin/build-zip.sh` | Builds the installable zip |
 | `tests/` | Disposable test store in Docker and its test cases |
@@ -49,7 +51,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 
 - PHP 8.3 is the minimum: no syntax or functions from later versions. Declare parameter and return types, except for parameters that WooCommerce or other plugins may pass differently; check those at runtime.
 - PHP lives in the `Casoware\CraftClock` namespace: `Some_Class` is `includes/class-some-class.php`, loaded on first use. WooCommerce and WordPress classes need a leading backslash. Classes are final with static methods, and hooks are registered in `init()`. Every file starts with the `ABSPATH` guard. WordPress coding style, tabs.
-- The scripts ship as written, in ES5 syntax. `blocks.js` uses the `window.wp` / `window.wc` globals; a new global dependency also goes into `assets/js/blocks.asset.php`. `admin.js` needs jQuery, `product.js` needs nothing.
+- The scripts ship as written, in ES5 syntax. `blocks.js` uses the `window.wp` / `window.wc` globals; a new global dependency also goes into `assets/js/blocks.asset.php`. `admin.js` and `waiting-customers.js` need jQuery, `product.js` needs nothing.
 - Global names start with `cwcc_` (functions, hooks, options, transients, shortcode), `cwcc-` (script and style handles, CSS classes, element ids), `CWCC_` (constants) or `_cwcc_` (private meta).
 
 ### WooCommerce
@@ -78,6 +80,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
+- No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 
 ## Names that must not change
@@ -91,7 +94,9 @@ Existing sites store or depend on these:
 | Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
 | Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` |
-| REST field | `casoware_craftclock` |
+| Meta for an open question | `_cwcc_waiting_question` |
+| Hooks for other plugins | `cwcc_waiting_customers`, `cwcc_may_tell_waiting_customers`, `cwcc_tell_waiting_customers`, including their arguments |
+| REST field | `casoware_craftclock`, including its fields |
 | REST route | `wc-casoware-craftclock/v1/adjustments`, including its fields. WooCommerce accepts API keys only for namespaces that start with `wc-`. |
 | Database table | `cwcc_adjustments` |
 | REST error codes | `casoware_craftclock_invalid`, `casoware_craftclock_not_enough`, `casoware_craftclock_request_id_used`, `casoware_craftclock_not_found`, `casoware_craftclock_not_saved`, `casoware_craftclock_storage` |

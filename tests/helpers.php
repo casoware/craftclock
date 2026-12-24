@@ -31,6 +31,7 @@ function supports_modes(): bool {
 /** Plugin settings back to the seeded baseline and no captured mail. Runs before each case. */
 function reset_store(): void {
 	update_option( 'cwcc_settings', array( 'lead_time' => '2-3 Weeks' ) );
+	delete_option( 'cwcc_test_integration' );
 	reset_mail();
 }
 
@@ -205,4 +206,20 @@ function without_plugin( string $php ): string {
 			'return'       => true,
 		)
 	);
+}
+
+/** Let a number of customers wait for an item. The plugin in mu-plugin.php keeps them, for the rest of the case. */
+function set_waiting( WC_Product $product, int $count ): void {
+	update_option( 'cwcc_test_integration', 'yes' );
+	wp_cache_flush(); // A request may have changed the number.
+	update_option( "cwcc_test_waiting_{$product->get_id()}", $count );
+	cwcc_test_waiting_customers();
+}
+
+/** Whom that plugin told since the last call: "product ID, why" in order. "status" is a change of stock status. */
+function told(): array {
+	$file = WP_CONTENT_DIR . '/uploads/told.log';
+	$told = is_file( $file ) ? file( $file, FILE_IGNORE_NEW_LINES ) : array();
+	file_put_contents( $file, '' );
+	return $told;
 }

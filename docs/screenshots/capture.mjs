@@ -201,6 +201,18 @@ await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
 await admin.mouse.move(0, 0);
 await shoot(admin, 'bulk-availability', [productData], 8);
+
+// More units for 3 m and 5 m, which customers wait for. The question is cancelled, so nothing is saved.
+await admin.setViewportSize({ width: 1280, height: 900 });
+await admin.locator('.cwcc-row').nth(2).locator('[data-field="stock"]').fill('6');
+await admin.locator('.cwcc-row').nth(3).locator('[data-field="stock"]').fill('12');
+await admin.click('#publish');
+const question = admin.locator('.cwcc-dialog');
+await question.waitFor();
+await admin.mouse.move(0, 0);
+await shoot(admin, 'waiting-customers', [question], 24);
+await question.getByRole('button', { name: 'Cancel' }).click();
+admin.once('dialog', (leave) => leave.accept());
 await admin.setViewportSize({ width: 1280, height: 2600 });
 
 // Product page, before and after the quantity passes what is in stock.

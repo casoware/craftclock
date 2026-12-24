@@ -27,6 +27,7 @@ final class Rest {
 		foreach ( array( 'product', 'product_variation' ) as $type ) {
 			add_filter( "woocommerce_rest_prepare_{$type}_object", array( __CLASS__, 'add_to_response' ), 10, 2 );
 			add_filter( "woocommerce_rest_pre_insert_{$type}_object", array( __CLASS__, 'set_from_request' ), 10, 2 );
+			add_action( "woocommerce_rest_insert_{$type}_object", array( __CLASS__, 'tell_waiting_customers' ) );
 		}
 	}
 
@@ -70,6 +71,18 @@ final class Rest {
 							'context'     => array( 'view', 'edit' ),
 							'readonly'    => true,
 						),
+						'waiting_customers'      => array(
+							'description' => __( 'How many customers wait to hear that they can buy the item. Null when no other plugin counts them.', 'casoware-craftclock' ),
+							'type'        => array( 'integer', 'null' ),
+							'context'     => array( 'view', 'edit' ),
+							'readonly'    => true,
+						),
+						// No context, so it is not part of a response.
+						'tell_waiting_customers' => array(
+							'description' => __( 'Only in a request. true: tell the waiting customers, if the item can be bought. false: do not. Left out: they are told when the item goes from sold out to available.', 'casoware-craftclock' ),
+							'type'        => 'boolean',
+							'context'     => array(),
+						),
 					),
 					// Batch requests skip argument validation, so set_from_request() validates for every route.
 					'arg_options' => array(
@@ -100,6 +113,7 @@ final class Rest {
 				'made_to_order_quantity' => self::get_quantity( $product ),
 				'state'                  => Stock::get_state( $product ),
 				'warning'                => self::get_warning( $product ),
+				'waiting_customers'      => Waiting_Customers::count( $product->get_id() ),
 			);
 		}
 
@@ -157,7 +171,19 @@ final class Rest {
 		) {
 			return self::error( __( 'manage_stock must stay true while availability is buckets, because sales would not be counted without it. To turn it off, set availability to another value in the same request.', 'casoware-craftclock' ) );
 		}
+		if ( $result instanceof \WC_Product && $result->get_id() ) {
+			Waiting_Customers::set_answer( $result, isset( $request[ self::FIELD ]['tell_waiting_customers'] ) ? rest_sanitize_boolean( $request[ self::FIELD ]['tell_waiting_customers'] ) : null );
+		}
 		return $result;
+	}
+
+	/**
+	 * After the item is saved and before the response is made.
+	 *
+	 * @param \WC_Product $product Product or variation.
+	 */
+	public static function tell_waiting_customers( $product ): void {
+		Waiting_Customers::follow_answer( $product->get_id() );
 	}
 
 	/**
@@ -183,10 +209,14 @@ final class Rest {
 			return self::error( __( 'casoware_craftclock must be an object.', 'casoware-craftclock' ) );
 		}
 
-		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'state', 'warning' ) );
+		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'state', 'warning', 'waiting_customers', 'tell_waiting_customers' ) );
 		if ( $unknown ) {
 			/* translators: %s: field name */
 			return self::error( sprintf( __( 'Unknown field: %s.', 'casoware-craftclock' ), reset( $unknown ) ) );
+		}
+
+		if ( array_key_exists( 'tell_waiting_customers', $value ) && ! rest_is_boolean( $value['tell_waiting_customers'] ) ) {
+			return self::error( __( 'tell_waiting_customers must be true or false.', 'casoware-craftclock' ) );
 		}
 
 		$mode     = null;

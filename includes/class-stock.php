@@ -561,12 +561,16 @@ final class Stock {
 				self::MODE_META
 			)
 		);
-		foreach ( $ids as $id ) {
-			$product = wc_get_product( $id );
-			if ( $product && self::has_bucket_mode( $product ) ) {
-				$product->save();
+		Waiting_Customers::hold_back(
+			static function () use ( $ids ): void {
+				foreach ( $ids as $id ) {
+					$product = wc_get_product( $id );
+					if ( $product && self::has_bucket_mode( $product ) ) {
+						$product->save();
+					}
+				}
 			}
-		}
+		);
 	}
 
 	/**
@@ -710,7 +714,7 @@ final class Stock {
 	/**
 	 * Whether an item that does not sell from two counts is made to order.
 	 */
-	private static function is_made_to_order( \WC_Product $product ): bool {
+	public static function is_made_to_order( \WC_Product $product ): bool {
 		$mode = self::get_mode( $product );
 		if ( 'buckets' === $mode ) {
 			// Not counted and not sold, see refuse_uncounted(). The store can still put it on an order, and a unit that may

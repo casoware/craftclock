@@ -1,0 +1,128 @@
+<?php
+/** REST: how many customers wait, and an API client's answer, for products, variations and adjustments. */
+defined( 'ABSPATH' ) || exit;
+require_once dirname( __DIR__ ) . '/rest.php';
+
+use Casoware\CraftClock\Adjustments;
+
+$key     = api_key( 'administrator' );
+$product = static function ( int $waiting = 12, int $stock = 0 ): WC_Product {
+	$product = simple_product( array( 'manage_stock' => true, 'stock_quantity' => $stock ) );
+	set_waiting( $product, $waiting );
+	return $product;
+};
+$put     = static function ( WC_Product $item, array $data ) use ( $key ): array {
+	$route = $item->is_type( 'variation' ) ? "products/{$item->get_parent_id()}/variations/{$item->get_id()}" : "products/{$item->get_id()}";
+	return rest_api( $key, 'PUT', $route, $data );
+};
+$field   = static fn( array $response ): mixed => $response['json']['casoware_craftclock'] ?? $response;
+$tell    = static fn( mixed $answer ): array => array( 'casoware_craftclock' => array( 'tell_waiting_customers' => $answer ) );
+
+// Without a plugin that counts.
+$item = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 0 ) );
+$read = $field( rest_api( $key, 'GET', "products/{$item->get_id()}" ) );
+check( 'no integration: null', array( true, null ), array( array_key_exists( 'waiting_customers', $read ), $read['waiting_customers'] ?? null ) );
+check( 'no integration: an answer does no harm', 200, $put( $item, $tell( true ) )['status'] );
+
+// Products and variations.
+list( , $all ) = variable_product( array(), array( '1 m', '2 m' ), array( 'manage_stock' => true, 'stock_quantity' => 0 ) );
+$new_variation = static function () {
+	$one = variable_product( array(), array( '1 m', '2 m' ), array( 'manage_stock' => true, 'stock_quantity' => 0 ) )[1][0];
+	set_waiting( $one, 12 );
+	return $one;
+};
+told();
+foreach ( array( 'product' => $product, 'variation' => $new_variation ) as $type => $create ) {
+	$item = $create();
+	$id   = $item->get_id();
+	$done = $put( $item, array( 'stock_quantity' => 3 ) );
+	check( "$type, left out: told with the stock status", array( array( "$id status" ), 0 ), array( told(), $field( $done )['waiting_customers'] ) );
+	set_waiting( $item, 12 );
+	$put( $item, array( 'stock_quantity' => 5 ) );
+	check( "$type, left out: more units tell nobody", array(), told() );
+	$done = $put( $item, array( 'stock_quantity' => 6 ) + $tell( true ) );
+	check( "$type, true: told without a new stock status", array( array( "$id action" ), 0, false ), array( told(), $field( $done )['waiting_customers'], array_key_exists( 'tell_waiting_customers', $field( $done ) ) ) );
+
+	$item = $create();
+	$id   = $item->get_id();
+	$done = $put( $item, array( 'stock_quantity' => 3 ) + $tell( false ) );
+	check( "$type, false: nobody told, and the count to ask with", array( array(), 12, 'instock' ), array( told(), $field( $done )['waiting_customers'], $done['json']['stock_status'] ) );
+	$done = $put( $item, $tell( true ) );
+	check( "$type, then true alone: told", array( array( "$id action" ), 0 ), array( told(), $field( $done )['waiting_customers'] ) );
+	$put( $item, $tell( true ) );
+	check( "$type, true again: nobody waits", array(), told() );
+
+	$item = $create();
+	$put( $item, array( 'stock_quantity' => 3 ) + $tell( true ) );
+	check( "$type, true: told once", array( $item->get_id() . ' status' ), told() );
+	$item = $create();
+	$put( $item, $tell( true ) );
+	check( "$type, true while sold out: nobody told", array(), told() );
+}
+$item = $product();
+check( 'an answer has to be boolean', array( 400, array(), 0 ), array( $put( $item, array( 'stock_quantity' => 3 ) + $tell( 'maybe' ) )['status'], told(), (int) reload_product( $item )->get_stock_quantity() ) );
+$read = rest_api( $key, 'GET', "products/{$item->get_id()}" )['json'];
+$done = $put( $item, array( 'casoware_craftclock' => $read['casoware_craftclock'] ) );
+check( 'a client may send back what it read', array( 200, 12 ), array( $done['status'], $field( $done )['waiting_customers'] ) );
+$done = rest_api( $key, 'POST', 'products', array( 'name' => 'New', 'regular_price' => '5', 'casoware_craftclock' => array( 'tell_waiting_customers' => true ) ) );
+check( 'a new product', array( 201, 0, array() ), array( $done['status'], $field( $done )['waiting_customers'], told() ) );
+
+// Batch: one answer for each item, none for the last.
+$items = array( $product(), $product(), $product() );
+rest_api( $key, 'POST', 'products/batch', array( 'update' => array( array( 'id' => $items[0]->get_id(), 'stock_quantity' => 1 ) + $tell( true ), array( 'id' => $items[1]->get_id(), 'stock_quantity' => 1 ) + $tell( false ), array( 'id' => $items[2]->get_id(), 'stock_quantity' => 1 ) ) ) );
+check( 'batch', array( $items[0]->get_id() . ' status', $items[2]->get_id() . ' status' ), told() );
+
+// Orders by an API client tell as always.
+$item = $product( 0, 2 );
+$made = create_order( array( array( $item, 2 ) ) );
+set_waiting( $item, 3 );
+rest_api( $key, 'PUT', "orders/{$made->get_id()}", array( 'status' => 'cancelled' ) );
+check( 'cancelled order', array( $item->get_id() . ' status' ), told() );
+
+/* ---- Adjustments ---- */
+$prefix = 'wait-' . wp_rand();
+$count  = 0;
+$adjust = static function ( WC_Product $item, array $values ) use ( $key, $prefix, &$count ): array {
+	$done = rest_api( $key, 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( $values + array( 'id' => $item->get_id(), 'request_id' => $prefix . '-' . ++$count ) ) ) );
+	return $done['json']['adjustments'][0] ?? $done;
+};
+$stored = static fn( string $id ): array => (array) $GLOBALS['wpdb']->get_row( $GLOBALS['wpdb']->prepare( "SELECT * FROM {$GLOBALS['wpdb']->prefix}cwcc_adjustments WHERE request_id = %s", $id ), ARRAY_A );
+$new    = static function (): WC_Product {
+	$item = bucket_product( 0, 0 );
+	set_waiting( $item, 12 );
+	return $item;
+};
+
+$item = $new();
+$done = $adjust( $item, array( 'stock_quantity' => 2, 'request_id' => "$prefix-out" ) );
+check( 'adjustment, left out: told with the stock status', array( array( $item->get_id() . ' status' ), 0 ), array( told(), $done['waiting_customers'] ?? $done ) );
+check( 'left out: stored as before', $item->get_id() . ' 2 0 0', $stored( "$prefix-out" )['content'] ?? $stored( "$prefix-out" ) );
+$item = $new();
+$no   = array( 'made_to_order_quantity' => 4, 'request_id' => "$prefix-no", 'tell_waiting_customers' => false );
+$done = $adjust( $item, $no );
+check( 'adjustment, false', array( array(), 12, 'made_to_order', false ), array( told(), $done['waiting_customers'] ?? $done, $done['state'] ?? null, $done['repeated'] ?? null ) );
+$again = $adjust( $item, $no );
+check( 'repeat of a no', array( array(), 12, true ), array( told(), $again['waiting_customers'] ?? $again, $again['repeated'] ?? null ) );
+check( 'the answer belongs to the request', array( true, array(), array( 0, 4 ) ), array( isset( $adjust( $item, array( 'tell_waiting_customers' => true ) + $no )['error'] ), told(), buckets( $item ) ) );
+check( 'leaving it out does too', true, isset( $adjust( $item, array_diff_key( $no, array( 'tell_waiting_customers' => 1 ) ) )['error'] ) );
+$yes  = array( 'stock_quantity' => 1, 'request_id' => "$prefix-yes", 'tell_waiting_customers' => true );
+$done = $adjust( $item, $yes );
+check( 'adjustment, true: told without a new stock status', array( array( $item->get_id() . ' action' ), 0 ), array( told(), $done['waiting_customers'] ?? $done ) );
+set_waiting( $item, 7 );
+$again = $adjust( $item, $yes );
+check( 'a repeat never tells again', array( array(), 0, true, array( 1, 4 ) ), array( told(), $again['waiting_customers'] ?? $again, $again['repeated'] ?? null, buckets( $item ) ) );
+Shopper::rest_together( $key, array_fill( 0, 10, array( 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( array( 'id' => $item->get_id(), 'stock_quantity' => 1, 'request_id' => "$prefix-race", 'tell_waiting_customers' => true ) ) ) ) ) );
+check( 'ten times at once: told once', array( array( $item->get_id() . ' action' ), array( 2, 4 ) ), array( told(), buckets( $item ) ) );
+$item = $new();
+$adjust( $item, array( 'stock_quantity' => 2, 'tell_waiting_customers' => true ) );
+check( 'adjustment, true: told once with the stock status', array( $item->get_id() . ' status' ), told() );
+$done = $adjust( $new(), array( 'stock_quantity' => 1, 'tell_waiting_customers' => 'x' ) );
+check( 'not boolean', array( true, array() ), array( isset( $done['error'] ), told() ) );
+
+// Stored by an earlier version: without the field.
+$old = $stored( "$prefix-out" );
+if ( isset( $old['result'] ) ) {
+	$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->prefix . 'cwcc_adjustments', array( 'result' => wp_json_encode( array_diff_key( json_decode( $old['result'], true ), array( 'waiting_customers' => 1 ) ) ) ), array( 'request_id' => "$prefix-out" ) );
+	$again = rest_api( $key, 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( array( 'id' => (int) strtok( $old['content'], ' ' ), 'stock_quantity' => 2, 'request_id' => "$prefix-out" ) ) ) )['json']['adjustments'][0];
+	check( 'result of an earlier version', array( true, null, 2 ), array( $again['repeated'], $again['waiting_customers'], $again['stock_quantity'] ) );
+}
