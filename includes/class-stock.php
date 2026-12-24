@@ -36,7 +36,8 @@ final class Stock {
 		add_filter( 'woocommerce_product_class', array( __CLASS__, 'product_class' ), 10, 4 );
 		add_action( 'woocommerce_before_product_object_save', array( __CLASS__, 'prepare_save' ), 20 );
 		add_filter( 'woocommerce_product_is_in_stock', array( __CLASS__, 'refuse_uncounted' ), 20, 2 );
-		add_action( 'woocommerce_updated', array( __CLASS__, 'repair' ) );
+		// WooCommerce updates itself before product types are registered, so repair later in the same request.
+		add_action( 'woocommerce_updated', static fn() => did_action( 'wp_loaded' ) ? self::repair() : add_action( 'wp_loaded', array( __CLASS__, 'repair' ) ) );
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
 		add_action( 'woocommerce_cart_emptied', array( __CLASS__, 'forget_shown' ) );
 

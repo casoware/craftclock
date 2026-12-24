@@ -105,3 +105,12 @@ $break();
 WP_CLI::runcommand( 'plugin deactivate casoware-craftclock --quiet' );
 WP_CLI::runcommand( 'plugin activate casoware-craftclock --quiet' );
 check( 'activation does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
+
+// And after an update of a WooCommerce that was too old.
+$break();
+update_option( 'woocommerce_version', '11.2.3' );
+( new Shopper() )->get( '/' );
+wp_cache_flush();
+check( 'updated', WC_VERSION, get_option( 'woocommerce_version' ) );
+check( 'WooCommerce update does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
+check( 'products keep their type', array( 'simple', 'variation', 'variable' ), array( reload_product( $both['made'] )->get_type(), reload_product( $variation )->get_type(), reload_product( $parent )->get_type() ) );
