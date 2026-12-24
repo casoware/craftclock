@@ -121,7 +121,7 @@ foreach ( array( 'ready', 'made_to_order', 'buckets', 'follow' ) as $mode ) {
 	$item     = $stored( $mode, $counted, 5 );
 	$route    = "products/{$item->get_id()}";
 	$response = rest_api( $key, 'PUT', $route, array( 'regular_price' => '12' ) + rest_api( $key, 'GET', $route )['json'] );
-	check( "REST, $mode: sent back as read", array( 200, '12', $mode, 5 ), array( $response['status'], $response['json']['regular_price'] ?? $response['json']['message'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
+	check( "REST, $mode: sent back as read", array( 200, '12', $mode, 'buckets' === $mode ? 5 : null ), array( $response['status'], $response['json']['regular_price'] ?? $response['json']['message'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
 	check( "REST, $mode: stored", array( 2, 5 ), $count( $item ) );
 	foreach ( array( array( 'availability' => 'ready' === $mode ? 'follow' : 'ready' ), array( 'made_to_order_quantity' => 6 ), array( 'availability' => $mode === 'follow' ? '' : $mode, 'made_to_order_quantity' => 4 ) ) as $change ) {
 		$response = rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => $change ) );

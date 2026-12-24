@@ -31,13 +31,15 @@ $read     = rest_api( $key, 'GET', $route )['json'];
 $response = rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => $read['casoware_craftclock'] ) );
 check( 'round trip', array( 200, $read['casoware_craftclock'] ), array( $response['status'], $response['json']['casoware_craftclock'] ) );
 
+$response = rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => null ) ) );
+check( 'null leaves it alone', array( 200, 3 ), array( $response['status'], $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
+
 $invalid = array(
 	'unknown mode'        => array( 'availability' => 'sometimes', 'made_to_order_quantity' => 9 ),
 	'null mode'           => array( 'availability' => null ),
 	'negative quantity'   => array( 'made_to_order_quantity' => -1 ),
 	'fraction'            => array( 'made_to_order_quantity' => 1.5 ),
 	'text quantity'       => array( 'made_to_order_quantity' => 'many' ),
-	'null quantity'       => array( 'made_to_order_quantity' => null ),
 	'boolean quantity'    => array( 'made_to_order_quantity' => true ),
 	'unknown field'       => array( 'made_to_order_qty' => 9 ),
 	'not an object'       => 'buckets',
@@ -61,19 +63,45 @@ check( 'variation follows it', 'made_to_order', rest_api( $key, 'GET', "products
 rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) );
 check( 'follow removes the mode', array( 'follow', false ), array( $summary( $all[0] )[0], metadata_exists( 'post', $all[0]->get_id(), Stock::MODE_META ) ) );
 
-// A product keeps these values when it becomes another type. Sent back as read they are fine, set anew they are not.
+// The quantity belongs to items that sell from both counts, and to no others.
+foreach ( array( 'follow', 'ready', 'made_to_order' ) as $mode ) {
+	$product  = bucket_product( 2, 3 );
+	$route_of = "products/{$product->get_id()}";
+	$both     = rest_api( $key, 'GET', $route_of )['json'];
+
+	// Read, one value changed, and everything sent back.
+	$response = rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => $mode ) + $both['casoware_craftclock'] ) + $both );
+	check( "$mode: from both counts", array( 200, $mode, null, 2 ), array( $response['status'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null, $response['json']['stock_quantity'] ?? null ) );
+
+	foreach ( array( 0, 3, 4 ) as $quantity ) {
+		foreach ( array( array(), array( 'availability' => $mode ) ) as $with ) {
+			$response = rest_api( $key, 'PUT', $route_of, array( 'regular_price' => '99', 'casoware_craftclock' => $with + array( 'made_to_order_quantity' => $quantity ) ) );
+			check( "$mode: a quantity of $quantity" . ( $with ? ' with the mode' : '' ), array( 400, 'casoware_craftclock_invalid', true ), array( $response['status'], $response['json']['code'] ?? '', str_contains( $response['json']['message'] ?? '', 'buckets' ) ) );
+		}
+	}
+	check( "$mode: nothing written", array( $mode, 3, true, 2, 'no', '10' ), array( ...$summary( $product ), reload_product( $product )->get_regular_price() ) );
+
+	$read     = rest_api( $key, 'GET', $route_of )['json'];
+	$response = rest_api( $key, 'PUT', $route_of, $read );
+	check( "$mode: sent back as read", array( 200, $read['casoware_craftclock'] ), array( $response['status'], $response['json']['casoware_craftclock'] ?? null ) );
+
+	// The quantity from before is still there, with a null from the read too.
+	$response = rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => 'ready' === $mode ? array( 'availability' => 'buckets' ) : array( 'availability' => 'buckets' ) + $read['casoware_craftclock'] ) );
+	check( "$mode: back to both counts", array( 200, 'buckets', 3 ), array( $response['status'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
+}
+
+// A product keeps its values when it becomes another type. Sent back as read they are fine, set anew they are not.
 foreach ( array( 'variable', 'grouped', 'external' ) as $type ) {
-	foreach ( array( 'buckets', 'follow' ) as $mode ) {
+	foreach ( array( 'buckets' => 3, 'follow' => null ) as $mode => $quantity ) {
 		$product = bucket_product( 2, 3 );
 		Stock::set_availability( $product, $mode, null );
 		$product->save();
 		$route_of = "products/{$product->get_id()}";
 		check( "$mode, now $type", 200, rest_api( $key, 'PUT', $route_of, array( 'type' => $type ) )['status'] );
-		$read     = rest_api( $key, 'GET', $route_of )['json'];
-		$response = rest_api( $key, 'PUT', $route_of, $read );
-		check( "$mode, now $type, sent back", array( 200, $mode, 3 ), array( $response['status'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
+		$response = rest_api( $key, 'PUT', $route_of, rest_api( $key, 'GET', $route_of )['json'] );
+		check( "$mode, now $type, sent back", array( 200, $mode, $quantity ), array( $response['status'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
 		check( "$mode, now $type, another quantity", 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 4 ) ) )['status'] );
-		check( "$mode, now $type, cleared", 0, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'follow', 'made_to_order_quantity' => 0 ) ) )['json']['casoware_craftclock']['made_to_order_quantity'] ?? null );
+		check( "$mode, now $type, set to follow", array( 'availability' => 'follow', 'made_to_order_quantity' => null ), array_slice( rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) )['json']['casoware_craftclock'] ?? array(), 0, 2 ) );
 		check( "$mode, now $type, buckets anew", 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'buckets' ) ) )['status'] );
 	}
 }
