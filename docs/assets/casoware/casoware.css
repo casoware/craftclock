@@ -563,6 +563,12 @@ svg.lucide {
   border-radius: var(--cw-radius-md);
 }
 
+/* Material shows the copy button almost invisibly until the block is hovered. */
+.md-clipboard,
+.md-code__button {
+  color: var(--cw-text-muted);
+}
+
 .md-typeset kbd {
   padding: 0.05em 0.5em;
   font-size: var(--cw-font-size-xs);
@@ -595,6 +601,11 @@ svg.lucide {
 
 .md-typeset table:not([class]) td {
   border-top: 1px solid var(--cw-border-subtle);
+}
+
+/* Keep identifiers whole: a table that gets too wide scrolls inside its own container. */
+.md-typeset table:not([class]) code {
+  word-break: normal;
 }
 
 .md-typeset table:not([class]) tbody tr:hover {
