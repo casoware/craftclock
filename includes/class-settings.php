@@ -13,6 +13,7 @@ final class Settings {
 	private const OPTION_NAME  = 'cwcc_settings';
 	private const OPTION_GROUP = 'cwcc_settings';
 	private const PAGE_SLUG    = 'casoware-craftclock';
+	public const SCREEN_ID     = 'woocommerce_page_' . self::PAGE_SLUG;
 	private const CAPABILITY   = 'manage_woocommerce';
 	private const AREAS        = array( 'cart', 'checkout', 'order', 'email' );
 

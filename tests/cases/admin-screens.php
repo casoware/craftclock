@@ -30,7 +30,7 @@ foreach ( array( 0 => 3, 1 => 4 ) as $i => $quantity ) {
 	$all[ $i ]->save();
 }
 $parent = reload_product( $parent );
-check( 'variable product', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 7 can be made', 'In stock first, then made to order: 2 of 3 variations' ), $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
+check( 'variable product', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 7 can be made', 'In stock first, then made to order: 2 of 3 variations' ) . $badge( 'warning', 'Product stock is used up', Casoware\CraftClock\Admin::get_product_stock_warning( $parent ) ), $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
 
 // Collapsed variation rows.
 $header = static fn( WC_Product $variation ): string => wp_strip_all_tags( capture( static fn() => do_action( 'woocommerce_variation_header', get_post( $variation->get_id() ), 0 ) ) );

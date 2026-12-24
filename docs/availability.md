@@ -2,6 +2,8 @@
 
 Every product and variation has an **Availability** setting. You can leave it alone: an item then follows the made-to-order tag, as described in [Overview](index.md#set-it-up). Set it when variations of one product differ, or when you have some units on the shelf and can make more.
 
+This needs WooCommerce 11.3.1 or newer. See [With an older WooCommerce](#with-an-older-woocommerce).
+
 ## The four choices
 
 | Choice | What it means |
@@ -20,9 +22,9 @@ With **In stock only** and **Made to order only**, WooCommerce's own stock setti
 | **Quantity in stock (ready to ship)** | WooCommerce's stock quantity: the units on your shelf. |
 | **Can be made to order** | How many more you can sell with the lead time. It counts down with each sale. Empty means 0. |
 
-The item is out of stock when both numbers are 0. Backorders are never used: the plugin turns them off for the item.
+The item is out of stock when both numbers are 0. Backorders are never used, and the item always tracks its stock: the plugin keeps backorders off and **Manage stock** on, also when quick edit, a bulk action or an import says otherwise.
 
-**WooCommerce's stock management must be on**, under **WooCommerce → Settings → Products → Inventory**. Choosing this setting also turns on stock management for the item. An item that did not count its own stock before starts with 0 in stock. With the store's stock management off, nothing is counted: the item is shown as made to order while **Can be made to order** is above 0, and neither number limits sales.
+**WooCommerce's stock management must be on**, under **WooCommerce → Settings → Products → Inventory**. An item that did not count its own stock before starts with 0 in stock. With the store's stock management off, nothing can be counted, so the item is not for sale.
 
 ## How an order is allocated
 
@@ -146,11 +148,20 @@ WooCommerce's **Hold stock (minutes)** setting covers both numbers: units in an 
 ## Things to check
 
 !!! warning "Stock managed on a variable product"
-    If a variable product tracks stock for the whole product and that quantity is 0, the shop lists the product as out of stock, or on backorder if backorders are allowed there, whatever its variations have. Turn off **Stock management** on the product. The Inventory tab warns about this.
+    If a variable product tracks stock for the whole product and that quantity is used up (at or below WooCommerce's **Out of stock threshold**), the shop lists the product as out of stock, or on backorder if backorders are allowed there, whatever its variations have. Turn off **Stock management** on the product's Inventory tab. The Inventory, Variations and Bulk availability tabs and the products list warn about this.
+
+!!! warning "Back-in-stock mails"
+    WooCommerce has one status, "in stock", for units on the shelf and units that can be made. When you raise **Can be made to order** on an item that was sold out, its status changes to in stock. Other plugins act on that change, for example to mail everyone who asked to be told when the item is back, although nothing is on the shelf. If you use such a plugin, check its mail text or pause it before you add made-to-order units.
 
 - WooCommerce's **Out of stock threshold** applies to an "in stock first" item only when **Can be made to order** is 0.
 - WooCommerce's "out of stock" email is sent when both numbers are used up. The "low stock" email still follows the number on the shelf.
 - If another plugin replaces WooCommerce's product type for an item, the classic **Add to cart** button may offer only the shelf units.
+
+## With an older WooCommerce
+
+Older versions than 11.3.1 cannot keep the two numbers from being oversold. With one of them the plugin uses only the made-to-order tag. There are no availability fields, badges or product page texts, and a notice on the Plugins, Products and settings screens says so.
+
+Your choices and numbers are kept for when you update WooCommerce. Until then, "in stock first" items sell like any other item, from the stock quantity alone. Orders you already have keep what they say, and units they took still go back to the number they came from.
 
 ## If you turn the plugin off
 

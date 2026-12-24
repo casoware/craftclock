@@ -64,12 +64,15 @@ check( 'message names the current value', true, str_contains( $errors[0], '1 m' 
 check( 'the field that did not change is saved', array( 1, array( 'buckets', 2, 9 ) ), array( count( $submit( $parent, array( $ida => array( 'stock' => array( '5', '7' ), 'quantity' => array( '8', '9' ) ) ) ) ), $summary( $a ) ) );
 
 // Invalid input.
-foreach ( array( array( 'quantity' => array( '9', '-1' ) ), array( 'quantity' => array( '9', '1.5' ) ), array( 'quantity' => array( '9', '' ) ), array( 'stock' => array( '2', 'x' ) ), array( 'availability' => array( 'buckets', 'never' ) ) ) as $change ) {
+foreach ( array( array( 'quantity' => array( '9', '-1' ) ), array( 'quantity' => array( '9', '1.5' ) ), array( 'stock' => array( '2', 'x' ) ), array( 'availability' => array( 'buckets', 'never' ) ) ) as $change ) {
 	check( 'invalid ' . wp_json_encode( $change ), array( 1, array( 'buckets', 2, 9 ) ), array( count( $submit( $parent, array( $ida => $change ) ) ), $summary( $a ) ) );
 }
 foreach ( array( '{', '[1]', '"x"', '{"' . $ida . '":{"quantity":"5"}}', '{"' . $ida . '":{"quantity":[["9"],["5"]]}}' ) as $json ) {
 	check( "malformed $json", array( array(), array() ), array( $submit( $parent, $json ), $saved ) );
 }
+
+// Empty is 0, on an item that has a quantity.
+check( 'table: empty quantity', array( array(), array( 'buckets', 2, 0 ) ), array( $submit( $parent, array( $ida => array( 'quantity' => array( '9', '' ) ) ) ), $summary( $a ) ) );
 
 // Only this product's own variations.
 list( , $others ) = variable_product();
@@ -98,9 +101,11 @@ $simple->save();
 $submit( $simple, '', $inventory( 'buckets', 'buckets', '4', '4' ) + array( '_stock' => '3', '_original_stock' => '3' ) );
 check( 'untouched quantity keeps a sale', array( 'buckets', 3, 2 ), $summary( $simple ) );
 check( 'stale quantity is refused', array( 1, array( 'buckets', 3, 2 ) ), array( count( $submit( $simple, '', $inventory( 'buckets', 'buckets', '4', '9' ) + array( '_stock' => '3', '_original_stock' => '3' ) ) ), $summary( $simple ) ) );
-foreach ( array( '-1', '2.5', '' ) as $value ) {
+foreach ( array( '-1', '2.5', 'x' ) as $value ) {
 	check( "invalid quantity '$value'", array( 1, array( 'buckets', 3, 2 ) ), array( count( $submit( $simple, '', $inventory( 'buckets', 'buckets', '2', $value ) + array( '_stock' => '3', '_original_stock' => '3' ) ) ), $summary( $simple ) ) );
 }
+
+check( 'empty quantity', array( array(), array( 'buckets', 3, 0 ) ), array( $submit( $simple, '', $inventory( 'buckets', 'buckets', '2', '' ) + array( '_stock' => '3', '_original_stock' => '3' ) ), $summary( $simple ) ) );
 
 // Variation panels, which WooCommerce saves on its own.
 $panel = static function ( array $form ) use ( $parent, $idb, &$saved ): array {
@@ -118,11 +123,17 @@ $fields = static fn( string $from, string $to, string $quantity_from, string $qu
 	'cwcc_original_made_to_order_quantity' => array( 4 => $quantity_from ),
 );
 check( 'panel: buckets without "Manage stock?"', array( array(), array( 'buckets', 6, 3 ), true ), array( $panel( $fields( 'follow', 'buckets', '0', '3' ) ), $summary( $b ), reload_product( $b )->get_manage_stock( 'edit' ) ) );
-check( 'panel: one save', array( $idb ), $saved );
 Stock::set_availability( $b = reload_product( $b ), null, 1 );
 $b->save();
 check( 'panel: untouched quantity keeps a sale', array( array(), array( 'buckets', 6, 1 ) ), array( $panel( $fields( 'buckets', 'buckets', '3', '3' ) ), $summary( $b ) ) );
 check( 'panel: stale quantity is refused', array( 1, array( 'buckets', 6, 1 ) ), array( count( $panel( $fields( 'buckets', 'buckets', '3', '9' ) ) ), $summary( $b ) ) );
+check( 'panel: nothing changed, one save', array( array( $idb ), array( 'buckets', 6, 1 ) ), array( ( static function () use ( $panel, $fields, &$saved ) {
+	$saved = array();
+	$panel( $fields( 'buckets', 'buckets', '1', '1' ) );
+	return $saved;
+} )(), $summary( $b ) ) );
+check( 'panel: empty quantity', array( array(), array( 'buckets', 6, 0 ) ), array( $panel( $fields( 'buckets', 'buckets', '1', '' ) ), $summary( $b ) ) );
+$panel( $fields( 'buckets', 'buckets', '0', '1' ) );
 check( 'panel without the fields', array( array(), array( 'buckets', 6, 1 ) ), array( $panel( array( 'variable_manage_stock' => array( 4 => 'on' ) ) ), $summary( $b ) ) );
 
 // The table.

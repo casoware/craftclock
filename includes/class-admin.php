@@ -18,17 +18,33 @@ final class Admin {
 	 * Register admin hooks.
 	 */
 	public static function init(): void {
+		add_action( 'woocommerce_after_order_itemmeta', array( __CLASS__, 'render_order_item_split' ), 10, 2 );
+		add_action( 'admin_notices', array( __CLASS__, 'render_version_notice' ) );
+
+		// WooCommerce, and with it its version, loads after this plugin.
+		add_action( 'plugins_loaded', array( __CLASS__, 'add_availability_hooks' ) );
+	}
+
+	/**
+	 * Register everything that shows or changes the availability of an item.
+	 */
+	public static function add_availability_hooks(): void {
+		if ( ! Stock::is_supported() ) {
+			return;
+		}
+
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
 
 		// Inventory tab. This hook runs also when stock management is off; the script puts the fields next to WooCommerce's own.
 		add_action( 'woocommerce_product_options_stock_status', array( __CLASS__, 'render_product_fields' ) );
-		add_action( 'woocommerce_admin_process_product_object', array( __CLASS__, 'save_product_fields' ) );
+		add_action( 'woocommerce_admin_process_product_object', array( __CLASS__, 'save_product_fields' ), PHP_INT_MAX );
 
 		// Variation panels. The inventory hook sits in a section that is hidden while "Manage stock?" is off,
 		// so the fields use the pricing hook, which is always visible, and the script moves the quantity.
 		add_action( 'woocommerce_variation_header', array( __CLASS__, 'render_variation_badge' ) );
 		add_action( 'woocommerce_variation_options_pricing', array( __CLASS__, 'render_variation_fields' ), 20, 3 );
-		add_action( 'woocommerce_admin_process_variation_object', array( __CLASS__, 'save_variation_fields' ), 10, 2 );
+		add_action( 'woocommerce_admin_process_variation_object', array( __CLASS__, 'save_variation_fields' ), PHP_INT_MAX, 2 );
+		add_action( 'woocommerce_variable_product_before_variations', array( __CLASS__, 'render_variations_tab_warnings' ) );
 
 		// Table for many variations.
 		add_filter( 'woocommerce_product_data_tabs', array( __CLASS__, 'add_bulk_tab' ) );
@@ -37,8 +53,29 @@ final class Admin {
 		add_action( 'woocommerce_process_product_meta', array( __CLASS__, 'save_variation_rows' ), 20 );
 
 		add_filter( 'woocommerce_admin_stock_html', array( __CLASS__, 'add_badge_to_stock_html' ), 10, 2 );
+	}
 
-		add_action( 'woocommerce_after_order_itemmeta', array( __CLASS__, 'render_order_item_split' ), 10, 2 );
+	/**
+	 * Say why the availability fields are missing with an older WooCommerce.
+	 */
+	public static function render_version_notice(): void {
+		$screen  = get_current_screen();
+		$screens = array( 'plugins', 'product', 'edit-product', Settings::SCREEN_ID );
+		if ( Stock::is_supported() || ! defined( 'WC_VERSION' ) || ! $screen || ! in_array( $screen->id, $screens, true ) || ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+
+		printf(
+			'<div class="notice notice-warning"><p>%s</p></div>',
+			esc_html(
+				sprintf(
+					/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
+					__( 'Casoware CraftClock: Availability per product needs WooCommerce %1$s or newer, because older versions cannot keep both counts from being oversold. This store has %2$s. Until you update WooCommerce, only the made-to-order tag is used, and items set to “In stock first, then made to order” sell only what is in stock.', 'casoware-craftclock' ),
+					Stock::MINIMUM_WOOCOMMERCE,
+					WC_VERSION
+				)
+			)
+		);
 	}
 
 	/**
@@ -74,6 +111,7 @@ final class Admin {
 			'stockManagement' => self::is_stock_management_on(),
 			'noStock'         => self::no_stock_amount(),
 			'tagged'          => Stock::has_tag( $product_object ),
+			'buckets'         => $product_object->is_type( 'variable' ) && '' !== self::variations_badge_html( $product_object ),
 		);
 
 		echo '<div id="cwcc-product-fields" class="show_if_simple show_if_variable" data-context="' . esc_attr( wp_json_encode( $context ) ) . '">';
@@ -114,7 +152,50 @@ final class Admin {
 		if ( $product->is_type( 'simple' ) ) {
 			$change['quantity'] = array( $value( 'cwcc_original_product_made_to_order_quantity' ), $value( 'cwcc_product_made_to_order_quantity' ) );
 		}
-		self::apply_change( $product, $change, $product->get_name() );
+		self::apply_form( $product, $change, $product->get_name() );
+	}
+
+	/**
+	 * Apply what a form of WooCommerce's says about an item, and save the item here when a count or the mode changes.
+	 *
+	 * WooCommerce saves the item right after this. That is too late for the counts: an order could take units between
+	 * the comparison and that save. So both happen while orders wait.
+	 *
+	 * @param \WC_Product $product Product with the submitted values set. It was loaded before orders had to wait.
+	 * @param array       $change  As for apply_change().
+	 * @param string      $name    Name for messages.
+	 */
+	private static function apply_form( \WC_Product $product, array $change, string $name ): void {
+		Stock::locked(
+			array( $product->get_id() ),
+			static function () use ( $product, $change, $name ): void {
+				$fresh   = self::load_fresh( $product->get_id() ) ?: $product;
+				$changed = self::apply_change( $product, $change, $name, $fresh );
+
+				if ( 'buckets' === Stock::get_own_mode( $product ) && array_key_exists( 'stock_quantity', $product->get_changes() ) ) {
+					$loaded  = $product->get_data()['stock_quantity'];
+					$stored  = $fresh->get_stock_quantity( 'edit' );
+					$changed = true;
+					if ( wc_stock_amount( $loaded ) !== wc_stock_amount( $stored ) ) {
+						$product->set_stock_quantity( $stored );
+						self::add_conflict( $name, __( 'Quantity in stock', 'casoware-craftclock' ), (string) wc_stock_amount( $stored ) );
+					}
+				}
+
+				if ( $changed ) {
+					$product->save();
+				}
+			}
+		);
+	}
+
+	/**
+	 * Load an item past the caches of this request.
+	 */
+	private static function load_fresh( int $id ): ?\WC_Product {
+		clean_post_cache( $id );
+		\WC_Cache_Helper::invalidate_cache_group( 'object_' . $id );
+		return wc_get_product( $id ) ?: null;
 	}
 
 	/**
@@ -148,6 +229,7 @@ final class Admin {
 			data-action="<?php echo esc_attr( self::TABLE_ACTION ); ?>"
 			data-nonce="<?php echo esc_attr( wp_create_nonce( self::TABLE_ACTION ) ); ?>">
 			<input type="hidden" id="cwcc-availability-changes" name="<?php echo esc_attr( self::CHANGES_FIELD ); ?>" value="" autocomplete="off">
+			<?php self::render_product_stock_warnings( $product_object ); ?>
 			<div class="cwcc-table"></div>
 		</div>
 		<?php
@@ -174,7 +256,7 @@ final class Admin {
 	 */
 	private static function render_variations_table( \WC_Product $product ): void {
 		if ( ! self::is_stock_management_on() ) {
-			self::render_warning( __( 'Stock management is off in WooCommerce > Settings > Products > Inventory. "In stock first, then made to order" needs it.', 'casoware-craftclock' ) );
+			self::render_warning( __( 'Stock management is off in WooCommerce > Settings > Products > Inventory. Items set to “In stock first, then made to order” are not for sale without it.', 'casoware-craftclock' ) );
 		}
 
 		$children = $product->get_children();
@@ -268,10 +350,7 @@ final class Admin {
 			Stock::locked(
 				array( $id ),
 				static function () use ( $id, $change ): void {
-					clean_post_cache( $id );
-					\WC_Cache_Helper::invalidate_cache_group( 'object_' . $id );
-
-					$variation = wc_get_product( $id );
+					$variation = self::load_fresh( $id );
 					if ( $variation instanceof \WC_Product_Variation && self::apply_change( $variation, $change, self::variation_name( $variation ) ) ) {
 						$variation->save();
 					}
@@ -311,22 +390,24 @@ final class Admin {
 	 * @param \WC_Product $product Product.
 	 * @param array       $change  Field => array( value the user saw, new value ).
 	 * @param string      $name    Name for messages.
+	 * @param \WC_Product $fresh   The same item with its stored values, if $product has others already.
 	 * @return bool Whether anything was set.
 	 */
-	private static function apply_change( \WC_Product $product, array $change, string $name ): bool {
+	private static function apply_change( \WC_Product $product, array $change, string $name, ?\WC_Product $fresh = null ): bool {
 		$labels = array(
 			'availability' => __( 'Availability', 'casoware-craftclock' ),
 			'stock'        => __( 'Quantity in stock', 'casoware-craftclock' ),
 			'quantity'     => __( 'Can be made to order', 'casoware-craftclock' ),
 		);
-		$stock  = $product->get_stock_quantity( 'edit' );
-		$stored = array(
-			'availability' => Stock::get_own_mode( $product ),
+		$fresh ??= $product;
+		$stock   = $fresh->get_stock_quantity( 'edit' );
+		$stored  = array(
+			'availability' => Stock::get_own_mode( $fresh ),
 			'stock'        => null === $stock ? '' : (string) wc_stock_amount( $stock ),
-			'quantity'     => (string) Stock::get_made_to_order_quantity( $product ),
+			'quantity'     => (string) Stock::get_made_to_order_quantity( $fresh ),
 		);
-		$modes  = $product->is_type( 'variation' ) ? self::variation_modes() : self::product_modes();
-		$new    = array();
+		$modes   = $product->is_type( 'variation' ) ? self::variation_modes() : self::product_modes();
+		$new     = array();
 
 		if ( $product->is_type( 'variable' ) && 'buckets' === $stored['availability'] ) {
 			$stored['availability'] = 'follow'; // Has no meaning there, and the editor shows it that way.
@@ -336,6 +417,9 @@ final class Admin {
 		}
 
 		foreach ( array_intersect_key( $change, $labels ) as $field => list( $seen, $value ) ) {
+			if ( 'quantity' === $field && '' === $value ) {
+				$value = '0';
+			}
 			$valid = match ( $field ) {
 				'availability' => isset( $modes[ $value ] ),
 				'stock'        => is_numeric( $value ),
@@ -360,8 +444,7 @@ final class Admin {
 
 			if ( $seen !== $stored[ $field ] ) {
 				$current = 'availability' === $field ? ( $modes[ $stored[ $field ] ] ?? $stored[ $field ] ) : $stored[ $field ];
-				/* translators: 1: product or variation, 2: field label, 3: current value */
-				self::add_error( sprintf( __( '%1$s: %2$s was not saved, because it has changed to %3$s since you opened the page.', 'casoware-craftclock' ), $name, $labels[ $field ], '' === $current ? '-' : $current ) );
+				self::add_conflict( $name, $labels[ $field ], $current );
 				continue;
 			}
 
@@ -385,6 +468,14 @@ final class Admin {
 		}
 
 		return array() !== $new;
+	}
+
+	/**
+	 * Say that a value was not saved because someone else changed it.
+	 */
+	private static function add_conflict( string $name, string $label, string $current ): void {
+		/* translators: 1: product or variation, 2: field label, 3: current value */
+		self::add_error( sprintf( __( '%1$s: %2$s was not saved, because it has changed to %3$s since you opened the page.', 'casoware-craftclock' ), $name, $label, '' === $current ? '-' : $current ) );
 	}
 
 	/**
@@ -461,7 +552,7 @@ final class Admin {
 			: '';
 		// phpcs:enable
 
-		self::apply_change(
+		self::apply_form(
 			$variation,
 			array(
 				'availability' => array( $value( 'cwcc_original_availability' ), $value( 'cwcc_availability' ) ),
@@ -490,6 +581,9 @@ final class Admin {
 		}
 		if ( '' === $badge && '' !== Stock::get_mode( $product ) ) {
 			$badge = self::badge_html( $product );
+		} elseif ( '' !== $badge ) {
+			$warning = self::get_product_stock_warning( $product );
+			$badge  .= '' === $warning ? '' : '<br>' . self::badge( 'warning', __( 'Product stock is used up', 'casoware-craftclock' ), $warning );
 		}
 		return '' === $badge ? $html : "$html<br>$badge";
 	}
@@ -607,13 +701,58 @@ final class Admin {
 	}
 
 	/**
-	 * Warnings that the script shows while a variable product tracks stock on its own and has none.
-	 * Its status then comes from that stock. Backorders are only worth a warning when variations have their own counts.
+	 * What is wrong when a variable product tracks stock on its own and has none left: WooCommerce then lists the
+	 * whole product by that stock. An empty string when nothing is.
+	 *
+	 * @param \WC_Product $product Variable product.
+	 * @return string out-of-stock, on-backorder or an empty string.
+	 */
+	private static function get_product_stock_problem( \WC_Product $product ): string {
+		if ( true !== $product->managing_stock() || $product->get_stock_quantity() > self::no_stock_amount() ) {
+			return '';
+		}
+		return $product->backorders_allowed() ? 'on-backorder' : 'out-of-stock';
+	}
+
+	/**
+	 * Text for it, also for the REST API.
+	 *
+	 * @param \WC_Product $product Variable product.
+	 * @return string Empty when there is no problem.
+	 */
+	public static function get_product_stock_warning( \WC_Product $product ): string {
+		$problem = self::get_product_stock_problem( $product );
+		return '' === $problem ? '' : self::product_stock_warnings()[ $problem ];
+	}
+
+	/**
+	 * @return array<string, string>
+	 */
+	private static function product_stock_warnings(): array {
+		return array(
+			'out-of-stock' => __( 'Stock is tracked for the whole product and is used up, so the shop lists the product as out of stock, whatever its variations have. Turn off Stock management on the Inventory tab of the product.', 'casoware-craftclock' ),
+			'on-backorder' => __( 'Stock is tracked for the whole product and is used up, so the shop lists the product as on backorder, whatever its variations have. Turn off Stock management on the Inventory tab of the product.', 'casoware-craftclock' ),
+		);
+	}
+
+	/**
+	 * Render both warnings. Only the one that applies is visible, and the script follows what the user changes.
 	 */
 	private static function render_product_stock_warnings( \WC_Product $product ): void {
-		self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the shop lists the product as out of stock, whatever its variations have. Turn off Stock management here.', 'casoware-craftclock' ), 'cwcc-product-out-of-stock cwcc-off' );
-		if ( $product->is_type( 'variable' ) && '' !== self::variations_badge_html( $product ) ) {
-			self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the product is listed as on backorder, whatever its variations have. Turn off Stock management here.', 'casoware-craftclock' ), 'cwcc-product-on-backorder cwcc-off' );
+		$problem = $product->is_type( 'variable' ) && '' !== self::variations_badge_html( $product ) ? self::get_product_stock_problem( $product ) : '';
+		foreach ( self::product_stock_warnings() as $key => $message ) {
+			self::render_warning( $message, "cwcc-product-$key" . ( $key === $problem ? '' : ' cwcc-off' ) );
+		}
+	}
+
+	/**
+	 * Warnings above the variations.
+	 */
+	public static function render_variations_tab_warnings(): void {
+		global $product_object;
+
+		if ( $product_object instanceof \WC_Product ) {
+			self::render_product_stock_warnings( $product_object );
 		}
 	}
 
@@ -663,7 +802,7 @@ final class Admin {
 			'then_one'      => __( '%1$s, after %2$s unit: %3$s', 'casoware-craftclock' ),
 			/* translators: 1: text while units are in stock, 2: number of units, 3: text for made-to-order units */
 			'then'          => __( '%1$s, after %2$s units: %3$s', 'casoware-craftclock' ),
-			'counts_off'    => __( 'The counts are not used while stock management is off in WooCommerce > Settings > Products > Inventory.', 'casoware-craftclock' ),
+			'not_counted'   => __( 'Turn on stock management in WooCommerce > Settings > Products > Inventory to sell this item.', 'casoware-craftclock' ),
 		);
 	}
 

@@ -15,7 +15,7 @@ Made-to-order lead times for WooCommerce
 
 == Description ==
 
-Requires WooCommerce 11.3.1 or newer.
+Requires WooCommerce 11.3.1 or newer. With an older version only the product tag is used, without an availability per product.
 
 For stores that make some products to order. Tag a product `made-to-order`, set a lead time, and shoppers see it in the cart, checkout, order confirmation and order emails. Every order keeps the lead time it was placed with.
 
@@ -58,9 +58,13 @@ No. Tag the parent product. A variation can also have its own availability, set 
 
 = Can I sell from stock first and make more to order? =
 
-Yes. Set the item to "In stock first, then made to order" and enter the quantity in stock and how many more can be made to order. WooCommerce stock management must be on. Backorders are not used.
+Yes. Set the item to "In stock first, then made to order" and enter the quantity in stock and how many more can be made to order. WooCommerce stock management must be on, otherwise the item is not for sale. Backorders are not used.
 
 An order with only in-stock items takes units from stock. Once the order needs anything made to order, these items are made to order too, as far as the count allows, so the units in stock stay for other shoppers.
+
+= Can other plugins send back-in-stock mails when I only add made-to-order units? =
+
+Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. Check the mail text of such a plugin or pause it before you add made-to-order units.
 
 = What happens to those items if the plugin is turned off? =
 

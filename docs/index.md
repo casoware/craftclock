@@ -24,7 +24,7 @@ It does not change prices, taxes, shipping rates or order totals. It changes sto
 | WooCommerce | 11.3.1 |
 | PHP | 8.3 |
 
-Older WooCommerce versions can sell more than is in stock when several shoppers check out at once. Your WooCommerce version may need newer WordPress and PHP versions than these.
+Older WooCommerce versions can sell more than is in stock when several shoppers check out at once, so with them the plugin [uses only the product tag](availability.md#with-an-older-woocommerce). Your WooCommerce version may need newer WordPress and PHP versions than these.
 
 The plugin supports the Cart and Checkout blocks, the classic cart and checkout shortcodes, and High-Performance Order Storage (HPOS).
 
