@@ -25,9 +25,10 @@ for ( $i = 0; $i < 10; $i++ ) {
 	simple_product();
 }
 
-/** Without what differs between any two requests: plugin folder, nonces, tokens, keys, order numbers and times. */
+/** Without what differs between any two requests: plugin folder and version, nonces, tokens, keys, order numbers and times. */
 $normalize = static function ( string $html, ?WC_Order $order = null ): string {
 	$html = str_replace( 'craftclock-1.0.0', 'casoware-craftclock', $html );
+	$html = preg_replace( '#(casoware-craftclock/assets/[\w./-]+\?ver=)\d+\.\d+\.\d+#', '$1VERSION', $html );
 	// Script settings, one per line, for a readable difference.
 	$html = preg_replace_callback( "/decodeURIComponent\( ['\"]([^'\"]+)['\"]/", static fn( array $match ): string => str_replace( ',"', ",\n\"", rawurldecode( $match[1] ) ), $html );
 	$html = $order ? str_replace( array( $order->get_order_key(), (string) $order->get_id() ), array( 'KEY', 'ORDER' ), $html ) : $html;
