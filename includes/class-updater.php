@@ -53,7 +53,7 @@ final class Updater {
 			'version'      => $release['version'],
 			'url'          => $release['html_url'],
 			'package'      => $release['package'],
-			'requires_php' => '7.4',
+			'requires_php' => '8.3',
 		);
 	}
 
@@ -83,7 +83,7 @@ final class Updater {
 			'homepage'      => self::UPDATE_URI,
 			'url'           => $url,
 			'requires'      => '6.2',
-			'requires_php'  => '7.4',
+			'requires_php'  => '8.3',
 			'download_link' => $package,
 			'external'      => true,
 			'sections'      => array(
