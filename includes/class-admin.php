@@ -90,7 +90,7 @@ final class Admin {
 		);
 		woocommerce_wp_text_input( self::quantity_field( 'cwcc_product_made_to_order_quantity', 'cwcc_product_made_to_order_quantity', $quantity, 'show_if_simple' ) );
 		self::render_summary( 'p', 'form-field show_if_simple' );
-		self::render_product_stock_warning();
+		self::render_product_stock_warnings( $product_object );
 		printf( '<input type="hidden" name="cwcc_original_product_availability" value="%s">', esc_attr( $mode ) );
 		printf( '<input type="hidden" name="cwcc_original_product_made_to_order_quantity" value="%s">', esc_attr( $quantity ) );
 		echo '</div>';
@@ -562,7 +562,7 @@ final class Admin {
 	 */
 	private static function counts_text( $ready, int $made ): string {
 		/* translators: 1: units in stock, 2: units that can be made to order */
-		return sprintf( __( '%1$s in stock · %2$s made to order', 'casoware-craftclock' ), $ready, $made );
+		return sprintf( __( '%1$s in stock · %2$s can be made', 'casoware-craftclock' ), $ready, $made );
 	}
 
 	/**
@@ -607,10 +607,14 @@ final class Admin {
 	}
 
 	/**
-	 * Warning that the script shows while a variable product tracks stock on its own and has none.
+	 * Warnings that the script shows while a variable product tracks stock on its own and has none.
+	 * Its status then comes from that stock. Backorders are only worth a warning when variations have their own counts.
 	 */
-	private static function render_product_stock_warning(): void {
-		self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the shop lists the product as out of stock, whatever its variations have. Turn off Stock management here.', 'casoware-craftclock' ), 'cwcc-product-stock-warning cwcc-off' );
+	private static function render_product_stock_warnings( \WC_Product $product ): void {
+		self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the shop lists the product as out of stock, whatever its variations have. Turn off Stock management here.', 'casoware-craftclock' ), 'cwcc-product-out-of-stock cwcc-off' );
+		if ( $product->is_type( 'variable' ) && '' !== self::variations_badge_html( $product ) ) {
+			self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the product is listed as on backorder, whatever its variations have. Turn off Stock management here.', 'casoware-craftclock' ), 'cwcc-product-on-backorder cwcc-off' );
+		}
 	}
 
 	/**

@@ -14,7 +14,7 @@ $bucket->set_stock_quantity( 2 );
 $bucket->save();
 $bucket = reload_product( $bucket );
 $badge  = static fn( string $mode, string $text, string $title = '' ): string => "<br><span class=\"cwcc-badge cwcc-badge-$mode\"" . ( $title ? " title=\"$title\"" : '' ) . ">$text</span>";
-check( 'both counts', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 5 made to order', 'In stock first, then made to order' ), $stock_html( $bucket, '<mark>In stock</mark> (2)' ) );
+check( 'both counts', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 5 can be made', 'In stock first, then made to order' ), $stock_html( $bucket, '<mark>In stock</mark> (2)' ) );
 check( 'no mode', '<mark>In stock</mark> (2)', $stock_html( simple_product( array( 'tagged' => true, 'manage_stock' => true, 'stock_quantity' => 2 ) ), '<mark>In stock</mark> (2)' ) );
 
 $made = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 2 ) );
@@ -30,11 +30,11 @@ foreach ( array( 0 => 3, 1 => 4 ) as $i => $quantity ) {
 	$all[ $i ]->save();
 }
 $parent = reload_product( $parent );
-check( 'variable product', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 7 made to order', 'In stock first, then made to order: 2 of 3 variations' ), $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
+check( 'variable product', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 7 can be made', 'In stock first, then made to order: 2 of 3 variations' ), $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
 
 // Collapsed variation rows.
 $header = static fn( WC_Product $variation ): string => wp_strip_all_tags( capture( static fn() => do_action( 'woocommerce_variation_header', get_post( $variation->get_id() ), 0 ) ) );
-check( 'variation with both counts', '1 in stock · 3 made to order', $header( $all[0] ) );
+check( 'variation with both counts', '1 in stock · 3 can be made', $header( $all[0] ) );
 check( 'variation that follows', 'Follows product: in stock', $header( $all[2] ) );
 Stock::set_availability( $parent, 'made_to_order', null );
 $parent->save();

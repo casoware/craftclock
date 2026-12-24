@@ -20,8 +20,12 @@
 			return 0 === String($('#product-type').val()).indexOf('variable');
 		}
 
+		function hasUnits() {
+			return Number($('#_stock').val()) > context.noStock;
+		}
+
 		function productHasStock() {
-			return Number($('#_stock').val()) > context.noStock || allowsBackorders();
+			return hasUnits() || allowsBackorders();
 		}
 
 		function allowsBackorders() {
@@ -93,11 +97,12 @@
 
 		$('._manage_stock_field').after($modeField);
 		$stockField.after($quantityField);
-		$modeField.after($product.find('.cwcc-product-stock-warning'));
+		$modeField.after($product.find('.cwcc-warning'));
 
 		function refreshProduct() {
 			var variable = isVariable();
 			var buckets;
+			var empty;
 
 			// The counts of a variable product belong to its variations.
 			$productMode.find('option[value="buckets"]').prop({ hidden: variable, disabled: variable });
@@ -129,7 +134,9 @@
 				available: $manageStock.is(':checked') ? productHasStock() : 'outofstock' !== $('[name="_stock_status"]').filter('select, :checked').val()
 			});
 
-			$('.cwcc-product-stock-warning').toggleClass('cwcc-off', !(variable && $manageStock.is(':checked') && !productHasStock()));
+			empty = variable && $manageStock.is(':checked') && !hasUnits();
+			$('.cwcc-product-out-of-stock').toggleClass('cwcc-off', !empty || allowsBackorders());
+			$('.cwcc-product-on-backorder').toggleClass('cwcc-off', !empty || !allowsBackorders());
 		}
 
 		/* ---- Variation panels ---- */
