@@ -72,6 +72,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          fetch-depth: 0 # One case compares with release 1.0.0.
       - run: tests/run.sh
         env:
           PHP_VERSION: ${{ matrix.php }}

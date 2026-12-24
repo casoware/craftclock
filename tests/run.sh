@@ -22,7 +22,7 @@ up() {
 	dc exec -T --user root cli chown 33:33 wp-content wp-content/plugins </dev/null
 	in_cli bash "$plugin/tests/setup.sh"
 
-	# For the case that compares a store without the newer settings with release 1.0.0. CI has only the latest commit.
+	# For the case that compares a store without the newer settings with release 1.0.0. A shallow clone may not have it.
 	git cat-file -e "$release_1_0_0" 2>/dev/null || git fetch --quiet --depth=1 origin "$release_1_0_0"
 	git -C .. archive --prefix=craftclock-1.0.0/ "$release_1_0_0" casoware-craftclock.php includes assets | dc exec -T cli tar -x -C wp-content/plugins
 }
