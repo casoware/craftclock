@@ -32,8 +32,9 @@ services:
         define( 'WP_DEBUG_LOG', true );
         define( 'WP_DEBUG_DISPLAY', false );
         define( 'DISABLE_WP_CRON', true );
+    # Not a page of the store: this goes on while the cases run, and a page view is a visitor who can repair items.
     healthcheck:
-      test: [CMD, curl, -s, -o, /dev/null, 'http://localhost/']
+      test: [CMD, curl, -s, -o, /dev/null, 'http://localhost/readme.html']
       interval: 2s
       timeout: 5s
       retries: 60

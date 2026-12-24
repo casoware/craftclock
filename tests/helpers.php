@@ -213,6 +213,7 @@ function repair_all(): void {
 	Casoware\CraftClock\Stock::repair_later();
 	do {
 		Casoware\CraftClock\Stock::repair_when_supported();
+		wp_cache_flush(); // A request can have finished it.
 	} while ( ! in_array( get_option( 'cwcc_supported' ), array( 'yes', 'no' ), true ) );
 }
 
