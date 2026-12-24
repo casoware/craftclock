@@ -264,7 +264,7 @@ final class Order_Stock {
 		$changes = array();
 		foreach ( $order->get_items() as $item ) {
 			$product = $item->get_product();
-			if ( ! $product || ! $product->managing_stock() || ! $item->meta_exists( self::READY_TAKEN_META ) ) {
+			if ( ! $product || ! self::handles( $item, $product ) ) {
 				continue;
 			}
 
@@ -314,7 +314,7 @@ final class Order_Stock {
 		foreach ( $order->get_items() as $item_id => $item ) {
 			$quantity = (int) ( $lines[ $item_id ]['qty'] ?? 0 );
 			$product  = $quantity > 0 ? $item->get_product() : null;
-			if ( ! $product || ! $product->managing_stock() || ! $item->meta_exists( self::READY_TAKEN_META ) ) {
+			if ( ! $product || ! self::handles( $item, $product ) ) {
 				continue;
 			}
 
@@ -360,7 +360,7 @@ final class Order_Stock {
 	 */
 	public static function adjust_line( $prevent, $item, $quantity ) {
 		$product = $prevent || ! $item instanceof \WC_Order_Item_Product ? null : $item->get_product();
-		if ( ! $product || ! $product->managing_stock() || ( ! Stock::is_bucket( $product ) && ! $item->meta_exists( self::READY_TAKEN_META ) ) ) {
+		if ( ! $product || ! self::handles( $item, $product ) ) {
 			return $prevent;
 		}
 
@@ -688,6 +688,14 @@ final class Order_Stock {
 		$after  = self::pair( $before['ready'] + $units['ready'], $before['made_to_order'] + $units['made_to_order'] );
 		$note   = self::describe_change( $product, $before, $after );
 		return compact( 'before', 'after', 'note' );
+	}
+
+	/**
+	 * Whether the plugin, and not WooCommerce, takes and returns the units of a line. The item counts too and not only
+	 * the line, which can be half written by another request.
+	 */
+	private static function handles( \WC_Order_Item $item, \WC_Product $product ): bool {
+		return $product->managing_stock() && ( Stock::is_bucket( $product ) || $item->meta_exists( self::READY_TAKEN_META ) );
 	}
 
 	/**

@@ -13,12 +13,20 @@ $tagged = simple_product( array( 'name' => 'Oak Side Table', 'tagged' => true, '
 $plain  = simple_product( array( 'name' => 'Ceramic Mug', 'manage_stock' => true, 'stock_quantity' => 3, 'backorders' => 'notify' ) );
 list( $parent, $variations ) = variable_product( array( 'name' => 'Patch Cable', 'tagged' => true ) );
 
+// The Cart block lists the newest products. Keep items of other cases, which may have an availability, out of it.
+for ( $i = 0; $i < 10; $i++ ) {
+	simple_product();
+}
+
 /** Without what differs between any two requests: plugin folder, nonces, tokens, keys, order numbers and times. */
 $normalize = static function ( string $html, ?WC_Order $order = null ): string {
 	$html = str_replace( 'craftclock-1.0.0', 'casoware-craftclock', $html );
 	// Script settings, one per line, for a readable difference.
-	$html = preg_replace_callback( "/decodeURIComponent\( '([^']+)'/", static fn( array $match ): string => str_replace( ',"', ",\n\"", rawurldecode( $match[1] ) ), $html );
-	$html = $order ? preg_replace( '/\b' . $order->get_id() . '\b/', 'ORDER', str_replace( $order->get_order_key(), 'KEY', $html ) ) : $html;
+	$html = preg_replace_callback( "/decodeURIComponent\( ['\"]([^'\"]+)['\"]/", static fn( array $match ): string => str_replace( ',"', ",\n\"", rawurldecode( $match[1] ) ), $html );
+	if ( $order ) {
+		$html = preg_replace( '#<(style|svg)\b.*?</\1>#s', '', $html ); // Full of numbers that can be the same as the order's.
+		$html = preg_replace( '/\b' . $order->get_id() . '\b/', 'ORDER', str_replace( $order->get_order_key(), 'KEY', $html ) );
+	}
 	return preg_replace( array( '/\beyJ[\w.-]+/', '/\bquantity_[0-9a-f]{13}\b/', '/\b[0-9a-f]{10}\b/', '/\b[0-9a-f]{32,64}\b/', '/\d+(\.\d+)? ?(ms|seconds)/', '/\b1[78]\d{8}\b/', '/\d\d?:\d\d(:\d\d)?/' ), '#', $html );
 };
 $record = static function () use ( $key, $tagged, $plain, $parent, $variations, $normalize ): array {
