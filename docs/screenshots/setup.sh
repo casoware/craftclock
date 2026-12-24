@@ -68,6 +68,7 @@ $cable->save();
 foreach ( array( '1 m' => array( 12, 10, 8 ), '2 m' => array( 2, 5, 11 ), '3 m' => array( 0, 4, 14 ) ) as $option => list( $stock, $made_to_order, $price ) ) {
 	$variation = new WC_Product_Variation();
 	$variation->set_parent_id( $cable->get_id() );
+	$variation->set_menu_order( (int) $option ); // Otherwise the editor lists the newest first.
 	$variation->set_attributes( array( 'length' => $option ) );
 	$variation->set_sku( 'CABLE-' . str_replace( ' ', '', $option ) );
 	$variation->set_regular_price( (string) $price );

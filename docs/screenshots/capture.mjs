@@ -20,7 +20,7 @@ const shoot = async (page, name, locators, pad = 16) => {
 	for (const locator of locators) boxes.push(await locator.boundingBox());
 	const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad);
 	const y = Math.max(0, Math.min(...boxes.map((b) => b.y)) - pad);
-	const right = Math.min(1280, Math.max(...boxes.map((b) => b.x + b.width)) + pad);
+	const right = Math.min(page.viewportSize().width, Math.max(...boxes.map((b) => b.x + b.width)) + pad);
 	const bottom = Math.max(...boxes.map((b) => b.y + b.height)) + pad;
 	await save(name, await page.screenshot({ fullPage: true, clip: { x, y, width: right - x, height: bottom - y } }));
 };
@@ -151,12 +151,14 @@ await mail.goto(`${base}/wp-content/uploads/demo-mail/alex@example.com.html`);
 await save('email', await mail.screenshot({ fullPage: true }));
 
 // Availability per product: the list, the editor, then what shoppers see.
+// A tall window, so that nothing the admin keeps at the bottom of the window crosses these pictures.
+await admin.setViewportSize({ width: 1280, height: 2600 });
 await admin.goto(`${base}/wp-admin/edit.php?post_type=product&orderby=title&order=asc`);
 await plain();
 await admin.addStyleTag({
 	content: '.column-thumb,.column-sku,.column-product_cat,.column-product_tag,.column-taxonomy-product_brand,.column-featured,.column-date{display:none!important}',
 });
-await shoot(admin, 'products-list', [admin.locator('table.wp-list-table')], 8);
+await shoot(admin, 'products-list', [admin.locator('table.wp-list-table')], 1);
 
 const edit = async (title, tab) => {
 	await admin.goto(`${base}/wp-admin/edit.php?post_type=product&s=${encodeURIComponent(title)}`);
@@ -177,13 +179,22 @@ const variation = admin.locator('.woocommerce_variation').filter({ has: admin.lo
 await variation.locator('h3').click({ position: { x: 5, y: 5 } });
 await variation.locator('.cwcc-variation-mode').waitFor();
 await admin.mouse.move(0, 0);
-await shoot(admin, 'variation-fields', [admin.locator('.woocommerce_variations')], 8);
+await shoot(
+	admin,
+	'variation-fields',
+	[admin.locator('.woocommerce_variation h3').first(), variation.locator('.cwcc-summary-line')],
+	12
+);
+
+// Wide enough for all columns of the table.
+await admin.setViewportSize({ width: 1600, height: 2600 });
 
 await edit('Patch Cable', 'cwcc_bulk_tab');
 await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
 await admin.mouse.move(0, 0);
 await shoot(admin, 'bulk-availability', [productData], 8);
+await admin.setViewportSize({ width: 1280, height: 2600 });
 
 // Product page, before and after the quantity passes what is in stock.
 const buyer = await (await context()).newPage();
@@ -191,12 +202,13 @@ await buyer.goto(`${base}/product/patch-cable/`);
 await buyer.waitForLoadState('networkidle');
 const summary = buyer.locator('.wp-block-column').filter({ has: buyer.locator('form.cart, form.wc-block-add-to-cart-with-options') }).last();
 await summary.getByText('In Stock', { exact: true }).waitFor();
-await shoot(buyer, 'product-in-stock', [summary]);
+const details = [summary.locator('h1'), summary.getByText('Category:')];
+await shoot(buyer, 'product-in-stock', details);
 await buyer.fill('input[name="quantity"]', '3');
 await buyer.locator('input[name="quantity"]').blur();
 await summary.getByText('Only 2 available to ship immediately').waitFor();
 await buyer.mouse.move(0, 0);
-await shoot(buyer, 'product-more-than-stock', [summary]);
+await shoot(buyer, 'product-more-than-stock', details);
 
 // A made-to-order table switches the cable, which is in stock, to made to order.
 const addToCart = async (page, slug, quantity = 1) => {
@@ -229,6 +241,11 @@ const splitId = new URL(big.url()).pathname.match(/order-received\/(\d+)/)[1];
 await admin.goto(`${base}/wp-admin/admin.php?page=wc-orders&action=edit&id=${splitId}`);
 await admin.waitForLoadState('networkidle');
 await plain();
+// Leave out the boxes this is not about, and the line with the customer's IP address.
+await admin.addStyleTag({
+	content:
+		'.woocommerce-order-data__meta,#woocommerce-order-actions,#woocommerce-order-source-data,#woocommerce-customer-history,#order_custom,#postcustom,#woocommerce-order-downloads,#woocommerce-order-notes .add_note{display:none!important}',
+});
 await shoot(
 	admin,
 	'admin-order-split',
