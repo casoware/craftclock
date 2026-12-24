@@ -52,13 +52,13 @@ final class Rest {
 							'context'     => array( 'view', 'edit' ),
 						),
 						'made_to_order_quantity' => array(
-							'description' => __( 'Units that can be sold as made to order once no ready units are left.', 'casoware-craftclock' ),
+							'description' => __( 'Units that can still be made to order.', 'casoware-craftclock' ),
 							'type'        => 'integer',
 							'minimum'     => 0,
 							'context'     => array( 'view', 'edit' ),
 						),
 						'state'                  => array(
-							'description' => __( 'What a shopper gets now.', 'casoware-craftclock' ),
+							'description' => __( 'What a shopper who buys the item on its own gets now.', 'casoware-craftclock' ),
 							'type'        => 'string',
 							'enum'        => self::STATES,
 							'context'     => array( 'view', 'edit' ),

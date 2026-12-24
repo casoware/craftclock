@@ -45,10 +45,11 @@
 				mode = context.tagged ? 'made_to_order' : 'ready';
 			}
 
+			if ('buckets' === mode && !context.stockManagement) {
+				state = !item.available ? 'out_of_stock' : Number(item.quantity) > 0 ? 'made_to_order' : 'ready_to_ship';
+				return { state: state, text: texts[state] + (item.isRow ? '' : '. ' + texts.counts_off) }; // The table has a notice.
+			}
 			if ('buckets' === mode) {
-				if (!context.stockManagement) {
-					return { state: 'out_of_stock', text: texts.needs_stock };
-				}
 				if (stock > 0 && Number(item.quantity) > 0) {
 					return {
 						state: 'ready_to_ship',
@@ -238,6 +239,7 @@
 			show($row.find('.cwcc-summary'), {
 				mode: field($row, 'availability').val(),
 				isVariation: true,
+				isRow: true,
 				stock: $stock.val(),
 				quantity: field($row, 'quantity').val(),
 				available: managed ? Number($stock.val()) > context.noStock || '1' === was($row, 'backorders') : '1' === was($row, 'in-stock')

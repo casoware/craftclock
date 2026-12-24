@@ -58,4 +58,4 @@ $webhook = $listen();
 create_order( array( array( reload_product( $id ), 3 ) ) );
 $sent = array_column( $deliver(), null, 'id' );
 $webhook->delete( true );
-check( 'order takes one ready and two made to order', array( 0, 3, 'made_to_order' ), array( $sent[ $id ]['stock_quantity'] ?? null, $sent[ $id ]['casoware_craftclock']['made_to_order_quantity'] ?? null, $sent[ $id ]['casoware_craftclock']['state'] ?? null ) );
+check( 'order for more than is in stock is made to order', array( 1, 2, 'ready_to_ship' ), array( $sent[ $id ]['stock_quantity'] ?? null, $sent[ $id ]['casoware_craftclock']['made_to_order_quantity'] ?? null, $sent[ $id ]['casoware_craftclock']['state'] ?? null ) );

@@ -38,7 +38,6 @@ final class Admin {
 
 		add_filter( 'woocommerce_admin_stock_html', array( __CLASS__, 'add_badge_to_stock_html' ), 10, 2 );
 
-		add_filter( 'woocommerce_hidden_order_itemmeta', array( __CLASS__, 'hide_order_item_meta' ) );
 		add_action( 'woocommerce_after_order_itemmeta', array( __CLASS__, 'render_order_item_split' ), 10, 2 );
 	}
 
@@ -267,7 +266,7 @@ final class Admin {
 
 			// Orders wait for the lock, and the values are read again under it. So no sale falls between reading and saving.
 			Stock::locked(
-				$id,
+				array( $id ),
 				static function () use ( $id, $change ): void {
 					clean_post_cache( $id );
 					\WC_Cache_Helper::invalidate_cache_group( 'object_' . $id );
@@ -567,29 +566,20 @@ final class Admin {
 	}
 
 	/**
-	 * Hide the raw split on the order screen. render_order_item_split() shows it as text.
-	 *
-	 * @param array $keys Hidden order line meta keys.
-	 * @return array
-	 */
-	public static function hide_order_item_meta( array $keys ): array {
-		return array_values( array_unique( array_merge( $keys, array( '_cwcc_ready_quantity', '_cwcc_made_to_order_quantity', '_cwcc_ready_taken', '_cwcc_made_to_order_taken' ) ) ) );
-	}
-
-	/**
 	 * Show what was promised for an order line, on the order screen only.
 	 *
 	 * @param int            $item_id Order line ID.
 	 * @param \WC_Order_Item $item    Order line.
 	 */
 	public static function render_order_item_split( $item_id, $item ): void {
-		if ( ! $item instanceof \WC_Order_Item_Product || ! $item->meta_exists( '_cwcc_ready_quantity' ) ) {
+		$promise = $item instanceof \WC_Order_Item_Product ? Order_Stock::get_promise( $item ) : null;
+		if ( ! $promise ) {
 			return;
 		}
 
 		$parts = array(
-			__( 'In stock:', 'casoware-craftclock' ) => (int) $item->get_meta( '_cwcc_ready_quantity' ),
-			__( 'Made to order:', 'casoware-craftclock' ) => (int) $item->get_meta( '_cwcc_made_to_order_quantity' ),
+			__( 'In stock:', 'casoware-craftclock' )      => $promise['ready'],
+			__( 'Made to order:', 'casoware-craftclock' ) => $promise['made_to_order'],
 		);
 		foreach ( array_filter( $parts ) as $label => $quantity ) {
 			// WooCommerce's class for the small lines under the item name.
@@ -656,21 +646,20 @@ final class Admin {
 	}
 
 	/**
-	 * Texts for the summary, as the shop shows them.
+	 * Texts for the summary, as the shop shows them. A product page text left empty falls back to the text in the cart.
 	 *
 	 * @return array<string, string>
 	 */
 	private static function shopper_texts(): array {
-		$lead_time = trim( (string) Settings::get( 'lead_time', '' ) );
 		return array(
-			'ready_to_ship' => (string) Settings::get( 'in_stock_value' ),
-			'made_to_order' => (string) Settings::get( 'made_to_order_label' ) . ( '' === $lead_time ? '' : ': ' . $lead_time ),
+			'ready_to_ship' => Settings::get_product_text( 'ready_text' ) ?: (string) Settings::get( 'in_stock_value' ),
+			'made_to_order' => Settings::get_product_text( 'made_to_order_text' ) ?: (string) Settings::get( 'made_to_order_label' ),
 			'out_of_stock'  => __( 'Out of stock', 'woocommerce' ), // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- WooCommerce's own text.
 			/* translators: 1: text while units are in stock, 2: number of units, 3: text for made-to-order units */
 			'then_one'      => __( '%1$s, after %2$s unit: %3$s', 'casoware-craftclock' ),
 			/* translators: 1: text while units are in stock, 2: number of units, 3: text for made-to-order units */
 			'then'          => __( '%1$s, after %2$s units: %3$s', 'casoware-craftclock' ),
-			'needs_stock'   => __( 'Nothing yet. Turn on stock management in WooCommerce > Settings > Products > Inventory first.', 'casoware-craftclock' ),
+			'counts_off'    => __( 'The counts are not used while stock management is off in WooCommerce > Settings > Products > Inventory.', 'casoware-craftclock' ),
 		);
 	}
 
