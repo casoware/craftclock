@@ -50,8 +50,7 @@
 			}
 
 			if ('buckets' === mode && !context.stockManagement) {
-				state = !item.available ? 'out_of_stock' : Number(item.quantity) > 0 ? 'made_to_order' : 'ready_to_ship';
-				return { state: state, text: texts[state] + (item.isRow ? '' : '. ' + texts.counts_off) }; // The table has a notice.
+				return { state: 'out_of_stock', text: texts.out_of_stock + (item.isRow ? '' : '. ' + texts.not_counted) }; // The table has a notice.
 			}
 			if ('buckets' === mode) {
 				if (stock > 0 && Number(item.quantity) > 0) {
@@ -102,7 +101,6 @@
 		function refreshProduct() {
 			var variable = isVariable();
 			var buckets;
-			var empty;
 
 			// The counts of a variable product belong to its variations.
 			$productMode.find('option[value="buckets"]').prop({ hidden: variable, disabled: variable });
@@ -134,9 +132,17 @@
 				available: $manageStock.is(':checked') ? productHasStock() : 'outofstock' !== $('[name="_stock_status"]').filter('select, :checked').val()
 			});
 
-			empty = variable && $manageStock.is(':checked') && !hasUnits();
-			$('.cwcc-product-out-of-stock').toggleClass('cwcc-off', !empty || allowsBackorders());
-			$('.cwcc-product-on-backorder').toggleClass('cwcc-off', !empty || !allowsBackorders());
+			showProductStockWarning();
+		}
+
+		/* Stock of the whole product decides how the shop lists it, also when variations have their own counts. */
+		function showProductStockWarning() {
+			var tracked = isVariable() && $manageStock.is(':checked') && !hasUnits();
+			var buckets = context.buckets || $editor.find('.cwcc-variation-mode, .cwcc-row [data-field="availability"]').filter(function () {
+				return 'buckets' === $(this).val();
+			}).length > 0;
+			$('.cwcc-product-out-of-stock').toggleClass('cwcc-off', !tracked || !buckets || allowsBackorders());
+			$('.cwcc-product-on-backorder').toggleClass('cwcc-off', !tracked || !buckets || !allowsBackorders());
 		}
 
 		/* ---- Variation panels ---- */
@@ -187,12 +193,16 @@
 				quantity: $quantityField.find('input').val(),
 				available: available
 			});
+			if (changed) {
+				showProductStockWarning();
+			}
 		}
 
 		function refreshVariations() {
 			$('#variable_product_options').find('.woocommerce_variation').each(function () {
 				refreshVariation($(this), false);
 			});
+			showProductStockWarning();
 		}
 
 		$editor.on('change', '.cwcc-variation-mode', function () {
@@ -272,6 +282,7 @@
 				refreshRow($(this));
 			});
 			writeChanges();
+			showProductStockWarning();
 		}
 
 		function loadTable() {
@@ -349,6 +360,7 @@
 				}
 			});
 			writeChanges();
+			showProductStockWarning();
 			$table.find('[data-fill]').val('');
 		}
 

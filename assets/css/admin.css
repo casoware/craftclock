@@ -26,6 +26,11 @@
 	color: #0a4b78;
 }
 
+.cwcc-badge-warning {
+	background: #fcf0f1;
+	color: #8a2424;
+}
+
 .woocommerce_variation h3 .cwcc-badge {
 	margin-left: 6px;
 	vertical-align: middle;
