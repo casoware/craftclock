@@ -5,6 +5,7 @@ A disposable store in Docker: MariaDB, WordPress, a pinned WooCommerce and the w
 ```bash
 tests/run.sh                        # start a store, run every case, remove the store
 KEEP=1 tests/run.sh                 # the same, but leave the store up
+tests/run.sh up                     # start a store and keep it, without running cases
 tests/run.sh test stock             # re-run the cases whose name contains "stock" (all cases without a name)
 tests/run.sh down                   # remove the store
 ```

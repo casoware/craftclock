@@ -29,6 +29,19 @@ final class Shopper {
 		return self::send( array( array( $this, 'GET', $path, null, array() ) ) )[0];
 	}
 
+	/** Submit a form. $path as in get(). */
+	public function post( string $path, array $fields ): array {
+		return self::send( array( array( $this, 'POST', $path, http_build_query( $fields ), array() ) ) )[0];
+	}
+
+	/** The store's administrator, logged in. */
+	public static function admin(): self {
+		$admin = new self();
+		$admin->get( '/wp-login.php' );
+		$admin->post( '/wp-login.php', array( 'log' => 'admin', 'pwd' => 'admin', 'testcookie' => 1 ) );
+		return $admin;
+	}
+
 	/** Call a Store API route such as "cart" or "checkout". */
 	public function store_api( string $method, string $route, ?array $data = null ): array {
 		return self::send( array( $this->store_api_request( $method, $route, $data ) ) )[0];
@@ -59,14 +72,12 @@ final class Shopper {
 		if ( ! preg_match( '/name="woocommerce-pay-nonce" value="([^"]+)"/', $this->get( $url )['body'], $match ) ) {
 			throw new RuntimeException( 'No payment form.' );
 		}
-		$fields = array( 'woocommerce_pay' => 1, 'payment_method' => 'cod', 'woocommerce-pay-nonce' => $match[1] );
-		return self::send( array( array( $this, 'POST', $url, http_build_query( $fields ), array() ) ) )[0];
+		return $this->post( $url, array( 'woocommerce_pay' => 1, 'payment_method' => 'cod', 'woocommerce-pay-nonce' => $match[1] ) );
 	}
 
 	/** Add to the cart as the classic shop does. */
 	public function classic_add( WC_Product $product, int $quantity = 1 ): array {
-		$fields = array( 'product_id' => $product->get_id(), 'quantity' => $quantity );
-		return self::send( array( array( $this, 'POST', '/?wc-ajax=add_to_cart', http_build_query( $fields ), array() ) ) )[0];
+		return $this->post( '/?wc-ajax=add_to_cart', array( 'product_id' => $product->get_id(), 'quantity' => $quantity ) );
 	}
 
 	/** Load the classic checkout page now, for a form that is submitted later with classic_checkout(). */
