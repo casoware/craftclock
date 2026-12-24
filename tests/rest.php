@@ -39,7 +39,7 @@ function api_key( string $role = 'shop_manager', string $permissions = 'read_wri
 	return "$key:$secret";
 }
 
-/** Call a route below /wc/v3/. Returns array{status: int, json: ?array}. */
+/** Call a route below /wc/v3/, without a login if $credentials is empty. Returns array{status: int, json: ?array}. */
 function rest_api( string $credentials, string $method, string $route, ?array $data = null ): array {
 	$response = wp_remote_request(
 		home_url( "/wp-json/wc/v3/$route" ),
@@ -47,10 +47,9 @@ function rest_api( string $credentials, string $method, string $route, ?array $d
 			'method'  => $method,
 			'timeout' => 60,
 			'headers' => array(
-				'Authorization'     => 'Basic ' . base64_encode( $credentials ),
 				'Content-Type'      => 'application/json',
 				'X-Forwarded-Proto' => 'https', // WooCommerce accepts keys in this header over HTTPS only.
-			),
+			) + ( '' === $credentials ? array() : array( 'Authorization' => 'Basic ' . base64_encode( $credentials ) ) ),
 			'body'    => null === $data ? null : wp_json_encode( $data ),
 		)
 	);

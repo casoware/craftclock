@@ -64,6 +64,12 @@ final class Rest {
 							'context'     => array( 'view', 'edit' ),
 							'readonly'    => true,
 						),
+						'warning'                => array(
+							'description' => __( 'Why the shop does not sell the item as its counts say, or null.', 'casoware-craftclock' ),
+							'type'        => array( 'string', 'null' ),
+							'context'     => array( 'view', 'edit' ),
+							'readonly'    => true,
+						),
 					),
 					// Batch requests skip argument validation, so set_from_request() validates for every route.
 					'arg_options' => array(
@@ -93,10 +99,19 @@ final class Rest {
 				'availability'           => Stock::get_own_mode( $product ),
 				'made_to_order_quantity' => Stock::get_made_to_order_quantity( $product ),
 				'state'                  => Stock::get_state( $product ),
+				'warning'                => self::get_warning( $product ),
 			);
 		}
 
 		return $response;
+	}
+
+	/**
+	 * Warning for a variation whose counts are hidden by stock that is tracked for the whole product.
+	 */
+	private static function get_warning( \WC_Product $product ): ?string {
+		$parent = $product->is_type( 'variation' ) && Stock::is_bucket( $product ) ? wc_get_product( $product->get_parent_id() ) : null;
+		return $parent ? ( Admin::get_product_stock_warning( $parent ) ?: null ) : null;
 	}
 
 	/**
@@ -120,19 +135,52 @@ final class Rest {
 	 * @return \WC_Product|\WP_Error
 	 */
 	public static function set_from_request( $product, $request ) {
-		if ( ! $product instanceof \WC_Product || ! $request instanceof \WP_REST_Request || ! $request->has_param( self::FIELD ) ) {
+		if ( ! $product instanceof \WC_Product || ! $request instanceof \WP_REST_Request ) {
 			return $product;
 		}
 
+		$result = $request->has_param( self::FIELD ) ? self::set_field( $product, $request ) : $product;
+		if (
+			$result instanceof \WC_Product &&
+			Stock::is_supported() &&
+			'buckets' === Stock::get_own_mode( $result ) &&
+			$result->is_type( array( 'simple', 'variation' ) ) &&
+			self::turns_off_managed_stock( $request )
+		) {
+			return self::error( __( 'manage_stock must stay true while availability is buckets, because sales would not be counted without it. To turn it off, set availability to another value in the same request.', 'casoware-craftclock' ) );
+		}
+		return $result;
+	}
+
+	/**
+	 * Whether the client itself sends a manage_stock that is not true. WordPress fills in false for new items.
+	 */
+	private static function turns_off_managed_stock( \WP_REST_Request $request ): bool {
+		$sent = array_merge( $request->get_query_params(), $request->get_body_params(), $request->get_json_params() ?? array() );
+		return isset( $sent['manage_stock'] ) && ! wc_string_to_bool( $sent['manage_stock'] );
+	}
+
+	/**
+	 * Validate the field and set it on the product.
+	 *
+	 * @return \WC_Product|\WP_Error
+	 */
+	private static function set_field( \WC_Product $product, \WP_REST_Request $request ) {
 		$value = $request->get_param( self::FIELD );
 		if ( ! is_array( $value ) || ( array() !== $value && array_is_list( $value ) ) ) {
 			return self::error( __( 'casoware_craftclock must be an object.', 'casoware-craftclock' ) );
 		}
 
-		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'state' ) );
+		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'state', 'warning' ) );
 		if ( $unknown ) {
 			/* translators: %s: field name */
 			return self::error( sprintf( __( 'Unknown field: %s.', 'casoware-craftclock' ), reset( $unknown ) ) );
+		}
+
+		$is_change = array_key_exists( 'availability', $value ) || array_key_exists( 'made_to_order_quantity', $value );
+		if ( $is_change && ! Stock::is_supported() ) {
+			/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
+			return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %1$s or newer. This store has %2$s.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE, WC_VERSION ) );
 		}
 
 		$mode     = null;
