@@ -101,29 +101,34 @@ final class Shopper {
 	/**
 	 * Place the orders of several shoppers, who already have full carts, at the same moment.
 	 *
-	 * @param Shopper[] $shoppers Shoppers.
-	 * @param bool      $classic  Classic checkout form instead of the Store API.
-	 * @return array Responses in the order of the shoppers.
+	 * @param Shopper[] $shoppers    Shoppers.
+	 * @param bool      $classic     Classic checkout form instead of the Store API.
+	 * @param string    $credentials From api_key(), for $requests.
+	 * @param array     $requests    REST requests to send at the same moment, as for rest_together().
+	 * @return array Responses in the order of the shoppers, then those of the REST requests.
 	 */
-	public static function checkout_together( array $shoppers, bool $classic = false ): array {
-		return self::send(
-			array_map(
-				static fn( Shopper $shopper ): array => $classic ? $shopper->classic_checkout_request() : $shopper->checkout_request(),
-				$shoppers
-			)
-		);
+	public static function checkout_together( array $shoppers, bool $classic = false, string $credentials = '', array $requests = array() ): array {
+		$checkouts = array_map( static fn( Shopper $shopper ): array => $classic ? $shopper->classic_checkout_request() : $shopper->checkout_request(), array_values( $shoppers ) );
+		return self::send( array_merge( $checkouts, self::rest_requests( $credentials, $requests ) ) );
 	}
 
 	/**
-	 * Call routes below /wc/v3/ at the same moment.
+	 * Call routes below /wc/v3/, or whole ones that start with a slash, at the same moment.
 	 *
 	 * @param string $credentials From api_key().
 	 * @param array  $requests    List of array( method, route, data ).
 	 * @return array Responses in the same order.
 	 */
 	public static function rest_together( string $credentials, array $requests ): array {
+		return self::send( self::rest_requests( $credentials, $requests ) );
+	}
+
+	private static function rest_requests( string $credentials, array $requests ): array {
 		$headers = array( 'Authorization: Basic ' . base64_encode( $credentials ), 'Content-Type: application/json', 'X-Forwarded-Proto: https' );
-		return self::send( array_map( static fn( array $request ): array => array( new self(), $request[0], "/wp-json/wc/v3/$request[1]", wp_json_encode( $request[2] ), $headers ), $requests ) );
+		return array_map(
+			static fn( array $request ): array => array( new self(), $request[0], '/wp-json' . ( str_starts_with( $request[1], '/' ) ? $request[1] : "/wc/v3/$request[1]" ), wp_json_encode( $request[2] ), $headers ),
+			$requests
+		);
 	}
 
 	/** The order a checkout response created, or null when checkout refused. */

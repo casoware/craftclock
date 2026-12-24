@@ -49,3 +49,6 @@ check( 'stored', $supported ? 7 : 5, Stock::get_made_to_order_quantity( reload_p
 if ( ! $supported ) {
 	check( 'other writes', array( 200, false ), array( rest_api( $key, 'PUT', "products/{$product->get_id()}", array( 'manage_stock' => false ) )['status'], reload_product( $product )->get_manage_stock() ) );
 }
+
+$response = rest_api( $key, 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( array( 'id' => $product->get_id(), 'made_to_order_quantity' => 1, 'request_id' => 'version-' . wp_rand() ) ) ) );
+check( 'adjustment', $supported ? array( 200, 8 ) : array( 400, 'casoware_craftclock_invalid' ), array( $response['status'], $response['json']['adjustments'][0]['made_to_order_quantity'] ?? $response['json']['code'] ?? null ) );

@@ -39,10 +39,10 @@ function api_key( string $role = 'shop_manager', string $permissions = 'read_wri
 	return "$key:$secret";
 }
 
-/** Call a route below /wc/v3/, without a login if $credentials is empty. Returns array{status: int, json: ?array}. */
+/** Call a route below /wc/v3/, or a whole one that starts with a slash, without a login if $credentials is empty. Returns array{status: int, json: ?array}. */
 function rest_api( string $credentials, string $method, string $route, ?array $data = null ): array {
 	$response = wp_remote_request(
-		home_url( "/wp-json/wc/v3/$route" ),
+		home_url( '/wp-json' . ( str_starts_with( $route, '/' ) ? $route : "/wc/v3/$route" ) ),
 		array(
 			'method'  => $method,
 			'timeout' => 60,

@@ -110,7 +110,7 @@ final class Rest {
 	 * The made-to-order quantity, only for items that use it. The others can have one from before, which counts for
 	 * nothing until the item uses both counts again.
 	 */
-	private static function get_quantity( \WC_Product $product ): ?int {
+	public static function get_quantity( \WC_Product $product ): ?int {
 		return 'buckets' === Stock::get_own_mode( $product ) ? Stock::get_made_to_order_quantity( $product ) : null;
 	}
 
@@ -222,8 +222,7 @@ final class Rest {
 		}
 
 		if ( ! Stock::is_supported() ) {
-			/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
-			return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %1$s or newer. This store has %2$s.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE, WC_VERSION ) );
+			return self::version_error();
 		}
 		if ( null !== $quantity && ( ! $has_counts || 'buckets' !== ( $mode ?? $own_mode ) ) ) {
 			return self::error( __( 'made_to_order_quantity can only be set on a simple product or variation whose availability is buckets. Set availability to buckets in the same request, or leave the quantity out.', 'casoware-craftclock' ) );
@@ -248,6 +247,14 @@ final class Rest {
 		}
 
 		return $product;
+	}
+
+	/**
+	 * Error for a write with a WooCommerce that is too old.
+	 */
+	public static function version_error(): \WP_Error {
+		/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
+		return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %1$s or newer. This store has %2$s.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE, WC_VERSION ) );
 	}
 
 	/**

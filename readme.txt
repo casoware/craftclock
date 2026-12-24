@@ -24,7 +24,7 @@ For stores that make some products to order. Tag a product `made-to-order`, set 
 * A summary line on the admin order screen.
 * An availability setting for each product and variation: in stock only, made to order only, or in stock first and then made to order, with a count for each.
 * Product page text and cart notes for items with that setting.
-* The setting and the made-to-order count in the WooCommerce REST API.
+* The setting and the made-to-order count in the WooCommerce REST API, and a route that adds or removes units.
 * The shortcode `[cwcc_lead_time]`, which prints the current lead time anywhere.
 
 Works with the Cart and Checkout blocks, the classic cart and checkout, High-Performance Order Storage and variable products. Variations follow the tag on their parent product unless they have their own setting.

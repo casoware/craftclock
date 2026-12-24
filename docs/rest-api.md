@@ -1,6 +1,6 @@
 # REST API
 
-To read and write availability from another system, use the WooCommerce REST API (`wc/v3`). CraftClock adds one field, `casoware_craftclock`, to products and variations. There are no new endpoints. It needs WooCommerce 11.3.1 or newer.
+To read and write availability from another system, use the WooCommerce REST API (`wc/v3`). CraftClock adds one field, `casoware_craftclock`, to products and variations, and one endpoint that [adds or removes units](#adjust). It needs WooCommerce 11.3.1 or newer.
 
 ## The two numbers
 
@@ -91,10 +91,101 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 - The made-to-order count reads as `null` after such a change, but it is kept. If you set `buckets` again without a number, it is back, and the response shows it.
 - `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request. While the store's stock management is off, WooCommerce reads it as `false`, and sending that back is accepted.
 - On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
-- Counts are absolute values. A sale between your read and your write is overwritten, so write when something happens (units built, a stock count), right after a fresh read, and not on a timer.
+- Counts are absolute values. A sale between your read and your write is overwritten. Write them after a stock count, right after a fresh read, and not on a timer. When you know how many units came or went, [adjust](#adjust) the counts instead.
 
 !!! warning "Back-in-stock mails"
     Raising either count of a sold-out item changes its `stock_status` to `instock`, also when you only added made-to-order units. Other plugins act on that change, for example with back-in-stock mails to customers. [More about this](availability.md#things-to-check).
+
+## Adjust
+
+To add or remove units, send the difference. The store applies it to the counts as they are at that moment, so no sale is overwritten and you do not have to read first.
+
+| Use | When |
+|---|---|
+| Adjust | You know the change: units were built, arrived, broke or moved from one count to the other |
+| [Write](#write) | You know the total: a stock count, or a new limit for units you can make |
+
+```text
+POST /wp-json/wc-casoware-craftclock/v1/adjustments
+```
+
+Three units were built. They are on the shelf now and can no longer be made:
+
+```json
+{
+  "adjustments": [
+    { "id": 123, "stock_quantity": 3, "made_to_order_quantity": -3, "request_id": "build-884-1" }
+  ]
+}
+```
+
+```json
+{
+  "adjustments": [
+    {
+      "id": 123,
+      "request_id": "build-884-1",
+      "stock_quantity": 5,
+      "made_to_order_quantity": 2,
+      "state": "ready_to_ship",
+      "stock_status": "instock",
+      "repeated": false
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A simple product or a variation |
+| `stock_quantity` | Units to add, or to remove with a minus sign. For any item that manages its own stock. |
+| `made_to_order_quantity` | The same for units that can be made. Only for `buckets` items. |
+| `request_id` | Required. Your own ID for this change: 1 to 100 letters, digits and `-` `_` `.` `:`. Upper and lower case are different. |
+| `allow_negative` | `true` lets `stock_quantity` go below 0. The made-to-order count never does. |
+
+- At least one of the two numbers must be other than 0. A request can have up to 100 adjustments.
+- Each adjustment is applied completely or not at all. One that fails does not stop the others.
+- The response has one result for each adjustment, in the same order, with the counts **after** the change. `made_to_order_quantity` is `null` for items that are not `buckets`.
+- Units held by unpaid orders are not subtracted, here as in the [counts](#read) you read.
+- If units that were promised as in stock leave the shelf before the order is paid, the order still says in stock and takes units from the made-to-order count, as long as it has any.
+
+### Send it again
+
+If you get no answer, or an answer you cannot use, send the same adjustment with the same `request_id`. It never changes the counts twice, also when both requests arrive at the same moment.
+
+- A repeat gets the first answer with `"repeated": true`. Its counts are those after the first request, not today's.
+- The same `request_id` with another item, number or `allow_negative` is an error, and nothing changes.
+- An adjustment that was refused does not use up its `request_id`.
+- The store remembers a `request_id` for 30 days. After that it counts as new.
+
+So use one `request_id` for one event in your system, such as a build or a delivery line, and never make up a new one for a retry.
+
+### Errors of adjustments
+
+The answer is HTTP 200 also when adjustments fail, so check every result for an `error` object:
+
+```json
+{
+  "id": 123,
+  "request_id": "build-885-1",
+  "error": {
+    "code": "casoware_craftclock_not_enough",
+    "message": "Not enough units. stock_quantity is 5 and made_to_order_quantity is 2. Nothing was changed.",
+    "data": { "status": 400, "stock_quantity": 5, "made_to_order_quantity": 2 }
+  }
+}
+```
+
+| `code` | `status` | Reason |
+|---|---|---|
+| `casoware_craftclock_not_enough` | 400 | A count would go below 0. `data` has the current counts. |
+| `casoware_craftclock_invalid` | 400 | A field is missing or wrong, the item does not manage its own stock (for example a variation that uses its product's), or it has no made-to-order count |
+| `casoware_craftclock_request_id_used` | 409 | The `request_id` belongs to another adjustment |
+| `casoware_craftclock_not_found` | 404 | There is no such product |
+| `woocommerce_rest_cannot_edit` | 403 | The user cannot edit this product |
+| `casoware_craftclock_not_saved` | 503 | The database was too busy. Send it again. |
+
+The whole request fails, and nothing changes, with HTTP 400 when `adjustments` is missing, empty, too long or not a list of objects, or when WooCommerce is older than 11.3.1. It fails with 401 or 403 without [permission](#permission), and with 500 and the code `casoware_craftclock_storage` when the database refuses the plugin's table.
 
 ## Errors
 
@@ -127,13 +218,13 @@ A single request answers with HTTP 400. A batch answers with HTTP 200 even when 
 
 ## Permission
 
-WooCommerce's usual rules apply. To write, you need a REST API key with **Read/Write** access that belongs to a user who can edit products, for example a shop manager. A read-only key or no key gets 401 on a write, a customer's key gets 403.
+WooCommerce's usual rules apply. To write, you need a REST API key with **Read/Write** access that belongs to a user who can edit products, for example a shop manager. A read-only key or no key gets 401 on a write, a customer's key gets 403. Adjustments need the same permission, for each item.
 
 ## Webhooks
 
-The WooCommerce **Product updated** webhook fires for REST writes, admin edits and stock that orders take or return, and its payload has `casoware_craftclock`. For a variation, the payload `id` is the variation and `parent_id` the product.
+The WooCommerce **Product updated** webhook fires for REST writes, adjustments, admin edits and stock that orders take or return, and its payload has `casoware_craftclock`. For a variation, the payload `id` is the variation and `parent_id` the product.
 
-- Your own writes fire it too. Compare values before you write back, or two systems will keep answering each other.
+- Your own writes and adjustments fire it too. A repeated adjustment does not. Compare values before you write back, or two systems will keep answering each other.
 - Deliveries are queued and can arrive late or out of order. Treat the payload as the current state, not as one change.
 
 ## Order lines
@@ -143,7 +234,7 @@ Lines of items that have their own availability carry these in `line_items[].met
 | Key | Meaning |
 |---|---|
 | `_cwcc_ready_quantity` | Units promised from the shelf |
-| `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, lower `stock_quantity` and raise `made_to_order_quantity` by that number. |
+| `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, [adjust](#adjust) `stock_quantity` down and `made_to_order_quantity` up by that number. |
 | `Availability`, `Production Lead Time` | The text the shopper was shown, for example `1 In Stock, 5 Made to Order` |
 
 - The first two are whole numbers, sent as strings such as `"5"`, that add up to the quantity of the line. They change only when someone edits that quantity. Refunds do not change them, so subtract refunds yourself.

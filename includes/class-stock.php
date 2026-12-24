@@ -335,15 +335,15 @@ final class Stock {
 	/**
 	 * Run a callback while no other order changes the counts of these items.
 	 *
-	 * @param int[]    $product_ids Product IDs.
-	 * @param callable $callback    Callback.
+	 * @param array<int|string> $product_ids Product IDs, or other names to lock.
+	 * @param callable          $callback    Callback.
 	 */
 	public static function locked( array $product_ids, callable $callback ): mixed {
 		global $wpdb;
 
 		// Always in the same order, so that two orders with the same items cannot wait for each other.
 		sort( $product_ids );
-		$names = array_map( static fn( int $id ): string => 'cwcc_' . md5( DB_NAME . $wpdb->prefix . $id ), array_unique( $product_ids ) );
+		$names = array_map( static fn( int|string $id ): string => 'cwcc_' . md5( DB_NAME . $wpdb->prefix . $id ), array_unique( $product_ids ) );
 		try {
 			foreach ( $names as $name ) {
 				// Without the lock the changes are still atomic, so go on after 10 seconds rather than lose an order.
@@ -411,10 +411,17 @@ final class Stock {
 				$change
 			)
 		);
+		self::forget_caches( $product_id );
+		return (bool) $changed;
+	}
+
+	/**
+	 * After a change in the database only.
+	 */
+	public static function forget_caches( int $product_id ): void {
 		self::forget_cart_allocation();
 		clean_post_cache( $product_id );
 		\WC_Cache_Helper::invalidate_cache_group( 'object_' . $product_id );
-		return (bool) $changed;
 	}
 
 	/**

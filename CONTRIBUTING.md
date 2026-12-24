@@ -16,6 +16,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `includes/class-order-stock.php` | What an order promises; units taken and returned by orders |
 | `includes/class-admin.php` | Product editor fields, bulk table, badges, per-line counts on the order screen |
 | `includes/class-rest.php` | The `casoware_craftclock` REST field |
+| `includes/class-adjustments.php` | The REST route for relative stock changes, and the table of their request IDs |
 | `includes/class-product-page.php` | Loads the product page script |
 | `includes/class-sellable-simple.php`, `class-sellable-variation.php` | Product classes that let the classic cart sell from both counts |
 | `includes/class-updater.php` | WordPress update data from this repository's latest GitHub release |
@@ -54,7 +55,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 ### WooCommerce
 
 - Read and write orders only through WooCommerce objects (`get_meta`, `update_meta_data`, `save`), never `get_post_meta` or SQL. That is what keeps High-Performance Order Storage working.
-- Raw SQL is for the two product counts, so that they are read past every cache and changed atomically. The only other queries read WooCommerce's stock hold table and take the database lock for an item.
+- Raw SQL is for the two product counts, so that they are read past every cache and changed atomically. The only other queries read WooCommerce's stock hold table, take database locks, and use the plugin's own table `cwcc_adjustments`. An adjustment changes the counts and marks its request ID as used in one statement; keep it that way.
 - Cover both paths for any storefront or checkout change: blocks (Store API hooks) and classic (template hooks).
 - Blocks get their data from the Store API `casoware-craftclock` extension. A new field needs both `get_store_api_cart_data()` and `get_store_api_cart_schema()`, and the script must tolerate its absence.
 - Refer to `Blocks_Integration` only inside the Blocks registration hooks. It implements a WooCommerce interface that does not exist when WooCommerce is off.
@@ -91,7 +92,9 @@ Existing sites store or depend on these:
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
 | Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` |
 | REST field | `casoware_craftclock` |
-| REST error code | `casoware_craftclock_invalid` |
+| REST route | `wc-casoware-craftclock/v1/adjustments`, including its fields. WooCommerce accepts API keys only for namespaces that start with `wc-`. |
+| Database table | `cwcc_adjustments` |
+| REST error codes | `casoware_craftclock_invalid`, `casoware_craftclock_not_enough`, `casoware_craftclock_request_id_used`, `casoware_craftclock_not_found`, `casoware_craftclock_not_saved`, `casoware_craftclock_storage` |
 | Store API error code | `casoware_craftclock_availability_changed` |
 | Store API namespace | `casoware-craftclock` |
 | Shortcode | `cwcc_lead_time` |

@@ -483,14 +483,24 @@ final class Order_Stock {
 		self::$to_announce = array();
 
 		foreach ( $taken as $product_id => $ready_taken ) {
-			$product  = wc_get_product( $product_id );
-			$quantity = Stock::read_quantities( $product );
-			/* These actions are documented in WooCommerce: includes/wc-stock-functions.php */
-			if ( $quantity['made_to_order'] < 1 && $quantity['ready'] <= absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) ) ) {
-				do_action( 'woocommerce_no_stock', $product );
-			} elseif ( $ready_taken > 0 && $quantity['ready'] <= wc_get_low_stock_amount( $product ) ) {
-				do_action( 'woocommerce_low_stock', $product );
-			}
+			self::send_stock_mail( wc_get_product( $product_id ), $ready_taken > 0 );
+		}
+	}
+
+	/**
+	 * Stock mail for an item that has fewer units than before.
+	 *
+	 * @param \WC_Product $product        Product.
+	 * @param bool        $is_ready_lower Whether ready units are among those that are gone.
+	 */
+	public static function send_stock_mail( \WC_Product $product, bool $is_ready_lower ): void {
+		$quantity = Stock::read_quantities( $product );
+		$made     = Stock::is_bucket( $product ) ? $quantity['made_to_order'] : 0;
+		/* These actions are documented in WooCommerce: includes/wc-stock-functions.php */
+		if ( $made < 1 && $quantity['ready'] <= absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) ) ) {
+			do_action( 'woocommerce_no_stock', $product );
+		} elseif ( $is_ready_lower && $quantity['ready'] <= wc_get_low_stock_amount( $product ) ) {
+			do_action( 'woocommerce_low_stock', $product );
 		}
 	}
 

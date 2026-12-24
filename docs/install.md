@@ -23,3 +23,5 @@ The plugin checks its GitHub releases through WordPress's own update system. A n
 ## Remove
 
 Deactivating the plugin removes its labels and notices. Deleting it leaves the settings and the data stored on orders in the database, so a later reinstall picks up where you left off.
+
+If another system sent [stock adjustments](rest-api.md#adjust), their IDs of the last 30 days stay too, in the table `cwcc_adjustments` (with your site's table prefix). In a network each site has its own table, and WordPress removes it with the site.
