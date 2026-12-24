@@ -141,6 +141,18 @@
 			$field.toggleClass('cwcc-off', hide && !$field.data('cwcc-used'));
 		}
 
+		/**
+		 * Two counts need managed stock, so turn it on for them. When that mode is left again before saving, turn it off,
+		 * unless it was on before. While the mode is chosen the box is locked, so nobody can have ticked it meanwhile.
+		 */
+		function holdManaged($box, buckets) {
+			if (buckets && !$box.is(':checked')) {
+				$box.data('cwcc-ticked', true).prop('checked', true).trigger('change');
+			} else if (!buckets && $box.data('cwcc-ticked')) {
+				$box.removeData('cwcc-ticked').prop('checked', false).trigger('change');
+			}
+		}
+
 		/* "In stock" as a stock status only means that the item is for sale. */
 		function labelStatus($fields, made) {
 			$fields.each(function () {
@@ -178,22 +190,23 @@
 			var counted;
 
 			// The counts of a variable product belong to its variations.
-			$productMode.find('option[value="buckets"]').prop({ hidden: variable, disabled: variable });
 			if (variable && 'buckets' === $productMode.val()) {
 				bucketsBeforeVariable = true;
 				$productMode.val('follow');
 			} else if (!variable && bucketsBeforeVariable) {
 				bucketsBeforeVariable = false;
+				$productMode.find('option[value="buckets"]').prop('disabled', false);
 				$productMode.val('buckets');
 			}
+			$productMode.find('option[value="buckets"]').prop({ hidden: variable, disabled: variable }); // Last: jQuery reads a disabled choice as none.
 			buckets = 'buckets' === $productMode.val();
 			made = 'made_to_order' === $productMode.val();
 
 			// Both counts need managed stock without backorders. The server sets both, too.
-			if (buckets && $manageStock.length && !$manageStock.is(':checked')) {
-				$('#_stock').val($('[name="_original_stock"]').val());
-				$manageStock.prop('checked', true).trigger('change');
+			if (buckets && $manageStock.length && !$manageStock.is(':checked') && $stock.val() === $stock.prop('defaultValue')) {
+				$stock.val($('[name="_original_stock"]').val()); // Not the number WooCommerce suggests for new products.
 			}
+			holdManaged($manageStock, buckets);
 			$manageStock.prop('disabled', buckets);
 			$('[name="_backorders"]').prop('disabled', buckets);
 			hideUnused($('._backorders_field'), made, allowsBackorders());
@@ -251,11 +264,8 @@
 				return;
 			}
 
-			if (changed && buckets && !$manage.is(':checked')) {
-				$manage.prop('checked', true).trigger('change');
-			}
-			if (buckets) {
-				$backorders.val('no');
+			if (changed) {
+				holdManaged($manage, buckets);
 			}
 			$manage.prop('disabled', buckets && $manage.is(':checked'));
 			$backorders.prop('disabled', buckets);
@@ -368,6 +378,9 @@
 				$stock.val('0');
 			}
 			if (!$cell.has($stock).length) {
+				if ($stock.is(':focus')) {
+					$stock.trigger('blur'); // Moving it would do that halfway, and its change event comes back here.
+				}
 				$cell.append($stock);
 			}
 			$stock.attr('aria-label', 'made' === fields.units ? labels.rowMade : labels.rowStock);
