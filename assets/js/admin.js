@@ -11,10 +11,12 @@
 		var $editor = $('#woocommerce-product-data');
 		var context = $product.data('context');
 		var texts = context.texts;
+		var labels = context.fields;
 
 		/* ---- What shoppers see ---- */
 
 		var $productMode = $('#cwcc_product_availability');
+		var savedProductMode = $('[name="cwcc_original_product_availability"]').val();
 
 		function isVariable() {
 			return 0 === String($('#product-type').val()).indexOf('variable');
@@ -33,21 +35,25 @@
 			return 'no' !== ($field.is('select') ? $field.val() : $field.filter(':checked').val());
 		}
 
+		/* The mode that applies to a variation: its own, or the product's. Still "follow" when the tag decides. */
+		function variationMode(mode, productMode) {
+			return 'follow' === mode ? productMode || $productMode.val() : mode;
+		}
+
+		/* The same with the tag looked up. */
+		function withTag(mode) {
+			return 'follow' === mode ? (context.tagged ? 'made_to_order' : 'ready') : mode;
+		}
+
 		/**
-		 * item: mode, isVariation, stock, quantity, and available (for sale by WooCommerce's stock alone).
+		 * item: mode (for a variation the one that applies), available (for sale by WooCommerce's stock alone),
+		 * stock, and whether that is counted for the item or shared by the whole product; quantity.
 		 * Returns the state and the text for it.
 		 */
 		function describe(item) {
-			var mode = item.mode;
+			var mode = withTag(item.mode);
 			var stock = Number(item.stock);
 			var state;
-
-			if ('follow' === mode && item.isVariation) {
-				mode = $productMode.val();
-			}
-			if ('follow' === mode) {
-				mode = context.tagged ? 'made_to_order' : 'ready';
-			}
 
 			if ('buckets' === mode && !context.stockManagement) {
 				return { state: 'out_of_stock', text: texts.out_of_stock + (item.isRow ? '' : '. ' + texts.not_counted) }; // The table has a notice.
@@ -63,6 +69,14 @@
 					};
 				}
 				state = stock > 0 ? 'ready_to_ship' : Number(item.quantity) > 0 ? 'made_to_order' : 'out_of_stock';
+			} else if (!item.available && 'made_to_order' === mode && (item.counted || item.shared)) {
+				return {
+					state: 'out_of_stock',
+					text: (stock > 0 ? texts.few_to_make : item.shared ? texts.none_shared : texts.none_to_make)
+						.replace('%1$s', stock)
+						.replace('%2$s', context.noStock)
+						.replace('%s', stock)
+				};
 			} else if (!item.available) {
 				state = 'out_of_stock';
 			} else {
@@ -76,13 +90,71 @@
 			$summary.attr('class', 'cwcc-summary cwcc-state-' + result.state).text(result.text);
 		}
 
-		/* The stock quantity is the first of two counts, so its label says which one. */
-		function labelStock($field, buckets) {
+		/* ---- WooCommerce's stock fields ---- */
+
+		/* Whether WooCommerce's quantity counts units on the shelf or units that can be made. */
+		function unitsOf(mode) {
+			return 'made_to_order' === withTag(mode) ? 'made' : 'stock';
+		}
+
+		/**
+		 * When a mode is chosen that gives the number another meaning, return the meaning it had until the number is changed.
+		 * $input keeps what the number meant when it was entered; saved holds the stored number and its meaning.
+		 */
+		function formerUnits($input, units, saved) {
+			var entered = $input.data('cwcc-entered') || saved;
+			if (entered.value !== $input.val()) {
+				entered = { value: $input.val(), units: units };
+			}
+			$input.data('cwcc-entered', entered);
+			return entered.units !== units && 0 !== Number(entered.value) ? entered.units : '';
+		}
+
+		/* Label, help and check note for the quantity. A mode that comes from the tag leaves WooCommerce's label. */
+		function labelStock($input, mode, saved, help) {
+			var $field = $input.closest('.form-field');
 			var $label = $field.find('label').first();
+			var made = 'made_to_order' === mode;
+			var former = formerUnits($input, unitsOf(mode), { value: saved.stock, units: unitsOf(saved.mode) });
+
+			if (!$input.length) {
+				return;
+			}
 			if (undefined === $label.data('cwcc-label')) {
 				$label.data('cwcc-label', $label.text());
+				$field.append(
+					$('<span class="description cwcc-stock-help"></span>').text(help),
+					$('<span class="description cwcc-stock-check" role="status"></span>')
+				);
 			}
-			$label.toggleClass('cwcc-stock-label', buckets).text(buckets ? context.stockLabel : $label.data('cwcc-label'));
+			$label.toggleClass('cwcc-stock-label', 'buckets' === mode).text(made ? labels.made : 'buckets' === mode ? labels.stock : $label.data('cwcc-label'));
+			$field.find('.woocommerce-help-tip').toggleClass('cwcc-off', made);
+			$field.find('.cwcc-stock-help').toggleClass('cwcc-off', !made);
+			$field.find('.cwcc-stock-check').toggleClass('cwcc-off', !former).text(former ? ('stock' === former ? labels.stockToMade : labels.madeToStock).replace('%s', $input.val()) : '');
+		}
+
+		/* Hide a field that is about units on the shelf, unless it is in use: then it still has an effect. */
+		function hideUnused($field, hide, used) {
+			if (used) {
+				$field.data('cwcc-used', true);
+			}
+			$field.toggleClass('cwcc-off', hide && !$field.data('cwcc-used'));
+		}
+
+		/* "In stock" as a stock status only means that the item is for sale. */
+		function labelStatus($fields, made) {
+			$fields.each(function () {
+				var $field = $(this);
+				var $text = $field.is('select') ? $field.find('option[value="instock"]') : $field.filter('[value="instock"]').parent();
+				var node = $text.contents().last()[0];
+				if (!node || 3 !== node.nodeType) {
+					return;
+				}
+				if (undefined === $text.data('cwcc-label')) {
+					$text.data('cwcc-label', node.nodeValue);
+				}
+				node.nodeValue = made ? ' ' + labels.forSale : $text.data('cwcc-label');
+			});
 		}
 
 		/* ---- Inventory tab ---- */
@@ -100,7 +172,10 @@
 
 		function refreshProduct() {
 			var variable = isVariable();
+			var $stock = $('#_stock');
 			var buckets;
+			var made;
+			var counted;
 
 			// The counts of a variable product belong to its variations.
 			$productMode.find('option[value="buckets"]').prop({ hidden: variable, disabled: variable });
@@ -112,6 +187,7 @@
 				$productMode.val('buckets');
 			}
 			buckets = 'buckets' === $productMode.val();
+			made = 'made_to_order' === $productMode.val();
 
 			// Both counts need managed stock without backorders. The server sets both, too.
 			if (buckets && $manageStock.length && !$manageStock.is(':checked')) {
@@ -120,16 +196,24 @@
 			}
 			$manageStock.prop('disabled', buckets);
 			$('[name="_backorders"]').prop('disabled', buckets);
-			$('._backorders_field').toggleClass('cwcc-off', buckets);
+			hideUnused($('._backorders_field'), made, allowsBackorders());
+			if (buckets) {
+				$('._backorders_field').addClass('cwcc-off');
+			}
+			hideUnused($('._low_stock_amount_field'), made, '' !== ($('#_low_stock_amount').val() || ''));
+			labelStatus($('[name="_stock_status"]'), made);
 
-			labelStock($stockField, buckets);
-			$quantityField.toggleClass('cwcc-off', !buckets);
-			$summaryLine.insertAfter(buckets && $stockField.length ? $quantityField : $modeField);
+			labelStock($stock, $productMode.val(), { mode: savedProductMode, stock: $('[name="_original_stock"]').val() }, labels.help);
+			// A count that is not shown is not submitted either, so it stays as it is.
+			$quantityField.toggleClass('cwcc-off', !buckets).find('input').prop('disabled', !buckets);
+			counted = $manageStock.is(':checked');
+			$summaryLine.insertAfter(!$stockField.length ? $modeField : buckets ? $quantityField : made && counted ? $stockField : $modeField);
 			show($summaryLine.find('.cwcc-summary'), {
 				mode: $productMode.val(),
-				stock: $('#_stock').val(),
+				stock: $stock.val(),
+				counted: counted,
 				quantity: $quantityField.find('input').val(),
-				available: $manageStock.is(':checked') ? productHasStock() : 'outofstock' !== $('[name="_stock_status"]').filter('select, :checked').val()
+				available: counted ? productHasStock() : 'outofstock' !== $('[name="_stock_status"]').filter('select, :checked').val()
 			});
 
 			showProductStockWarning();
@@ -155,7 +239,12 @@
 			var $quantityField = $variation.find('.cwcc-quantity-field');
 			var $summaryLine = $variation.find('.cwcc-summary-line');
 			var $backorders = $variation.find('[name^="variable_backorders"]');
-			var buckets = 'buckets' === $mode.val();
+			var $lowStock = $variation.find('[name^="variable_low_stock_amount"]');
+			var mode = variationMode($mode.val());
+			var buckets = 'buckets' === mode;
+			var made = 'made_to_order' === mode;
+			var counted;
+			var shared;
 			var available;
 
 			if (!$mode.length) {
@@ -169,27 +258,44 @@
 				$backorders.val('no');
 			}
 			$manage.prop('disabled', buckets && $manage.is(':checked'));
-			$backorders.prop('disabled', buckets).closest('.form-field').toggleClass('cwcc-off', buckets);
+			$backorders.prop('disabled', buckets);
+			hideUnused($backorders.closest('.form-field'), made, 'no' !== $backorders.val());
+			if (buckets) {
+				$backorders.closest('.form-field').addClass('cwcc-off');
+			}
+			hideUnused($lowStock.closest('.form-field'), made, '' !== ($lowStock.val() || ''));
+			labelStatus($variation.find('[name^="variable_stock_status"]'), made);
+			counted = $manage.is(':checked');
+			shared = !counted && $manageStock.is(':checked');
 
 			// Next to the stock quantity, where the backorders field was.
 			if ($stockField.length && !$stockField.next().is($quantityField)) {
 				$stockField.after($quantityField);
 			}
-			labelStock($stockField, buckets);
-			$quantityField.toggleClass('cwcc-off', !buckets);
-			$summaryLine.insertAfter(buckets && $manage.is(':checked') ? $quantityField : $mode.closest('.form-field'));
+			labelStock(
+				$stock,
+				mode,
+				{
+					mode: variationMode($variation.find('[name^="cwcc_original_availability"]').val(), savedProductMode),
+					stock: $variation.find('[name^="variable_original_stock"]').val()
+				},
+				labels.helpVariation
+			);
+			$quantityField.toggleClass('cwcc-off', !buckets).find('input').prop('disabled', !buckets);
+			$summaryLine.insertAfter(counted && buckets ? $quantityField : counted && made ? $stockField : $mode.closest('.form-field'));
 
-			if ($manage.is(':checked')) {
+			if (counted) {
 				available = Number($stock.val()) > context.noStock || 'no' !== $backorders.val();
-			} else if ($manageStock.is(':checked')) {
+			} else if (shared) {
 				available = productHasStock();
 			} else {
 				available = 'outofstock' !== $variation.find('[name^="variable_stock_status"]').val();
 			}
 			show($summaryLine.find('.cwcc-summary'), {
-				mode: $mode.val(),
-				isVariation: true,
-				stock: $stock.val(),
+				mode: mode,
+				stock: shared ? $('#_stock').val() : $stock.val(),
+				counted: counted,
+				shared: shared,
 				quantity: $quantityField.find('input').val(),
 				available: available
 			});
@@ -241,25 +347,56 @@
 			return changes;
 		}
 
-		function refreshRow($row) {
-			var buckets = 'buckets' === field($row, 'availability').val();
-			var managed = context.stockManagement && (buckets || '1' === was($row, 'managed'));
-			var $stock = field($row, 'stock').prop('disabled', !managed);
+		/* The fields a row has with a mode: WooCommerce's quantity in one of the two columns, and the second count. */
+		function fieldsOf($row, chosen) {
+			var mode = withTag(variationMode(chosen));
+			var counted = context.stockManagement && ('buckets' === mode || '1' === was($row, 'managed'));
+			return { mode: mode, counted: counted, units: unitsOf(mode), quantity: 'buckets' === mode };
+		}
 
-			field($row, 'quantity').prop('disabled', !buckets);
-			if (managed && '' === $stock.val()) {
+		function refreshRow($row) {
+			var fields = fieldsOf($row, field($row, 'availability').val());
+			var $stock = field($row, 'stock').prop('disabled', !fields.counted);
+			var $cells = $row.find('.cwcc-in-stock, .cwcc-can-be-made');
+			var $cell = $cells.filter('made' === fields.units ? '.cwcc-can-be-made' : '.cwcc-in-stock');
+			var shared = !fields.counted && $manageStock.is(':checked');
+			var available;
+			var former;
+
+			field($row, 'quantity').prop('disabled', !fields.quantity);
+			if (fields.counted && '' === $stock.val()) {
 				$stock.val('0');
 			}
+			if (!$cell.has($stock).length) {
+				$cell.append($stock);
+			}
+			$stock.attr('aria-label', 'made' === fields.units ? labels.rowMade : labels.rowStock);
+
+			available = fields.counted ? Number($stock.val()) > context.noStock || '1' === was($row, 'backorders') : shared ? productHasStock() : '1' === was($row, 'in-stock');
+			former = formerUnits($stock, fields.units, { value: was($row, 'stock'), units: unitsOf(variationMode(was($row, 'availability'), savedProductMode)) });
+			$cells.find('small').remove();
+			if (fields.counted && former) {
+				$('<small class="cwcc-stock-check"></small>')
+					.text('stock' === former ? labels.rowStockToMade : labels.rowMadeToStock)
+					.attr('title', ('stock' === former ? labels.stockToMade : labels.madeToStock).replace('%s', $stock.val()))
+					.appendTo($cell);
+			} else if ('made_to_order' === fields.mode && !fields.counted && !shared && available) {
+				$('<small></small>').text(labels.noLimit).appendTo($cell);
+			}
+
+			markEmpty($row);
+
 			$row.find('[data-field]').each(function () {
 				$(this).toggleClass('cwcc-changed', !this.disabled && $(this).val() !== was($row, $(this).attr('data-field')));
 			});
 			show($row.find('.cwcc-summary'), {
-				mode: field($row, 'availability').val(),
-				isVariation: true,
+				mode: fields.mode,
 				isRow: true,
-				stock: $stock.val(),
+				stock: shared ? $('#_stock').val() : $stock.val(),
+				counted: fields.counted,
+				shared: shared,
 				quantity: field($row, 'quantity').val(),
-				available: managed ? Number($stock.val()) > context.noStock || '1' === was($row, 'backorders') : '1' === was($row, 'in-stock')
+				available: available
 			});
 		}
 
@@ -282,6 +419,7 @@
 				refreshRow($(this));
 			});
 			writeChanges();
+			showFillFields();
 			showProductStockWarning();
 		}
 
@@ -343,27 +481,64 @@
 			var $target = $table.find('.cwcc-fill-target');
 			$target.text(count ? $target.attr('data-selected').replace('%d', count) : $target.attr('data-all'));
 			$table.find('.cwcc-select-all').prop({ checked: count > 0 && count === total, indeterminate: count > 0 && count < total });
+			showFillFields();
+		}
+
+		function fillRows() {
+			var $rows = selectedRows();
+			return $rows.length ? $rows : $table.find('.cwcc-row');
+		}
+
+		/* On a phone each cell has its own label, which has to go with the number. */
+		function markEmpty($row) {
+			$row.find('.cwcc-in-stock, .cwcc-can-be-made').each(function () {
+				$(this).toggleClass('cwcc-empty', !$(this).find('input:enabled, small').length);
+			});
+		}
+
+		/* Offer a number only if a row to be filled has it, with the availability it will have. */
+		function showFillFields() {
+			var chosen = $table.find('[data-fill="availability"]').val();
+			var stock = false;
+			var made = false;
+			fillRows().each(function () {
+				var fields = fieldsOf($(this), chosen || field($(this), 'availability').val());
+				stock = stock || (fields.counted && 'stock' === fields.units);
+				made = made || fields.quantity || (fields.counted && 'made' === fields.units);
+			});
+			$table.find('[data-fill="stock"]').prop('disabled', !stock);
+			$table.find('[data-fill="quantity"]').prop('disabled', !made);
+			markEmpty($table.find('.cwcc-fill'));
 		}
 
 		function fill() {
-			var $rows = selectedRows();
-			$rows = $rows.length ? $rows : $table.find('.cwcc-row');
+			var $rows = fillRows();
+			var value = function (name) {
+				return $table.find('[data-fill="' + name + '"]:enabled').val() || '';
+			};
+			var values = { availability: value('availability'), '.cwcc-in-stock': value('stock'), '.cwcc-can-be-made': value('quantity') };
 
-			// Availability first: it decides which counts a row has.
-			$.each(['availability', 'stock', 'quantity'], function (i, name) {
-				var value = $table.find('[data-fill="' + name + '"]').val();
-				if ('' !== value) {
-					$rows.each(function () {
-						field($(this), name).filter(':enabled').val(value);
-						refreshRow($(this));
-					});
+			$rows.each(function () {
+				var $row = $(this);
+				// Availability first: it decides which numbers a row has, and in which column.
+				if ('' !== values.availability) {
+					field($row, 'availability').val(values.availability);
+					refreshRow($row);
 				}
+				$.each(['.cwcc-in-stock', '.cwcc-can-be-made'], function (i, column) {
+					if ('' !== values[column]) {
+						$row.find(column).find('input:enabled').val(values[column]);
+					}
+				});
+				refreshRow($row);
 			});
-			writeChanges();
-			showProductStockWarning();
 			$table.find('[data-fill]').val('');
+			writeChanges();
+			showFillFields();
+			showProductStockWarning();
 		}
 
+		$table.on('change', '[data-fill="availability"]', showFillFields);
 		$table.on('click', '.cwcc-select', function (event) {
 			var $boxes = $table.find('.cwcc-select');
 			var index = $boxes.index(this);

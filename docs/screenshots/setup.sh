@@ -56,7 +56,7 @@ $counts = static function ( WC_Product $product, int $stock, int $made_to_order 
 
 $length = new WC_Product_Attribute();
 $length->set_name( 'Length' );
-$length->set_options( array( '1 m', '2 m', '3 m' ) );
+$length->set_options( array( '1 m', '2 m', '3 m', '5 m', '10 m' ) );
 $length->set_visible( true );
 $length->set_variation( true );
 $cable = new WC_Product_Variable();
@@ -74,6 +74,19 @@ foreach ( array( '1 m' => array( 12, 10, 8 ), '2 m' => array( 2, 5, 11 ), '3 m' 
 	$variation->set_regular_price( (string) $price );
 	$counts( $variation, $stock, $made_to_order );
 }
+// Made to order only: one with a number that can be made, one without a limit.
+foreach ( array( '5 m' => array( 6, 18 ), '10 m' => array( null, 29 ) ) as $option => list( $made_to_order, $price ) ) {
+	$variation = new WC_Product_Variation();
+	$variation->set_parent_id( $cable->get_id() );
+	$variation->set_menu_order( (int) $option );
+	$variation->set_attributes( array( 'length' => $option ) );
+	$variation->set_sku( 'CABLE-' . str_replace( ' ', '', $option ) );
+	$variation->set_regular_price( (string) $price );
+	Stock::set_availability( $variation, 'made_to_order', null );
+	$variation->set_manage_stock( null !== $made_to_order );
+	$variation->set_stock_quantity( $made_to_order );
+	$variation->save();
+}
 WC_Product_Variable::sync( $cable->get_id() );
 
 $product = static function ( string $name, string $price ): WC_Product_Simple {
@@ -86,6 +99,8 @@ $counts( $product( 'Walnut Serving Board', '36' ), 4, 6 );
 
 $hook = $product( 'Brass Wall Hook', '22' );
 Stock::set_availability( $hook, 'made_to_order', null );
+$hook->set_manage_stock( true );
+$hook->set_stock_quantity( 8 );
 $hook->save();
 
 $towel = wc_get_product( wc_get_products( array( 'name' => 'Linen Tea Towel', 'return' => 'ids' ) )[0] );

@@ -13,7 +13,29 @@ This needs WooCommerce 11.3.1 or newer. See [With an older WooCommerce](#with-an
 | **Made to order only** | Always made to order, also without the tag. |
 | **In stock first, then made to order** | You give two numbers: how many are on the shelf, and how many more you can make. For simple products and variations. A variable product itself does not offer it, because each variation has its own numbers. |
 
-With **In stock only** and **Made to order only**, WooCommerce's own stock settings decide whether the item can be bought, and the plugin does not change its stock.
+Most items need one of the middle two. With them, WooCommerce's own stock settings decide whether the item can be bought, and the plugin does not change its stock.
+
+The editor shows only the numbers that a choice uses:
+
+| Choice | Numbers |
+|---|---|
+| **In stock only** | WooCommerce's stock fields, as always. |
+| **Made to order only**, with **Stock management** on | One: **Can be made to order**. It counts down with each sale, and the item is out of stock at 0. |
+| **Made to order only**, with **Stock management** off | None. There is no limit. |
+| **In stock first, then made to order** | Two: **Quantity in stock (ready to ship)** and **Can be made to order**. |
+
+A variation set to **Follow product** shows the fields of its product's choice. While only the tag decides, WooCommerce's fields stay as they are.
+
+## Made to order only
+
+![Inventory tab of a Brass Wall Hook: Availability Made to order only, Can be made to order 8](images/product-made-to-order.png)
+
+**Can be made to order** is WooCommerce's stock quantity under another name, because nothing of this item is on a shelf. To sell without a limit, turn off **Stock management** (**Manage stock?** on a variation).
+
+!!! warning "Changing between the choices"
+    WooCommerce has one stock quantity, and it keeps its value when you change the choice. If you change **In stock first, then made to order** to **Made to order only**, the 4 that were on the shelf become 4 that can be made. The other way round, 4 that can be made become 4 that are ready to ship. A note beside the number says so when it happens: check the number before you save.
+
+    The second number of **In stock first, then made to order** is not used by the other choices. It is kept, and is there again when you change back.
 
 ## In stock first, then made to order
 
@@ -28,11 +50,17 @@ The item is out of stock when both numbers are 0. Backorders are never used, and
 
 ## How an order is allocated
 
-The store looks at the whole cart:
+An order ships as a whole, so the store looks at the whole cart. One of these is enough to make the order made to order:
 
-1. If nothing in it has to be made, units come from the shelf.
-2. An order has to be made if it holds a made-to-order item, or asks for more units of an item than are on the shelf. Then every "in stock first" item is made to order too, as far as its **Can be made to order** number allows. The shelf units stay for the next shopper who wants only items in stock.
-3. If that number is too small, the rest comes from the shelf.
+- it holds a made-to-order item: one set to **Made to order only**, or one that follows the tag and has it;
+- it holds an "in stock first" item in a larger quantity than is on the shelf. Two lines of the same item count together, and units [held](#holding-stock) for unpaid orders are not on the shelf.
+
+Then:
+
+1. If neither is the case, all units come from the shelf.
+2. If the order is made to order, all its "in stock first" items are made to order, as far as their **Can be made to order** numbers allow. The shelf units stay for the next shopper who wants only items in stock.
+3. If that number is too small, the rest comes from the shelf. An item with 0 that can be made therefore stays in stock.
+4. **In stock only** items never switch. They ship with the rest.
 
 A Patch Cable with 2 in stock and 5 that can be made:
 
@@ -44,7 +72,7 @@ A Patch Cable with 2 in stock and 5 that can be made:
 | 6 cables | 5 made to order, 1 from the shelf | 1 / 0 |
 | 8 cables | Cannot be added. 7 is the most. | 2 / 5 |
 
-When the table is removed from the cart, the cable comes from the shelf again. An order ships as a whole, so **In stock only** items are never switched; they ship with the rest.
+When the table is removed from the cart, the cable comes from the shelf again.
 
 If you ship a made-to-order unit from the shelf after all, lower **Quantity in stock** and raise **Can be made to order** by hand.
 
@@ -102,22 +130,31 @@ Go to **Product data → Variations** and open the variation.
 
 ### Many variations
 
-The **Bulk availability** tab of a variable product lists every variation with its choice and both numbers.
+The **Bulk availability** tab of a variable product lists every variation with its choice and the numbers it uses.
 
-![Bulk availability table with three variations of the Patch Cable](images/bulk-availability.png)
+![Bulk availability table with five lengths of the Patch Cable: three with both numbers, one with only Can be made, one without a limit](images/bulk-availability.png)
 
-- Edit single rows, or enter values in the top row and press **Apply** to fill all rows.
+- A row has a number only where its choice uses one: **In stock** for units on the shelf, **Can be made** for units with the lead time. **No limit** means that nothing is counted.
+- Edit single rows, or enter values in the top row and press **Apply** to fill all rows that use them.
 - Tick rows to fill only those. Shift-click ticks a range.
 - Press **Update** on the product to save. Only what you changed is saved.
 - If a sale or another person changed a value since the table was loaded, it is not overwritten. A message names it.
 
-In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf.
+In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf. For **Made to order only** items it is the number that can be made.
 
 ## Badges
 
-The **Products** list shows the choice and the numbers in the Stock column, so you can see them without opening anything. A variable product shows the totals of its "in stock first" variations. Each variation row in the editor has a badge too.
+The **Products** list shows a badge in the Stock column for items that can be made to order. Other items stay as WooCommerce shows them.
 
-![Products list with badges such as 2 in stock, 5 can be made and Made to order only](images/products-list.png)
+| Item | Badge |
+|---|---|
+| In stock first, then made to order | `4 in stock · 6 can be made`. A variable product shows the totals of its "in stock first" variations. |
+| Made to order only | `Made to order · 8 can be made`, or `Made to order` without a limit |
+| Variable product with some variations set to made to order only | `Made to order: 2 of 5 variations`, if none sells from stock first |
+
+![Products list with the badges 4 in stock, 6 can be made and Made to order, 8 can be made](images/products-list.png)
+
+In the editor, the row of each variation has a badge with its choice.
 
 ## Orders
 

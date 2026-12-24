@@ -11,7 +11,18 @@ An item set to [In stock first, then made to order](availability.md) has the API
 | Ready to ship | `stock_quantity` (WooCommerce) | Units on the shelf |
 | Made to order | `casoware_craftclock.made_to_order_quantity` | Units that can still be sold with the lead time |
 
-Both at 0 means out of stock. The store lowers the counts when WooCommerce takes stock for an order, and returns units on cancellation or a restocked refund. [How an order is allocated](availability.md#how-an-order-is-allocated) decides which count they come from. Backorders are not used.
+Only `buckets` items have the second count. For all others `made_to_order_quantity` is `null`:
+
+| `availability` | `stock_quantity`, if `manage_stock` is on | `made_to_order_quantity` |
+|---|---|---|
+| `buckets` | Units on the shelf | A number |
+| `ready` | Units on the shelf | `null` |
+| `made_to_order` | Units that can still be **made**. Nothing is on a shelf. Without managed stock there is no limit. | `null` |
+| `follow` | As for the product's own setting. If that is `follow` too, the tag decides: units that can be made with the tag, units on the shelf without it. | `null` |
+
+So do not read `stock_quantity` as "on the shelf" without looking at `state` or `availability`.
+
+For a `buckets` item, both at 0 means out of stock. The store lowers the counts when WooCommerce takes stock for an order, and returns units on cancellation or a restocked refund. [How an order is allocated](availability.md#how-an-order-is-allocated) decides which count they come from. Backorders are not used.
 
 ## Read
 
@@ -75,7 +86,9 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 - `state` and `warning` are ignored on write, so you can send back a value you read.
 - Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
 - An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
-- Changing away from `buckets` keeps `manage_stock` on and keeps both counts.
+- Send `made_to_order_quantity` as a number only for an item that is `buckets`, or becomes so in the same request. `null` changes nothing, so you can send back what you read.
+- Changing away from `buckets` keeps `manage_stock` on and keeps `stock_quantity`. When you change to `made_to_order`, that number starts to count units that can be made, so send the right one in the same request.
+- The made-to-order count reads as `null` after such a change, but it is kept. If you set `buckets` again without a number, it is back, and the response shows it.
 - `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request.
 - On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
 - Counts are absolute values. A sale between your read and your write is overwritten, so write when something happens (units built, a stock count), right after a fresh read, and not on a timer.
@@ -89,8 +102,9 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 
 - `casoware_craftclock` that is not an object, or a key in it that does not exist;
 - an `availability` other than the four values;
-- a `made_to_order_quantity` that is negative, a fraction or `null`;
-- `buckets`, or a quantity above 0, on a variable product itself. Set them on its variations;
+- a `made_to_order_quantity` that is negative or a fraction;
+- a number as `made_to_order_quantity` for an item that is not `buckets` and does not become so in the request;
+- `buckets`, or a `made_to_order_quantity`, on a variable product itself. Set them on its variations;
 - `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;
 - any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `state` follows the tag, because [only that is used](availability.md#with-an-older-woocommerce).
 
