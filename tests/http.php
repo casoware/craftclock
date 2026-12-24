@@ -22,6 +22,7 @@ const SHOPPER_ADDRESS = array(
 final class Shopper {
 	private array $cookies = array();
 	private string $nonce  = '';
+	private string $form   = '';
 
 	/** Load a page. $path is a path on the store or a full store URL. */
 	public function get( string $path ): array {
@@ -43,6 +44,11 @@ final class Shopper {
 		return $this->store_api( 'GET', 'cart' )['json'];
 	}
 
+	/** Remove a line from the cart. */
+	public function remove( string $key ): array {
+		return $this->store_api( 'POST', 'cart/remove-item', array( 'key' => $key ) );
+	}
+
 	/** Place the order as the Checkout block does. $data replaces parts of the request. */
 	public function checkout( array $data = array() ): array {
 		return self::send( array( $this->checkout_request( $data ) ) )[0];
@@ -52,6 +58,12 @@ final class Shopper {
 	public function classic_add( WC_Product $product, int $quantity = 1 ): array {
 		$fields = array( 'product_id' => $product->get_id(), 'quantity' => $quantity );
 		return self::send( array( array( $this, 'POST', '/?wc-ajax=add_to_cart', http_build_query( $fields ), array() ) ) )[0];
+	}
+
+	/** Load the classic checkout page now, for a form that is submitted later with classic_checkout(). */
+	public function open_classic_checkout(): string {
+		$this->form = $this->get( '/classic-checkout/' )['body'];
+		return $this->form;
 	}
 
 	/** Submit the classic checkout form. $fields replaces form fields. */
@@ -106,7 +118,8 @@ final class Shopper {
 	}
 
 	private function classic_checkout_request( array $fields = array() ): array {
-		$page = $this->get( '/classic-checkout/' )['body'];
+		$page       = '' === $this->form ? $this->open_classic_checkout() : $this->form;
+		$this->form = '';
 		if ( ! preg_match( '/name="woocommerce-process-checkout-nonce" value="([^"]+)"/', $page, $match ) ) {
 			throw new RuntimeException( 'No checkout form. Is the cart empty?' );
 		}

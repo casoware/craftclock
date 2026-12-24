@@ -1,0 +1,151 @@
+<?php
+/**
+ * Orders that take stock without a fresh checkout: made by hand, over REST, paid after the hold ran out, or after a failed payment.
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use Casoware\CraftClock\Stock;
+
+$keys  = array( '_cwcc_ready_quantity', '_cwcc_made_to_order_quantity', '_cwcc_ready_taken', '_cwcc_made_to_order_taken' );
+$split = static fn( WC_Order $order ): array => array_map( static fn( string $key ): int => (int) ( line_meta( $order )[0][ $key ] ?? -1 ), $keys );
+$notes = static fn( WC_Order $order ): string => implode( "\n", wp_list_pluck( wc_get_order_notes( array( 'order_id' => $order->get_id() ) ), 'content' ) );
+
+/** An unpaid order as the checkout leaves it: stock held, split promised. */
+$unpaid = static function ( WC_Product $product, int $quantity ): WC_Order {
+	$order = create_order( array( array( $product, $quantity ) ), 'pending' );
+	try {
+		do_action( 'woocommerce_checkout_order_created', $order );
+	} catch ( Exception ) {
+		wc_release_stock_for_order( $order );
+		do_action( 'woocommerce_checkout_order_created', $order ); // This shopper saw no cart, so the first try only tells them the split.
+	}
+	return reload_order( $order );
+};
+$expire = static function ( WC_Order $order ): void {
+	global $wpdb;
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->wc_reserved_stock} SET expires = NOW() - INTERVAL 1 MINUTE WHERE order_id = %d", $order->get_id() ) );
+};
+local_cart( array() );
+
+// By hand.
+$item  = bucket_product( 1, 5 );
+$order = create_order( array( array( $item, 3 ) ), 'pending' );
+check( 'by hand: nothing promised yet', array( -1, -1, -1, -1 ), $split( $order ) );
+$order->update_status( 'processing' );
+$order = reload_order( $order );
+check( 'by hand: recorded with the stock', array( 0, 3, 0, 3 ), $split( $order ) );
+check( 'by hand: text and flag', array( 'Made to Order', '2-3 Weeks', 'yes' ), array( line_meta( $order )[0]['Availability'], line_meta( $order )[0]['Production Lead Time'], $order->get_meta( '_cwcc_has_made_to_order' ) ) );
+check( 'by hand: counts', array( 1, 2 ), buckets( $item ) );
+check( 'by hand: mail has the split', true, str_contains( implode( array_column( mails(), 'message' ) ), 'Production Lead Time' ) );
+
+// Over REST, paid at once, next to an item in another mode.
+wp_set_current_user( 1 );
+$item = bucket_product( 1, 5 );
+$made = simple_product();
+Stock::set_availability( $made, 'made_to_order', null );
+$made->save();
+$request = new WP_REST_Request( 'POST', '/wc/v3/orders' );
+$request->set_body_params( array( 'set_paid' => true, 'line_items' => array( array( 'product_id' => $item->get_id(), 'quantity' => 2 ), array( 'product_id' => $made->get_id(), 'quantity' => 1 ) ) ) );
+$response = rest_do_request( $request );
+check( 'REST: created', 201, $response->get_status() );
+$order = reload_order( $response->get_data()['id'] );
+check( 'REST: recorded', array( 0, 2, 0, 2 ), $split( $order ) );
+check( 'REST: the other line', array( 'Made to Order', '1' ), array( line_meta( $order )[1]['Availability'] ?? '', (string) ( line_meta( $order )[1]['_cwcc_made_to_order_quantity'] ?? '' ) ) );
+wp_set_current_user( 0 );
+
+// Paid in time, while others wait.
+$item   = bucket_product( 2, 3 );
+$first  = $unpaid( $item, 2 );
+$second = $unpaid( $item, 3 );
+check( 'promises', array( array( 2, 0 ), array( 0, 3 ) ), array( array_slice( $split( $first ), 0, 2 ), array_slice( $split( $second ), 0, 2 ) ) );
+check( 'everything is spoken for', false, ( new Shopper() )->add( $item )['status'] < 300 );
+$by_hand = create_order( array( array( $item, 1 ) ) );
+check( 'an order by hand does not take held units', array( array( 1, 3 ), array( 0, 1, 1, 0 ) ), array( buckets( $item ), $split( $by_hand ) ) );
+check( 'and says it is one too many', true, str_contains( $notes( $by_hand ), 'more than there are' ) );
+$by_hand->update_status( 'cancelled' );
+$second->payment_complete();
+$first->payment_complete();
+check( 'both get what they were promised', array( array( 2, 0, 2, 0 ), array( 0, 3, 0, 3 ), array( 0, 0 ) ), array( $split( reload_order( $first ) ), $split( reload_order( $second ) ), buckets( $item ) ) );
+
+// Promised units that a cancelled order freed: nobody loses a unit.
+$item  = bucket_product( 2, 3 );
+$first = $unpaid( $item, 2 );
+$third = $unpaid( $item, 3 );
+$first->update_status( 'cancelled' );
+$last = $unpaid( $item, 2 );
+$last->payment_complete();
+$third->payment_complete();
+check( 'after a cancelled hold', array( array( 0, 0 ), 5 ), array( buckets( $item ), $split( reload_order( $last ) )[2] + $split( reload_order( $last ) )[3] + $split( reload_order( $third ) )[2] + $split( reload_order( $third ) )[3] ) );
+
+// Paid after the hold ran out: another shopper has the ready unit now.
+$item = bucket_product( 1, 5 );
+$late = $unpaid( $item, 1 );
+$expire( $late );
+$next = $unpaid( $item, 1 );
+check( 'the next shopper gets the ready unit', array( 1, 0 ), array_slice( $split( $next ), 0, 2 ) );
+$late->payment_complete();
+$late = reload_order( $late );
+check( 'late payment takes a made-to-order unit', array( array( 1, 0, 0, 1 ), array( 1, 4 ) ), array( $split( $late ), buckets( $item ) ) );
+check( 'and the order says so', true, str_contains( $notes( $late ), 'promised as ready to ship' ) );
+$next->payment_complete();
+check( 'the next shopper keeps it', array( array( 1, 0, 1, 0 ), array( 0, 4 ) ), array( $split( reload_order( $next ) ), buckets( $item ) ) );
+$late->update_status( 'cancelled' );
+check( 'cancelled: back to where it came from', array( 0, 5 ), buckets( $item ) );
+
+// Nothing left at all.
+$item = bucket_product( 1, 0 );
+$late = $unpaid( $item, 1 );
+$expire( $late );
+create_order( array( array( $item, 1 ) ) );
+reset_mail();
+$late->payment_complete();
+check( 'paid order without units goes below zero, as in WooCommerce', array( -1, 0 ), buckets( $item ) );
+check( 'with a note', true, str_contains( $notes( $late ), 'more than there are' ) );
+check( 'and no backorder mail', array(), preg_grep( '/backorder/i', array_merge( array_column( mails(), 'subject' ), array_column( mails(), 'message' ) ) ) );
+reload_order( $late )->update_status( 'cancelled' );
+check( 'cancelled: zero again', array( 0, 0 ), buckets( $item ) );
+
+// Failed, then paid from the pay page.
+$pay = static function ( WC_Order $order ): void {
+	wc_clear_notices();
+	do_action( 'woocommerce_before_pay_action', $order );
+	if ( 0 === wc_notice_count( 'error' ) ) {
+		$order->payment_complete();
+	}
+};
+$item   = bucket_product( 1, 1 );
+$failed = $unpaid( $item, 1 );
+$failed->update_status( 'failed' );
+$pay( $failed );
+check( 'failed, then paid', array( array( 1, 0, 1, 0 ), array( 0, 1 ) ), array( $split( reload_order( $failed ) ), buckets( $item ) ) );
+
+$item   = bucket_product( 1, 1 );
+$failed = $unpaid( $item, 1 );
+$failed->update_status( 'failed' );
+$other = $unpaid( $item, 1 );
+$pay( $failed );
+check( 'ready unit gone: payment stops', array( true, false ), array( str_contains( wc_get_notices( 'error' )[0]['notice'] ?? '', 'Made to Order (2-3 Weeks)' ), $failed->is_paid() ) );
+check( 'the order shows the new split', 'Made to Order', line_meta( reload_order( $failed ) )[0]['Availability'] );
+$failed = reload_order( $failed );
+$pay( $failed );
+check( 'paying again works', array( array( 0, 1, 0, 1 ), array( 1, 0 ) ), array( $split( reload_order( $failed ) ), buckets( $item ) ) );
+
+$item   = bucket_product( 1, 0 );
+$failed = $unpaid( $item, 1 );
+$failed->update_status( 'failed' );
+$other = $unpaid( $item, 1 );
+$pay( $failed );
+check( 'sold out since: cannot be paid', array( 1, false, array( 1, 0 ) ), array( wc_notice_count( 'error' ), $failed->is_paid(), buckets( $item ) ) );
+wc_clear_notices();
+
+// The store raised the quantity while the order held stock for the old one.
+$item  = bucket_product( 1, 1 );
+$order = $unpaid( $item, 1 );
+$other = $unpaid( $item, 1 );
+$line  = current( $order->get_items() );
+$line->set_quantity( 2 );
+$line->save();
+$pay( $order );
+check( 'more units than held: cannot be paid', array( 1, false ), array( wc_notice_count( 'error' ), $order->is_paid() ) );
+wc_clear_notices();

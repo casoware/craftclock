@@ -57,18 +57,25 @@ final class Settings {
 		}
 
 		return array(
-			'tag_slug'              => 'made-to-order',
-			'lead_time'             => '',
-			'made_to_order_label'   => __( 'Made to Order', 'casoware-craftclock' ),
-			'show_in_stock'         => true,
-			'availability_label'    => __( 'Availability', 'casoware-craftclock' ),
-			'in_stock_value'        => __( 'In Stock', 'casoware-craftclock' ),
-			'global_title'          => '{made_to_order_label}{lead_time_suffix}',
-			'global_text'           => __( 'Please be advised that your order contains items made to order. Quoted shipping times begin after production of your order is completed. All items on the order will ship together.', 'casoware-craftclock' ),
-			'global_style'          => $style,
-			'areas'                 => $areas,
-			'admin_summary_enabled' => true,
-			'admin_summary_text'    => '{made_to_order_label}{lead_time_suffix}',
+			'tag_slug'                 => 'made-to-order',
+			'lead_time'                => '',
+			'made_to_order_label'      => __( 'Made to Order', 'casoware-craftclock' ),
+			'show_in_stock'            => true,
+			'availability_label'       => __( 'Availability', 'casoware-craftclock' ),
+			'in_stock_value'           => __( 'In Stock', 'casoware-craftclock' ),
+			'global_title'             => '{made_to_order_label}{lead_time_suffix}',
+			'global_text'              => __( 'Please be advised that your order contains items made to order. Quoted shipping times begin after production of your order is completed. All items on the order will ship together.', 'casoware-craftclock' ),
+			'global_style'             => $style,
+			'areas'                    => $areas,
+			'admin_summary_enabled'    => true,
+			'admin_summary_text'       => '{made_to_order_label}{lead_time_suffix}',
+			// Items with an availability of their own.
+			'ready_text'               => '{in_stock_value}',
+			'made_to_order_text'       => '{made_to_order_label}{lead_time_suffix}',
+			'limited_text'             => __( 'Only {ready_quantity} available to ship immediately', 'casoware-craftclock' ),
+			'switched_text'            => __( 'Made to order because this order contains other made-to-order items', 'casoware-craftclock' ),
+			'mixed_text'               => __( 'In-stock items on this order ship together with the made-to-order items once those are finished. To get them sooner, please place a separate order for them.', 'casoware-craftclock' ),
+			'restock_made_to_order_to' => 'made_to_order',
 		);
 	}
 
@@ -105,10 +112,11 @@ final class Settings {
 	 *
 	 * @param string $area Area key.
 	 * @param string $lead_time Lead time to interpolate, normally current or snapshotted.
+	 * @param string $label Made-to-order label the order was placed with. Empty for the current one.
 	 * @return array
 	 */
-	public static function get_area_config( string $area, string $lead_time ): array {
-		$settings = self::get_all();
+	public static function get_area_config( string $area, string $lead_time, string $label = '' ): array {
+		$settings = self::with_label( self::get_all(), $label );
 		$area_raw = isset( $settings['areas'][ $area ] ) && is_array( $settings['areas'][ $area ] )
 			? $settings['areas'][ $area ]
 			: array();
@@ -135,11 +143,25 @@ final class Settings {
 	 * Resolve admin summary text.
 	 *
 	 * @param string $lead_time Snapshotted lead time.
+	 * @param string $label Made-to-order label the order was placed with. Empty for the current one.
 	 * @return string
 	 */
-	public static function get_admin_summary_text( string $lead_time ): string {
-		$settings = self::get_all();
+	public static function get_admin_summary_text( string $lead_time, string $label = '' ): string {
+		$settings = self::with_label( self::get_all(), $label );
 		return self::interpolate( (string) $settings['admin_summary_text'], $lead_time, $settings );
+	}
+
+	/**
+	 * Resolve one of the texts for items with a mode.
+	 *
+	 * @param string $key Setting key: ready_text, made_to_order_text, limited_text, switched_text or mixed_text.
+	 * @param int    $ready_quantity Units ready to ship.
+	 * @return string
+	 */
+	public static function get_product_text( string $key, int $ready_quantity = 0 ): string {
+		$settings = self::get_all();
+		$text     = str_replace( '{ready_quantity}', (string) $ready_quantity, (string) $settings[ $key ] );
+		return self::interpolate( $text, (string) $settings['lead_time'], $settings );
 	}
 
 	/**
@@ -206,6 +228,12 @@ final class Settings {
 		$output['admin_summary_enabled'] = ! empty( $input['admin_summary_enabled'] );
 		$output['admin_summary_text']    = sanitize_text_field( (string) ( $input['admin_summary_text'] ?? $defaults['admin_summary_text'] ) );
 
+		foreach ( array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text' ) as $key ) {
+			$output[ $key ] = sanitize_text_field( (string) ( $input[ $key ] ?? $defaults[ $key ] ) );
+		}
+		$output['mixed_text']               = sanitize_textarea_field( (string) ( $input['mixed_text'] ?? $defaults['mixed_text'] ) );
+		$output['restock_made_to_order_to'] = 'ready' === ( $input['restock_made_to_order_to'] ?? '' ) ? 'ready' : 'made_to_order';
+
 		foreach ( self::AREAS as $area ) {
 			$raw = isset( $input['areas'][ $area ] ) && is_array( $input['areas'][ $area ] )
 				? $input['areas'][ $area ]
@@ -270,6 +298,32 @@ final class Settings {
 					</tr>
 					<?php self::render_text_row( 'availability_label', __( 'Availability field label', 'casoware-craftclock' ), $settings['availability_label'], __( 'Used for in-stock rows and made-to-order fallback rows when no lead time is set.', 'casoware-craftclock' ) ); ?>
 					<?php self::render_text_row( 'in_stock_value', __( 'In-stock field value', 'casoware-craftclock' ), $settings['in_stock_value'], '' ); ?>
+				</table>
+
+				<h2><?php esc_html_e( 'Items with their own availability', 'casoware-craftclock' ); ?></h2>
+				<p><?php esc_html_e( 'Used for products and variations whose Availability is set. It wins over the product tag. Placeholders for the texts: {in_stock_value}, {ready_quantity}, {made_to_order_label}, {lead_time}, and {lead_time_suffix}.', 'casoware-craftclock' ); ?></p>
+				<table class="form-table" role="presentation">
+					<?php self::render_text_row( 'ready_text', __( 'Product page: in stock', 'casoware-craftclock' ), $settings['ready_text'], __( 'Leave empty to show the stock text of WooCommerce.', 'casoware-craftclock' ), true ); ?>
+					<?php self::render_text_row( 'made_to_order_text', __( 'Product page: made to order', 'casoware-craftclock' ), $settings['made_to_order_text'], __( 'Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
+					<?php self::render_text_row( 'limited_text', __( 'Note: more than are in stock', 'casoware-craftclock' ), $settings['limited_text'], __( 'On the product page and on cart lines. Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
+					<?php self::render_text_row( 'switched_text', __( 'Note: other items are made to order', 'casoware-craftclock' ), $settings['switched_text'], __( 'On cart lines. Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
+					<tr>
+						<th scope="row"><label for="cwcc-mixed-text"><?php esc_html_e( 'Added to the cart and checkout notice', 'casoware-craftclock' ); ?></label></th>
+						<td>
+							<textarea class="large-text" rows="3" id="cwcc-mixed-text" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[mixed_text]"><?php echo esc_textarea( $settings['mixed_text'] ); ?></textarea>
+							<p class="description"><?php esc_html_e( 'When something in the cart could ship sooner in an order of its own. Leave empty to show nothing.', 'casoware-craftclock' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="cwcc-restock-made-to-order-to"><?php esc_html_e( 'Refunded made-to-order units', 'casoware-craftclock' ); ?></label></th>
+						<td>
+							<select id="cwcc-restock-made-to-order-to" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[restock_made_to_order_to]">
+								<option value="made_to_order" <?php selected( $settings['restock_made_to_order_to'], 'made_to_order' ); ?>><?php esc_html_e( 'Can be made to order again', 'casoware-craftclock' ); ?></option>
+								<option value="ready" <?php selected( $settings['restock_made_to_order_to'], 'ready' ); ?>><?php esc_html_e( 'Are ready to ship', 'casoware-craftclock' ); ?></option>
+							</select>
+							<p class="description"><?php esc_html_e( 'For refunds with “Restock refunded items”, when the availability is “In stock first, then made to order”. The units of a cancelled order always return to the count they came from.', 'casoware-craftclock' ); ?></p>
+						</td>
+					</tr>
 				</table>
 
 				<h2><?php esc_html_e( 'Global notice', 'casoware-craftclock' ); ?></h2>
@@ -449,6 +503,10 @@ final class Settings {
 		return 0 === $precision ? (int) $value : $value;
 	}
 
+	private static function with_label( array $settings, string $label ): array {
+		return '' === $label ? $settings : array_merge( $settings, array( 'made_to_order_label' => $label ) );
+	}
+
 	/**
 	 * Replace supported placeholders.
 	 */
@@ -462,6 +520,7 @@ final class Settings {
 				'{lead_time}'           => $lead_time,
 				'{lead_time_suffix}'    => $lead_time_suffix,
 				'{made_to_order_label}' => (string) $settings['made_to_order_label'],
+				'{in_stock_value}'      => (string) $settings['in_stock_value'],
 			)
 		);
 	}
