@@ -692,7 +692,7 @@ final class Order_Stock {
 		$ready = $more > 0 ? $promise['ready'] + min( $more, $ready ) : min( $quantity, $promise['ready'] );
 		self::set_promise( $item, self::pair( $ready, $quantity - $ready ), Plugin::get_line_lead_time( $item ) ?: Plugin::get_lead_time() );
 		$item->save();
-		Plugin::flag_order( $order, false );
+		Plugin::flag_order( wc_get_order( $order->get_id() ), false ); // The given order still has the old line.
 	}
 
 	private static function set_promise( \WC_Order_Item_Product $item, array $split, string $lead_time ): void {

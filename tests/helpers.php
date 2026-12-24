@@ -82,6 +82,27 @@ function save_product( WC_Product $product, array $props ): WC_Product {
 	return $product;
 }
 
+/** Create a simple product in stock buckets: units on the shelf, and units that can still be made. */
+function bucket_product( int $ready, int $made_to_order, array $props = array() ): WC_Product {
+	$product = simple_product( $props + array( 'manage_stock' => true, 'stock_quantity' => $ready ) );
+	set_buckets( $product, $ready, $made_to_order );
+	return reload_product( $product );
+}
+
+/** Put both counts on a product, as someone editing it would. */
+function set_buckets( WC_Product $product, int $ready, int $made_to_order ): void {
+	$product = reload_product( $product );
+	Casoware\CraftClock\Stock::set_availability( $product, 'buckets', $made_to_order );
+	$product->set_stock_quantity( $ready );
+	$product->save();
+}
+
+/** Units on the shelf and units that can still be made, as stored. */
+function buckets( WC_Product|int $product ): array {
+	$product = reload_product( $product );
+	return array( $product->get_stock_quantity(), (int) $product->get_meta( '_cwcc_made_to_order_quantity' ) );
+}
+
 /** Read again from the database, also after an HTTP request changed it. */
 function reload_product( WC_Product|int $product ): WC_Product {
 	wp_cache_flush();
