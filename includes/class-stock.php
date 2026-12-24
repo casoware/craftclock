@@ -603,7 +603,8 @@ final class Stock {
 		$is_last = count( $ids ) < $limit;
 		$ids     = array_map( 'intval', $at['tries'] ? array( $at['item'], ...$ids ) : $ids );
 		foreach ( $ids as $id ) {
-			if ( microtime( true ) > $end ) {
+			// At least one item, also when the query alone took too long. Otherwise a slow store never gets on.
+			if ( $id !== $ids[0] && microtime( true ) > $end ) {
 				$is_last = false;
 				break;
 			}

@@ -60,7 +60,7 @@ foreach ( array( 'before', 'after' ) as $when ) {
 		$items = $broken( 3 );
 		$on_save( $when, "if ( \$id === {$items[1]->get_id()} && ! is_file( \$log ) ) { touch( \$log ); posix_kill( getmypid(), 9 ); }" );
 		$start( $option );
-		$visit();
+		$visit() && $visit(); // A slow request ends before the second item. Then the next one is killed.
 		wp_cache_flush();
 		check( "killed $when saving, '$option': not done", array( true, $option ), array( is_file( $saves ), get_option( 'cwcc_supported' ) ) );
 		$finish();
@@ -87,20 +87,33 @@ $finish();
 
 /* ---- Many items: a part with every request, and no item twice ---- */
 $items = $broken( 8 );
-$on_save( 'before', 'file_put_contents( $log, "$id\n", FILE_APPEND ); usleep( 200000 );' );
+// Half a second for each request, and 0.2 seconds or more for an item: one to three items, however busy the machine is.
+$on_save( 'before', 'static $request = null; $request ??= uniqid(); file_put_contents( $log, "$request $id\n", FILE_APPEND ); usleep( 200000 );' );
 $start();
 $visit();
 wp_cache_flush();
 $done = count( array_keys( array_map( $status, $items ), 'instock', true ) );
-check( 'one request does a part', array( true, '' ), array( $done > 0 && $done < 6, get_option( 'cwcc_supported' ) ) );
+check( 'one request does a part', array( true, '' ), array( $done >= 1 && $done <= 3, get_option( 'cwcc_supported' ) ) );
 $send = Closure::bind( static fn( array $requests ): array => self::send( $requests ), null, Shopper::class );
 for ( $i = 0; $i < 12 && 'yes' !== get_option( 'cwcc_supported' ); $i++ ) {
 	$send( array_fill( 0, 6, array( new Shopper(), 'GET', '/', '', array() ) ) );
 	wp_cache_flush();
 }
-$log = file( $saves, FILE_IGNORE_NEW_LINES );
-check( 'visitors at the same time: every item once', array( 'yes', array_map( static fn( $item ) => (string) $item->get_id(), $items ) ), array( get_option( 'cwcc_supported' ), $log ) );
+$log = array_map( static fn( string $line ): array => explode( ' ', $line ), file( $saves, FILE_IGNORE_NEW_LINES ) );
+check( 'visitors at the same time: every item once', array( 'yes', array_map( static fn( $item ) => (string) $item->get_id(), $items ) ), array( get_option( 'cwcc_supported' ), array_column( $log, 1 ) ) );
+check( 'and every request a part', true, max( array_count_values( array_column( $log, 0 ) ) ) <= 3 );
 check( 'all asked', array_fill( 0, 8, array( '0' ) ), array_map( $asked, $items ) );
+$add_code();
+
+/* ---- The database needs longer than the time for a part ---- */
+$items = $broken( 3 );
+$add_code( "add_filter( 'query', function ( \$query ) { if ( str_contains( \$query, 'mode.post_id >' ) ) { usleep( 600000 ); } return \$query; } );" );
+$start();
+$visit();
+wp_cache_flush();
+check( 'slow database: still one item with every request', array( 'instock', 'outofstock', 'outofstock' ), array_map( $status, $items ) );
+$finish();
+check( 'slow database: finished', array( 'yes', array( 'instock', 'instock', 'instock' ) ), array( get_option( 'cwcc_supported' ), array_map( $status, $items ) ) );
 $add_code();
 
 /* ---- A variation and its product ---- */
