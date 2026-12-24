@@ -114,6 +114,8 @@ Existing sites store or depend on these:
 
 ## Documentation and screenshots
 
+`docs/assets/casoware/` and `docs/overrides/` give the site the shared Casoware look. They are the same in every Casoware plugin repository: change them only in all of them together. Values of this plugin belong in `mkdocs.yml`.
+
 Update `docs/` together with any visible change. To regenerate the images, commit the plugin change and run:
 
 ```bash
