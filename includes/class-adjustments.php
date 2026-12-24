@@ -336,8 +336,15 @@ final class Adjustments {
 			}
 			add_post_meta( $change['id'], $key, 0, true ); // There has to be a row to change.
 			$joins .= $wpdb->prepare( ' JOIN %i %i ON %i.post_id = %d AND %i.meta_key = %s', $wpdb->postmeta, $count, $count, $change['id'], $count, $key );
+			// Stored as 7 and not as 7.000000, which a decimal would give. Only units in stock can have parts.
 			$number = Stock::get_number_sql( "$count.meta_value" );
-			$sets  .= $wpdb->prepare( ", %i.meta_value = $number + %d", $count, $units ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( 'made_to_order' === $count ) {
+				$number = "TRUNCATE( $number, 0 )";
+				$sum    = "$number + %d";
+			} else {
+				$sum = "TRIM( TRAILING '.' FROM TRIM( TRAILING '0' FROM $number + %d ) )";
+			}
+			$sets .= $wpdb->prepare( ", %i.meta_value = $sum", $count, $units ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( $units < 0 && ! $allow_negative ) {
 				$limits .= $wpdb->prepare( " AND $number + %d >= 0", $units ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			}

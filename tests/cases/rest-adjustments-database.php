@@ -70,6 +70,29 @@ foreach ( array( '4.5' => 3.5, '4.35' => 3.35, '1.1' => 0.1 ) as $from => $to ) 
 remove_filter( 'woocommerce_stock_amount', 'floatval' );
 add_filter( 'woocommerce_stock_amount', 'intval' );
 
+// The counts are stored as plain numbers, also before WooCommerce saves the item.
+$raw = static fn( int $id ): array => array_map( static fn( string $key ): ?string => $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM $wpdb->postmeta WHERE post_id = %d AND meta_key = %s", $id, $key ) ), array( '_stock', Stock::QUANTITY_META ) );
+foreach ( array(
+	'5 and 5' => array( '5', '5', 2, -1, array( '7', '4' ) ),
+	'to 10'   => array( '5.000000', '9', 5, 1, array( '10', '10' ) ),
+	'to 0'    => array( '5', '5', -5, -5, array( '0', '0' ) ),
+	'below 0' => array( '5', '5', -15, 95, array( '-10', '100' ) ),
+	'parts'   => array( '4.50', '5.7', 6, 5, array( '10.5', '10' ) ),
+	'empty'   => array( '', '', 20, 20, array( '20', '20' ) ),
+) as $name => list( $ready, $made, $add_ready, $add_made, $expected ) ) {
+	$item = bucket_product( 5, 5 );
+	$store( $item, '_stock', $ready );
+	$store( $item, Stock::QUANTITY_META, $made );
+	$early = null;
+	$look  = static function ( WC_Product $product ) use ( &$early, $raw ): void {
+		$early = $raw( $product->get_id() );
+	};
+	add_action( 'woocommerce_product_before_set_stock', $look );
+	$adjust( $item, array( 'stock_quantity' => $add_ready, 'made_to_order_quantity' => $add_made, 'allow_negative' => true ) );
+	remove_action( 'woocommerce_product_before_set_stock', $look );
+	check( "stored, $name", array( $expected, $expected ), array( $early, $raw( $item->get_id() ) ) );
+}
+
 // Another plugin changes the same item while it hears about the adjustment.
 foreach ( array( 'woocommerce_product_before_set_stock', 'woocommerce_updated_product_stock', 'woocommerce_product_set_stock' ) as $hook ) {
 	foreach ( array( 'increase' => 100, 'decrease' => 6 ) as $operation => $units ) {
