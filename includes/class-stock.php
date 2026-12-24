@@ -34,7 +34,9 @@ final class Stock {
 	 */
 	public static function init(): void {
 		add_filter( 'woocommerce_product_class', array( __CLASS__, 'product_class' ), 10, 4 );
-		add_action( 'woocommerce_before_product_object_save', array( __CLASS__, 'set_stock_status' ), 20 );
+		add_action( 'woocommerce_before_product_object_save', array( __CLASS__, 'prepare_save' ), 20 );
+		add_filter( 'woocommerce_product_is_in_stock', array( __CLASS__, 'refuse_uncounted' ), 20, 2 );
+		add_action( 'woocommerce_updated', array( __CLASS__, 'repair' ) );
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
 
 		// Cart and checkout limits.
@@ -94,6 +96,13 @@ final class Stock {
 	 */
 	public static function is_bucket( \WC_Product $product ): bool {
 		return self::has_bucket_mode( $product ) && true === $product->managing_stock();
+	}
+
+	/**
+	 * Whether the item should sell from the two counts but nothing is counted, see refuse_uncounted().
+	 */
+	public static function is_uncounted( \WC_Product $product ): bool {
+		return self::has_bucket_mode( $product ) && true !== $product->managing_stock();
 	}
 
 	/**
@@ -437,43 +446,85 @@ final class Stock {
 	}
 
 	/**
-	 * WooCommerce marks an item without ready units as out of stock. It is for sale while units can be made.
+	 * Every route that saves a product ends here: forms, quick and bulk edit, REST API, import and other plugins. Keep
+	 * the item limited to its two counts, and for sale while units can be made.
 	 *
 	 * @param \WC_Product $product Product about to be saved.
 	 */
-	public static function set_stock_status( $product ): void {
-		if ( ! self::has_bucket_mode( $product ) || true !== $product->get_manage_stock( 'edit' ) ) {
+	public static function prepare_save( $product ): void {
+		if ( ! self::has_bucket_mode( $product ) ) {
 			return;
+		}
+		if ( true !== $product->get_manage_stock( 'edit' ) ) {
+			self::keep_counting( $product );
 		}
 		// Backorders have no limit, and WooCommerce places no hold for them.
 		if ( 'no' !== $product->get_backorders( 'edit' ) ) {
 			$product->set_backorders( 'no' );
 			$product->validate_props();
 		}
+		// WooCommerce marks an item without ready units as out of stock.
 		if ( 'instock' !== $product->get_stock_status( 'edit' ) && self::get_quantity_to_save( $product ) > 0 ) {
 			$product->set_stock_status( 'instock' );
 		}
 	}
 
 	/**
-	 * While the plugin was off, WooCommerce marked saved items without ready units as out of stock, and backorders
-	 * could be turned on. Save the items this happened to, and no others.
+	 * Without stock management WooCommerce sells without limit. Turn it on again on the object, with the stored count,
+	 * which WooCommerce has just emptied there.
 	 */
-	public static function repair_after_activation(): void {
+	private static function keep_counting( \WC_Product $product ): void {
+		$product->set_manage_stock( true );
+		$product->set_low_stock_amount( $product->get_data()['low_stock_amount'] ); // The value from before the change.
+		$product->set_stock_quantity( $product->get_id() ? self::read_quantities( $product )['ready'] : 0 );
+		$product->validate_props();
+
+		if ( '' === (string) get_post_meta( $product->get_id(), '_stock', true ) ) {
+			return;
+		}
+		// Do not write the count: units may be sold between reading it here and saving.
+		$skip = static fn( $check, $id, $key ) => '_stock' === $key && (int) $id === $product->get_id() ? false : $check;
+		$done = static function ( $saved ) use ( &$done, $skip, $product ): void {
+			if ( $saved === $product ) {
+				remove_filter( 'update_post_metadata', $skip );
+				remove_action( 'woocommerce_after_product_object_save', $done );
+			}
+		};
+		add_filter( 'update_post_metadata', $skip, 10, 3 );
+		add_action( 'woocommerce_after_product_object_save', $done );
+	}
+
+	/**
+	 * Stock management can still be off, for the whole store or for an item that was changed while the plugin was off.
+	 * Nothing would limit what is sold then, so sell nothing.
+	 *
+	 * @param bool        $in_stock Whether the item is in stock.
+	 * @param \WC_Product $product  Product.
+	 * @return bool
+	 */
+	public static function refuse_uncounted( $in_stock, $product ) {
+		return $in_stock && ! self::is_uncounted( $product );
+	}
+
+	/**
+	 * While the plugin was off or WooCommerce was too old, stock management and backorders of an item could be changed,
+	 * and saved items without ready units were marked as out of stock. Save the items this happened to, and no others.
+	 */
+	public static function repair(): void {
 		global $wpdb;
 
-		if ( ! function_exists( 'WC' ) ) {
+		if ( ! self::is_supported() ) {
 			return;
 		}
 		$ids = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT DISTINCT mode.post_id FROM {$wpdb->postmeta} mode
-				JOIN {$wpdb->postmeta} managed ON managed.post_id = mode.post_id AND managed.meta_key = '_manage_stock' AND managed.meta_value = 'yes'
+				LEFT JOIN {$wpdb->postmeta} managed ON managed.post_id = mode.post_id AND managed.meta_key = '_manage_stock'
 				LEFT JOIN {$wpdb->postmeta} quantity ON quantity.post_id = mode.post_id AND quantity.meta_key = %s
 				LEFT JOIN {$wpdb->postmeta} status ON status.post_id = mode.post_id AND status.meta_key = '_stock_status'
 				LEFT JOIN {$wpdb->postmeta} backorders ON backorders.post_id = mode.post_id AND backorders.meta_key = '_backorders'
 				WHERE mode.meta_key = %s AND mode.meta_value = 'buckets'
-				AND ( backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )",
+				AND ( COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )",
 				self::QUANTITY_META,
 				self::MODE_META
 			)
@@ -623,7 +674,8 @@ final class Stock {
 	private static function is_made_to_order( \WC_Product $product ): bool {
 		$mode = self::get_mode( $product );
 		if ( 'buckets' === $mode ) {
-			// Not counted, because WooCommerce manages no stock for it. A unit that may have to be made is not called ready.
+			// Not counted and not sold, see refuse_uncounted(). The store can still put it on an order, and a unit that may
+			// have to be made is not called ready.
 			return self::get_made_to_order_quantity( $product ) > 0;
 		}
 		return 'made_to_order' === $mode || ( '' === $mode && self::has_tag( $product ) );

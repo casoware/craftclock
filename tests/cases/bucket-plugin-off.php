@@ -88,7 +88,7 @@ $saved = array();
 add_action( 'woocommerce_update_product', $count = static function ( $id ) use ( &$saved ): void { $saved[] = $id; } );
 add_action( 'woocommerce_update_product_variation', $count );
 wp_cache_flush();
-Stock::repair_after_activation();
+Stock::repair();
 sort( $saved );
 $want = array( $both['made']->get_id(), $variation->get_id(), $backorders->get_id() );
 sort( $want );
@@ -97,7 +97,7 @@ WC_Post_Data::do_deferred_product_sync();
 check( 'status again', array( 'instock', 'outofstock', 'instock', 'outofstock', 'instock', 'instock' ), array( ...array_values( array_map( $status, $both ) ), $status( $variation ), $status( $parent ) ) );
 check( 'backorders off again', array( 'no', 'outofstock' ), array( reload_product( $backorders )->get_backorders(), $status( $backorders ) ) );
 $saved = array();
-Stock::repair_after_activation();
+Stock::repair();
 check( 'nothing left to repair', array(), $saved );
 
 // The same through a real deactivation and activation.

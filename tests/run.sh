@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the tests in a disposable store. See README.md.
 # Usage: tests/run.sh               start a store, run every case, remove the store
+#        tests/run.sh up            start a store and keep it
 #        tests/run.sh test [name]   run cases (whose name contains "name") on a kept store
 #        tests/run.sh down          remove a kept store
 set -euo pipefail
@@ -56,13 +57,14 @@ case "${1:-all}" in
 		up
 		run_cases
 		;;
+	up) up ;;
 	test)
-		[[ -n "$(dc ps --quiet --status running cli)" ]] || { echo 'No store is up. Start one with: KEEP=1 tests/run.sh' >&2; exit 1; }
+		[[ -n "$(dc ps --quiet --status running cli)" ]] || { echo 'No store is up. Start one with: tests/run.sh up' >&2; exit 1; }
 		run_cases "${2:-}"
 		;;
 	down) down ;;
 	*)
-		echo 'Usage: tests/run.sh [test [name] | down]' >&2
+		echo 'Usage: tests/run.sh [up | test [name] | down]' >&2
 		exit 2
 		;;
 esac

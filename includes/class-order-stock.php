@@ -191,6 +191,11 @@ final class Order_Stock {
 		if ( ! array_filter( array_column( $lines, 'has_mode' ) ) ) {
 			return $can;
 		}
+		foreach ( $lines as $line ) {
+			if ( Stock::is_uncounted( $line['product'] ) ) {
+				$line['product']->save(); // Turns counting on again, so that these units are counted too.
+			}
+		}
 
 		$changes = Stock::locked(
 			self::get_bucket_ids( $lines ),
@@ -566,6 +571,11 @@ final class Order_Stock {
 		$wanted   = array();
 		$promised = array();
 		foreach ( self::get_lines( $order ) as $line ) {
+			// WooCommerce checks this only for orders whose payment failed before.
+			if ( Stock::is_uncounted( $line['product'] ) ) {
+				/* translators: %s: product name. */
+				throw new \Exception( esc_html( sprintf( __( '“%s” is out of stock, so this order cannot be paid for.', 'casoware-craftclock' ), $line['product']->get_name() ) ) );
+			}
 			$id              = $line['product']->get_id();
 			$promised[ $id ] = self::pair( ( $promised[ $id ]['ready'] ?? 0 ) + ( $line['split']['ready'] ?? 0 ), ( $promised[ $id ]['made_to_order'] ?? 0 ) + ( $line['split']['made_to_order'] ?? 0 ) );
 			if ( Stock::is_bucket( $line['product'] ) ) {
