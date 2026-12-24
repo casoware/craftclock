@@ -41,6 +41,10 @@ final class Order_Stock {
 		add_action( 'woocommerce_store_api_checkout_order_processed', array( __CLASS__, 'confirm_store_api_checkout' ), 1 );
 		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'confirm_pay_page' ) );
 
+		// Order screen, REST API and everything else that edits orders.
+		add_action( 'woocommerce_after_order_item_object_save', array( __CLASS__, 'follow_quantity' ) );
+		add_filter( 'woocommerce_order_item_get_formatted_meta_data', array( __CLASS__, 'hide_outdated_text' ), 20, 2 );
+
 		// Last, so that a plugin that keeps WooCommerce from changing stock is respected.
 		add_filter( 'woocommerce_can_reduce_order_stock', array( __CLASS__, 'take_order' ), PHP_INT_MAX, 2 );
 		add_filter( 'woocommerce_can_restore_order_stock', array( __CLASS__, 'return_order' ), PHP_INT_MAX, 2 );
@@ -54,12 +58,29 @@ final class Order_Stock {
 	}
 
 	/**
-	 * The split an order line promises, or null when it has none.
+	 * The split an order line promises, or null when it has none. A split that does not add up to the quantity of the
+	 * line is from before an edit that the plugin did not see, and promises nothing.
 	 *
 	 * @param \WC_Order_Item $item Order line.
 	 * @return array{ready:int,made_to_order:int}|null
 	 */
 	public static function get_promise( $item ): ?array {
+		$promise = self::get_stored_promise( $item );
+		if ( null === $promise || array_sum( $promise ) === (int) $item->get_quantity() ) {
+			return $promise;
+		}
+		// Another plugin may count the units of a line in its own way.
+		$order = $item->get_order();
+		return $order instanceof \WC_Order && array_sum( $promise ) === self::get_quantity( $order, $item ) ? $promise : null;
+	}
+
+	/**
+	 * The stored split of an order line, whether or not it still adds up.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 * @return array{ready:int,made_to_order:int}|null
+	 */
+	private static function get_stored_promise( $item ): ?array {
 		$ready = $item->get_meta( self::READY_META );
 		$made  = $item->get_meta( self::MADE_TO_ORDER_META );
 		return '' === $ready && '' === $made ? null : self::pair( (int) $ready, (int) $made );
@@ -86,7 +107,7 @@ final class Order_Stock {
 		self::$cart_order_id = $order->get_id();
 
 		foreach ( $order->get_items() as $item ) {
-			if ( null !== self::get_promise( $item ) ) {
+			if ( null !== self::get_stored_promise( $item ) ) {
 				$item->delete_meta_data( self::READY_META );
 				$item->delete_meta_data( self::MADE_TO_ORDER_META );
 				$item->save();
@@ -125,6 +146,36 @@ final class Order_Stock {
 	}
 
 	/**
+	 * Decide the split of a line again after its quantity was changed. Lines with the same quantity keep what the
+	 * shopper was told.
+	 *
+	 * @param \WC_Order_Item $item Saved order line.
+	 */
+	public static function follow_quantity( $item ): void {
+		if ( ! $item instanceof \WC_Order_Item_Product || ! self::is_outdated( $item ) ) {
+			return;
+		}
+		$order = $item->get_order();
+		if ( ! $item->get_meta( '_reduced_stock' ) ) {
+			self::decide_line( $order, $item );
+		} elseif ( ! $order->has_status( array( 'processing', 'completed', 'on-hold' ) ) ) {
+			// WooCommerce does not adjust the stock now. In the other statuses it does, see adjust_line().
+			self::fit_promise( $order, $item, self::get_quantity( $order, $item ), 0 );
+		}
+	}
+
+	/**
+	 * Do not show the text of a split that does not add up.
+	 *
+	 * @param array          $meta Meta to display: objects with a "key".
+	 * @param \WC_Order_Item $item Order line.
+	 * @return array
+	 */
+	public static function hide_outdated_text( $meta, $item ) {
+		return self::is_outdated( $item ) ? array_filter( $meta, static fn( $entry ): bool => ! in_array( $entry->key, Plugin::LINE_TEXT_META, true ) ) : $meta;
+	}
+
+	/**
 	 * Take the units an order needs. WooCommerce then skips these lines, because "_reduced_stock" is set.
 	 *
 	 * @param bool      $can   Whether stock may be reduced.
@@ -157,7 +208,7 @@ final class Order_Stock {
 						continue;
 					}
 					// Without a checkout nothing was promised yet. A text without a promise is from before the item had a mode.
-					if ( ! isset( $line['split'] ) && ! Plugin::has_line_text( $item ) ) {
+					if ( ! isset( $line['split'] ) && ( self::is_outdated( $item ) || ! Plugin::has_line_text( $item ) ) ) {
 						self::set_promise( $item, $plan[ $key ], Plugin::get_lead_time() );
 						$item->save();
 					}
@@ -333,11 +384,16 @@ final class Order_Stock {
 		$target = max( 0, $quantity - (int) $item->get_meta( '_restock_refunded_items' ) );
 		$change = $target - $taken['ready'] - $taken['made_to_order'];
 		if ( 0 === $change ) {
+			if ( $item->get_meta( '_reduced_stock' ) && self::is_outdated( $item ) ) {
+				self::fit_promise( $order, $item, $quantity, max( 0, $taken['ready'] - self::get_stored_promise( $item )['ready'] ) );
+			} else {
+				self::follow_quantity( $item );
+			}
 			return true;
 		}
 
 		if ( $change > 0 ) {
-			$promise = self::get_promise( $item ) ?? $taken;
+			$promise = self::get_stored_promise( $item ) ?? $taken;
 			$open    = self::pair( max( 0, $promise['ready'] - $taken['ready'] ), max( 0, $promise['made_to_order'] - $taken['made_to_order'] ) );
 			$first   = self::has_made_to_order_units( $order ) ? 'made_to_order' : 'ready';
 			$note    = Stock::locked(
@@ -447,21 +503,51 @@ final class Order_Stock {
 			}
 		}
 		$changed = array_filter( $totals, static fn( array $total, int $id ): bool => $total['made_to_order'] > ( $shown[ $id ] ?? 0 ), ARRAY_FILTER_USE_BOTH );
-		if ( ! $changed ) {
-			return '';
-		}
-
 		// The message shows the new split, so placing the order again confirms it.
 		Stock::remember_shown( array_map( static fn( array $total ): int => $total['made_to_order'], $changed ) );
-		$texts = array();
-		foreach ( $changed as $id => $total ) {
-			$texts[] = $names[ $id ] . ': ' . Plugin::describe_split( $total, Plugin::get_lead_time() );
+		return self::describe_changes( array_map( static fn( int $id ): array => array( $names[ $id ], $changed[ $id ] ), array_keys( $changed ) ) );
+	}
+
+	/**
+	 * @param array $changes Name and new split of each changed item.
+	 * @return string Message for the shopper, '' when nothing changed.
+	 */
+	private static function describe_changes( array $changes ): string {
+		if ( ! $changes ) {
+			return '';
 		}
+		$texts = array_map( static fn( array $change ): string => $change[0] . ': ' . Plugin::describe_split( $change[1], Plugin::get_lead_time() ), $changes );
 		return sprintf(
 			/* translators: %s: items with their new availability, such as "Oak Side Table: Made to Order (2-3 Weeks)". */
 			__( 'Availability has changed. %s. Please check your order and place it again.', 'casoware-craftclock' ),
 			implode( '; ', $texts )
 		);
+	}
+
+	/**
+	 * Decide the split of one line of an order that holds no units for it. The other lines keep theirs.
+	 *
+	 * @return array{ready:int,made_to_order:int}
+	 */
+	private static function decide_line( \WC_Order $order, \WC_Order_Item_Product $item ): array {
+		$lines                    = self::get_lines( $order );
+		$lines[ $item->get_id() ] = self::get_line( $order, $item );
+		if ( ! $lines[ $item->get_id() ] ) {
+			return self::pair( 0, 0 ); // The product is gone.
+		}
+
+		$lines = array_filter( $lines );
+		$split = Stock::locked(
+			self::get_bucket_ids( $lines ),
+			static function () use ( $order, $item, $lines ): array {
+				$split = Stock::allocate( $lines, $order->get_id() )[ $item->get_id() ];
+				self::set_promise( $item, $split, Plugin::get_line_lead_time( $item ) ?: Plugin::get_lead_time() );
+				$item->save();
+				return $split;
+			}
+		);
+		Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
+		return self::pair( $split['ready'], $split['made_to_order'] );
 	}
 
 	/**
@@ -492,11 +578,26 @@ final class Order_Stock {
 		foreach ( $wanted as $id => $quantity ) {
 			$held = $held && self::get_held_quantity( $order->get_id(), $id ) >= $quantity;
 		}
-		if ( $held ) {
+		$outdated = array_filter( $order->get_items(), array( __CLASS__, 'is_outdated' ) );
+		if ( $held && ! $outdated ) {
 			return '';
 		}
 
-		wc_reserve_stock_for_order( $order );
+		if ( ! $held ) {
+			wc_reserve_stock_for_order( $order );
+		}
+
+		// Lines edited while the plugin did not see it. The shopper was shown no availability for them.
+		$changes = array();
+		foreach ( $outdated as $item ) {
+			$split = self::decide_line( $order, $item );
+			if ( $split['made_to_order'] > 0 ) {
+				$changes[] = array( $item->get_name(), $split );
+			}
+		}
+		if ( $changes ) {
+			return self::describe_changes( $changes );
+		}
 
 		foreach ( $buckets as $id => $product ) {
 			if ( $promised[ $id ]['ready'] > Stock::get_free_quantities( $product, $order->get_id() )['ready'] ) {
@@ -605,11 +706,13 @@ final class Order_Stock {
 	public static function get_held_quantities( int $product_id, int $exclude_order_id ): array {
 		global $wpdb;
 
-		$held      = self::pair( 0, 0 ) + array( 'unknown' => 0 );
-		$order_ids = $wpdb->get_col( $wpdb->prepare( "SELECT order_id FROM {$wpdb->wc_reserved_stock} WHERE product_id = %d AND order_id != %d AND expires > NOW()", $product_id, $exclude_order_id ) );
-		foreach ( $order_ids as $order_id ) {
-			$order = wc_get_order( $order_id );
-			foreach ( $order instanceof \WC_Order ? $order->get_items() : array() as $item ) {
+		$held     = self::pair( 0, 0 ) + array( 'unknown' => 0 );
+		$statuses = self::get_holding_statuses();
+		$holds    = $wpdb->get_results( $wpdb->prepare( "SELECT order_id, stock_quantity FROM {$wpdb->wc_reserved_stock} WHERE product_id = %d AND order_id != %d AND expires > NOW()", $product_id, $exclude_order_id ) );
+		foreach ( $holds as $hold ) {
+			$order = wc_get_order( $hold->order_id );
+			$rest  = (int) $hold->stock_quantity; // Units added to the order after it placed the hold are not set aside.
+			foreach ( $order instanceof \WC_Order && $order->has_status( $statuses ) ? $order->get_items() : array() as $item ) {
 				if ( ( $item->get_variation_id() ?: $item->get_product_id() ) !== $product_id ) {
 					continue;
 				}
@@ -617,38 +720,66 @@ final class Order_Stock {
 				if ( $item->get_meta( '_reduced_stock' ) ) {
 					continue; // Taken. The hold is about to be released.
 				}
-				$promise                = self::get_promise( $item );
-				$held['ready']         += $promise['ready'] ?? 0;
-				$held['made_to_order'] += $promise['made_to_order'] ?? 0;
-				$held['unknown']       += null === $promise ? self::get_quantity( $order, $item ) : 0;
+				$promise = self::get_promise( $item );
+				foreach ( $promise ?? array( 'unknown' => self::get_quantity( $order, $item ) ) as $count => $quantity ) {
+					$quantity        = min( $quantity, $rest );
+					$held[ $count ] += $quantity;
+					$rest           -= $quantity;
+				}
 			}
 		}
 		return $held;
 	}
 
 	/**
+	 * Statuses in which WooCommerce counts the hold of an order. It has no public function for this.
+	 *
+	 * @return string[] Without the "wc-" prefix.
+	 */
+	private static function get_holding_statuses(): array {
+		$defaults = array( 'wc-checkout-draft', 'wc-pending', 'wc-failed', 'wc-processing', 'wc-on-hold', 'wc-completed' );
+		/** This filter is documented in WooCommerce: src/Checkout/Helpers/ReserveStock.php */
+		$statuses = apply_filters( 'woocommerce_reserved_stock_order_statuses', $defaults );
+		$statuses = is_array( $statuses ) ? array_filter( $statuses, 'is_string' ) : array();
+		return preg_replace( '/^wc-/', '', $statuses ?: $defaults );
+	}
+
+	/**
 	 * Lines of an order as Stock::allocate() takes them, with the promise as their split.
 	 *
-	 * @return array<int|string,array{item:\WC_Order_Item_Product,product:\WC_Product,quantity:int,has_mode:bool,split?:array}>
+	 * @return array<int|string,array{item:\WC_Order_Item_Product,product:\WC_Product,quantity:int,has_mode:bool,is_taken:bool,split?:array}>
 	 */
 	private static function get_lines( \WC_Order $order ): array {
-		$lines = array();
-		foreach ( $order->get_items() as $key => $item ) {
-			$product = $item->get_product();
-			if ( $product ) {
-				$lines[ $key ] = array_filter(
-					array(
-						'item'     => $item,
-						'product'  => $product,
-						'quantity' => self::get_quantity( $order, $item ),
-						'has_mode' => '' !== Stock::get_mode( $product ),
-						'split'    => self::get_promise( $item ),
-					),
-					static fn( $value ): bool => null !== $value
-				);
-			}
+		return array_filter( array_map( static fn( $item ): array => self::get_line( $order, $item ), $order->get_items() ) );
+	}
+
+	/**
+	 * @param \WC_Order_Item_Product $item Order line.
+	 * @return array Line for get_lines(), empty when the product is gone.
+	 */
+	private static function get_line( \WC_Order $order, $item ): array {
+		$product = $item->get_product();
+		if ( ! $product ) {
+			return array();
 		}
-		return $lines;
+		$promise = self::get_promise( $item );
+		return array(
+			'item'     => $item,
+			'product'  => $product,
+			'quantity' => self::get_quantity( $order, $item ),
+			'has_mode' => '' !== Stock::get_mode( $product ),
+			'is_taken' => (bool) $item->get_meta( '_reduced_stock' ),
+		) + ( null === $promise ? array() : array( 'split' => $promise ) );
+	}
+
+	/**
+	 * Whether the stored split of a line does not add up to its quantity any more. Refunds have copies of the lines, with
+	 * the refunded quantity, and those are left alone.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	private static function is_outdated( $item ): bool {
+		return null !== self::get_stored_promise( $item ) && null === self::get_promise( $item ) && $item->get_order() instanceof \WC_Order;
 	}
 
 	/**
@@ -679,7 +810,7 @@ final class Order_Stock {
 	 * @param int $ready    Ready units taken beyond the promise.
 	 */
 	private static function fit_promise( \WC_Order $order, \WC_Order_Item_Product $item, int $quantity, int $ready ): void {
-		$promise = self::get_promise( $item );
+		$promise = self::get_stored_promise( $item );
 		if ( null === $promise && Plugin::has_line_text( $item ) ) {
 			return; // Placed before the item had a mode.
 		}
@@ -692,7 +823,7 @@ final class Order_Stock {
 		$ready = $more > 0 ? $promise['ready'] + min( $more, $ready ) : min( $quantity, $promise['ready'] );
 		self::set_promise( $item, self::pair( $ready, $quantity - $ready ), Plugin::get_line_lead_time( $item ) ?: Plugin::get_lead_time() );
 		$item->save();
-		Plugin::flag_order( wc_get_order( $order->get_id() ), false ); // The given order still has the old line.
+		Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
 	}
 
 	private static function set_promise( \WC_Order_Item_Product $item, array $split, string $lead_time ): void {
@@ -702,14 +833,18 @@ final class Order_Stock {
 	}
 
 	/**
-	 * Units a line holds from each count. Stock that WooCommerce took by itself came from the ready count.
+	 * Units a line holds from each count. WooCommerce's "_reduced_stock" is the total. If it changed while the plugin
+	 * was off, that happened as it would have here: made-to-order units returned first, and more units came from the
+	 * ready count.
 	 *
 	 * @return array{ready:int,made_to_order:int}
 	 */
 	private static function get_taken( \WC_Order_Item_Product $item ): array {
-		return $item->meta_exists( self::READY_TAKEN_META )
-			? self::pair( (int) $item->get_meta( self::READY_TAKEN_META ), (int) $item->get_meta( self::MADE_TO_ORDER_TAKEN_META ) )
-			: self::pair( (int) $item->get_meta( '_reduced_stock' ), 0 );
+		$total    = (int) $item->get_meta( '_reduced_stock' );
+		$made     = (int) $item->get_meta( self::MADE_TO_ORDER_TAKEN_META );
+		$returned = max( 0, (int) $item->get_meta( self::READY_TAKEN_META ) + $made - $total );
+		$made     = max( 0, $made - $returned );
+		return self::pair( $total - $made, $made );
 	}
 
 	private static function set_taken( \WC_Order_Item_Product $item, array $taken ): void {

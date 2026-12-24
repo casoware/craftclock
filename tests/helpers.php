@@ -190,3 +190,14 @@ function reset_mail(): void {
 function mails(): array {
 	return array_map( static fn( string $file ): array => json_decode( file_get_contents( $file ), true ), mail_files() );
 }
+
+/** Run PHP in a process that does not load the plugin, as if it were switched off. Returns the output. */
+function without_plugin( string $php ): string {
+	return (string) WP_CLI::runcommand(
+		'eval ' . escapeshellarg( $php ),
+		array(
+			'command_args' => array( '--skip-plugins=casoware-craftclock' ),
+			'return'       => true,
+		)
+	);
+}

@@ -149,3 +149,16 @@ $line->save();
 $pay( $order );
 check( 'more units than held: cannot be paid', array( 1, false ), array( wc_notice_count( 'error' ), $order->is_paid() ) );
 wc_clear_notices();
+
+// Holds count in the statuses WooCommerce counts, and not in the trash.
+$item  = bucket_product( 2, 5 );
+$order = create_order( array( array( $item, 2 ) ), 'pending' );
+wc_reserve_stock_for_order( $order );
+check( 'held', array( 'ready' => 0, 'made_to_order' => 5 ), Stock::get_free_quantities( reload_product( $item ) ) );
+add_filter( 'woocommerce_reserved_stock_order_statuses', $failed_only = static fn(): array => array( 'failed' ) );
+check( 'status left out by a filter', array( 'ready' => 2, 'made_to_order' => 5 ), Stock::get_free_quantities( reload_product( $item ) ) );
+remove_filter( 'woocommerce_reserved_stock_order_statuses', $failed_only );
+$id = $order->get_id();
+$order->delete( false );
+check( 'trashed', array( 'trash', array( 'ready' => 2, 'made_to_order' => 5 ) ), array( reload_order( $id )->get_status(), Stock::get_free_quantities( reload_product( $item ) ) ) );
+check( 'as WooCommerce counts it', -5, wc_get_held_stock_quantity( reload_product( $item ) ) );

@@ -147,7 +147,8 @@ final class Stock {
 	 * too, as far as they can be, and the ready units stay for shoppers who buy only those.
 	 *
 	 * @param array $lines            Lines with "product" (\WC_Product) and "quantity". A line with "split" (ready and
-	 *                                made_to_order) keeps it, and only counts for the rest of the order.
+	 *                                made_to_order) keeps it, and only counts for the rest of the order. Its units are
+	 *                                left for it, unless "is_taken" says that it has them already.
 	 * @param int   $exclude_order_id Order whose own hold does not count.
 	 * @return array<int|string,array{ready:int,made_to_order:int,reason:string}> With the keys of $lines. The reason a
 	 *         line is made to order: "limited" when only some of its units are ready, "switched" when all of them are but
@@ -157,6 +158,7 @@ final class Stock {
 		$result        = array();
 		$buckets       = array();
 		$wanted        = array();
+		$kept          = array();
 		$made_to_order = false;
 
 		foreach ( $lines as $key => $line ) {
@@ -170,6 +172,10 @@ final class Stock {
 				continue;
 			}
 
+			if ( isset( $line['split'] ) && empty( $line['is_taken'] ) ) {
+				$kept[ $product->get_id() ][] = $line['split'];
+			}
+
 			$made           = isset( $line['split'] ) ? $line['split']['made_to_order'] : ( self::is_made_to_order( $product ) ? $quantity : 0 );
 			$made_to_order  = $made_to_order || $made > 0;
 			$result[ $key ] = array(
@@ -181,7 +187,10 @@ final class Stock {
 
 		$free = array();
 		foreach ( $buckets as $id => $product ) {
-			$free[ $id ]   = self::get_free_quantities( $product, $exclude_order_id );
+			$free[ $id ] = self::get_free_quantities( $product, $exclude_order_id );
+			foreach ( $free[ $id ] as $count => $units ) {
+				$free[ $id ][ $count ] = max( 0, $units - array_sum( array_column( $kept[ $id ] ?? array(), $count ) ) );
+			}
 			$made_to_order = $made_to_order || $wanted[ $id ] > $free[ $id ]['ready'];
 		}
 

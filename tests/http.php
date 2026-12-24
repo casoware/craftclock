@@ -54,6 +54,15 @@ final class Shopper {
 		return self::send( array( $this->checkout_request( $data ) ) )[0];
 	}
 
+	/** Pay an order on its pay page. */
+	public function pay( string $url ): array {
+		if ( ! preg_match( '/name="woocommerce-pay-nonce" value="([^"]+)"/', $this->get( $url )['body'], $match ) ) {
+			throw new RuntimeException( 'No payment form.' );
+		}
+		$fields = array( 'woocommerce_pay' => 1, 'payment_method' => 'cod', 'woocommerce-pay-nonce' => $match[1] );
+		return self::send( array( array( $this, 'POST', $url, http_build_query( $fields ), array() ) ) )[0];
+	}
+
 	/** Add to the cart as the classic shop does. */
 	public function classic_add( WC_Product $product, int $quantity = 1 ): array {
 		$fields = array( 'product_id' => $product->get_id(), 'quantity' => $quantity );

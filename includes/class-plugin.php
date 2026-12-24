@@ -15,6 +15,9 @@ final class Plugin {
 	private const ITEM_META_AVAILABILITY = 'Availability';
 	private const ITEM_META_LEAD_TIME    = 'Production Lead Time';
 
+	/** Keys of the text on an order line. */
+	const LINE_TEXT_META = array( self::ITEM_META_AVAILABILITY, self::ITEM_META_LEAD_TIME );
+
 	/**
 	 * Initialize hooks.
 	 */
@@ -461,23 +464,25 @@ final class Plugin {
 	 * Flag an order from the promises of its lines, and keep the label it was placed with.
 	 *
 	 * @param \WC_Order $order Order.
-	 * @param bool      $new   Whether it was just made from the cart. Otherwise the flag is only ever switched on.
+	 * @param bool      $new    Whether it was just made from the cart.
+	 * @param bool      $edited Whether a line was edited. Otherwise the flag of an existing order is only ever switched on.
 	 */
-	public static function flag_order( \WC_Order $order, bool $new ): void {
+	public static function flag_order( \WC_Order $order, bool $new, bool $edited = false ): void {
 		$promised = false;
 		$tagged   = false;
 		foreach ( $order->get_items() as $item ) {
 			$promise = Order_Stock::get_promise( $item );
-			$product = $new && null === $promise ? $item->get_product() : null;
+			$product = null === $promise ? $item->get_product() : null;
 
 			$promised = $promised || ( $promise && $promise['made_to_order'] > 0 );
-			$tagged   = $tagged || ( $product && Stock::has_tag( $product ) );
+			// The tag may be gone since the order was placed, but not the lead time on its line.
+			$tagged = $tagged || ( $product && Stock::has_tag( $product ) ) || ( null === $promise && '' !== self::get_line_lead_time( $item ) );
 		}
 
 		if ( $promised && ( $new || '' === $order->get_meta( self::ORDER_LABEL_META ) ) ) {
 			$order->update_meta_data( self::ORDER_LABEL_META, (string) Settings::get( 'made_to_order_label' ) );
 		}
-		if ( $new || $promised ) {
+		if ( $new || $edited || $promised ) {
 			$order->update_meta_data( self::ORDER_FLAG_META, $promised || $tagged ? 'yes' : 'no' );
 		}
 		$order->save_meta_data();
