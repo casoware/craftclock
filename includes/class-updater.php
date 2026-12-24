@@ -82,7 +82,7 @@ final class Updater {
 			'author'        => '<a href="https://github.com/casoware">casoware</a>',
 			'homepage'      => self::UPDATE_URI,
 			'url'           => $url,
-			'requires'      => '6.2',
+			'requires'      => '7.0',
 			'requires_php'  => '8.3',
 			'download_link' => $package,
 			'external'      => true,
