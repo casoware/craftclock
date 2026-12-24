@@ -23,12 +23,16 @@ up() {
 }
 
 run_cases() {
-	local passed=0 failed=0 cases=0 file name output p f
+	local passed=0 failed=0 cases=0 skipped=0 file name output p f
 	in_cli sh -c ': > wp-content/debug.log'
 	for file in cases/*"${1:-}"*.php; do
 		[[ -e "$file" ]] || { echo "No case matches '${1:-}'." >&2; return 1; }
 		name="$(basename "$file" .php)"
 		output="$(in_cli wp eval-file "$plugin/tests/run-case.php" "$name" 2>&1)" || true
+		if grep -q '^@@ skip$' <<<"$output"; then
+			((skipped += 1))
+			continue
+		fi
 		read -r p f < <(sed -n 's/^@@ //p' <<<"$output" | tail -n 1) || { p=0 f=1; }
 		if ((f)); then
 			echo "FAIL $name ($p passed, $f failed)"
@@ -47,7 +51,7 @@ run_cases() {
 		((failed += 1))
 	fi
 
-	echo "$cases cases: $passed checks passed, $failed failed"
+	echo "$cases cases: $passed checks passed, $failed failed$( ((skipped == 0)) || echo ", $skipped cases skipped for this WooCommerce version")"
 	((failed == 0))
 }
 

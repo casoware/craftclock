@@ -1,11 +1,18 @@
 <?php
 /**
- * Run one case: wp eval-file run-case.php <name>. Ends with "@@ <passed> <failed>".
+ * Run one case: wp eval-file run-case.php <name>. Ends with "@@ <passed> <failed>", or "@@ skip" for a case that is
+ * about another range of WooCommerce versions.
  */
 
 defined( 'ABSPATH' ) || exit;
 
 require __DIR__ . '/helpers.php';
+
+// Items have their own availability from a certain WooCommerce version on. These cases are about that, or about its absence.
+if ( str_starts_with( $args[0], 'old-woocommerce' ) ? supports_modes() : preg_match( '/^(bucket|admin|rest)-/', $args[0] ) && ! supports_modes() ) {
+	echo "\n@@ skip\n";
+	return;
+}
 
 ( static function ( string $file ): void {
 	$report = static function (): void {

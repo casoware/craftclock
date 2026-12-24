@@ -31,6 +31,8 @@ check( 'one is left', 1, reload_product( $product )->get_stock_quantity() );
 
 `helpers.php` has the assertion and fixtures, `http.php` the shoppers: Store API and classic checkout, and `Shopper::checkout_together()` for simultaneous orders.
 
+Cases named `bucket-*`, `admin-*` and `rest-*` need the WooCommerce version that availability per item needs. With an older one they are skipped, and `old-woocommerce*` cases run instead: `WC_VERSION=11.2.3 tests/run.sh`.
+
 Each case starts with the baseline plugin settings (lead time `2-3 Weeks`) and no captured mail. The database is shared by all cases and kept between re-runs, so create the products a case changes. After an HTTP request, read objects with `reload_product()` or `reload_order()`.
 
 A run also fails when `debug.log` holds a PHP error from the plugin or the tests.

@@ -496,13 +496,17 @@ final class Stock {
 
 	/**
 	 * Stock management can still be off, for the whole store or for an item that was changed while the plugin was off.
-	 * Nothing would limit what is sold then, so sell nothing.
+	 * Nothing would limit what is sold then, so sell nothing. And with a WooCommerce that is too old, an item can still
+	 * be marked as in stock because units can be made.
 	 *
 	 * @param bool        $in_stock Whether the item is in stock.
 	 * @param \WC_Product $product  Product.
 	 * @return bool
 	 */
 	public static function refuse_uncounted( $in_stock, $product ) {
+		if ( $in_stock && ! self::is_supported() ) {
+			return 'buckets' !== self::get_own_mode( $product ) || true !== $product->managing_stock() || $product->backorders_allowed() || $product->get_stock_quantity() > 0;
+		}
 		return $in_stock && ! self::is_uncounted( $product );
 	}
 

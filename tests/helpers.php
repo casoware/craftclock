@@ -23,6 +23,11 @@ function &test_results(): array {
 	return $results;
 }
 
+/** Whether the plugin should offer an availability per item with this WooCommerce. */
+function supports_modes(): bool {
+	return version_compare( WC_VERSION, '11.3.1', '>=' );
+}
+
 /** Plugin settings back to the seeded baseline and no captured mail. Runs before each case. */
 function reset_store(): void {
 	update_option( 'cwcc_settings', array( 'lead_time' => '2-3 Weeks' ) );
