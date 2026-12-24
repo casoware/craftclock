@@ -261,7 +261,7 @@ final class Order_Stock {
 				'woocommerce_reduce_order_item_stock',
 				$lines[ $key ]['item'],
 				array(
-					'product' => $lines[ $key ]['product'],
+					'product' => $change['product'],
 					'from'    => $change['before']['ready'],
 					'to'      => $change['after']['ready'],
 				),
@@ -269,7 +269,9 @@ final class Order_Stock {
 			);
 		}
 
-		self::add_note( $order, __( 'Stock taken:', 'casoware-craftclock' ), array_column( $changes, 'note' ) );
+		if ( $changes ) {
+			self::add_note( $order, __( 'Stock taken:', 'casoware-craftclock' ) . ' ' . implode( ' ', array_column( $changes, 'note' ) ) );
+		}
 		return $can;
 	}
 
@@ -316,7 +318,9 @@ final class Order_Stock {
 			do_action( 'woocommerce_restore_order_item_stock', $item, $change['after']['ready'], $change['before']['ready'], $order );
 		}
 
-		self::add_note( $order, __( 'Stock returned:', 'casoware-craftclock' ), $changes );
+		if ( $changes ) {
+			self::add_note( $order, __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . implode( ' ', $changes ) );
+		}
 		return $can;
 	}
 
@@ -361,9 +365,11 @@ final class Order_Stock {
 				}
 			);
 			if ( $change ) {
-				self::add_note( $order, __( 'Stock returned:', 'casoware-craftclock' ), array( $change['note'] ) );
+				/** This filter is documented in WooCommerce: includes/wc-order-functions.php */
+				$note = apply_filters( 'woocommerce_refund_restock_note', __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $change['note'], $change['before']['ready'], $change['after']['ready'], $order, $change['product'] );
+				self::add_note( $order, $note );
 				/** This action is documented in WooCommerce: includes/wc-order-functions.php */
-				do_action( 'woocommerce_restock_refunded_item', $product->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $product );
+				do_action( 'woocommerce_restock_refunded_item', $product->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $change['product'] );
 			}
 		}
 		if ( ! $own ) {
@@ -394,7 +400,7 @@ final class Order_Stock {
 			static fn(): string => self::adjust( $order, $item, $product, $quantity >= 0 ? (int) $quantity : null )
 		);
 		if ( '' !== $note ) {
-			self::add_note( $order, __( 'Stock adjusted:', 'casoware-craftclock' ), array( $note ) );
+			self::add_note( $order, __( 'Stock adjusted:', 'casoware-craftclock' ) . ' ' . $note );
 		}
 		return true;
 	}
@@ -649,7 +655,7 @@ final class Order_Stock {
 	 * @param int    $quantity Units to take, more than 0.
 	 * @param array  $plan     Units to take from each count.
 	 * @param string $first    Count to take units from that are not in the plan.
-	 * @return array{taken:array,before:array,after:array,note:string}
+	 * @return array{taken:array,before:array,after:array,note:string,product:\WC_Product} The product has its new counts.
 	 */
 	private static function take( \WC_Order $order, \WC_Order_Item_Product $item, \WC_Product $product, int $quantity, array $plan, string $first = 'ready' ): array {
 		// Without a hold nothing is set aside for this order, so leave what others were promised.
@@ -672,7 +678,8 @@ final class Order_Stock {
 			// The order exists already, so WooCommerce's count goes below zero for the rest, as it does by itself.
 			$missing = $quantity - $ready - $made;
 			++$tries;
-		} while ( ! Stock::change_quantities( $product->get_id(), -$ready - $missing, -$made ) );
+			$changed = Stock::change_quantities( $product->get_id(), -$ready - $missing, -$made );
+		} while ( ! $changed );
 
 		$had   = self::get_taken( $item );
 		$taken = self::pair( $ready + $missing, $made );
@@ -691,26 +698,28 @@ final class Order_Stock {
 			$note .= ' ' . sprintf( _n( '%d unit more than there are was sold.', '%d units more than there are were sold.', $missing, 'casoware-craftclock' ), $missing );
 		}
 
-		return compact( 'taken', 'before', 'after', 'note' );
+		return compact( 'taken', 'before', 'after', 'note' ) + array( 'product' => $changed );
 	}
 
 	/**
 	 * Return units to the two counts.
 	 *
-	 * @return array{before:array,after:array,note:string}
+	 * @return array{before:array,after:array,note:string,product:\WC_Product} The product has its new counts.
 	 */
 	private static function return_units( \WC_Product $product, array $units ): array {
-		$before = Stock::locked(
+		return Stock::locked(
 			array( $product->get_id() ),
 			static function () use ( $product, $units ): array {
 				$before = Stock::read_quantities( $product );
-				Stock::change_quantities( $product->get_id(), $units['ready'], $units['made_to_order'] );
-				return $before;
+				$after  = self::pair( $before['ready'] + $units['ready'], $before['made_to_order'] + $units['made_to_order'] );
+				return array(
+					'before'  => $before,
+					'after'   => $after,
+					'note'    => self::describe_change( $product, $before, $after ),
+					'product' => Stock::change_quantities( $product->get_id(), $units['ready'], $units['made_to_order'] ),
+				);
 			}
 		);
-		$after  = self::pair( $before['ready'] + $units['ready'], $before['made_to_order'] + $units['made_to_order'] );
-		$note   = self::describe_change( $product, $before, $after );
-		return compact( 'before', 'after', 'note' );
 	}
 
 	/**
@@ -936,9 +945,12 @@ final class Order_Stock {
 		);
 	}
 
-	private static function add_note( \WC_Order $order, string $title, array $changes ): void {
-		if ( $changes ) {
-			$order->add_order_note( $title . ' ' . implode( ' ', $changes ) );
-		}
+	/**
+	 * Add a note to the group that WooCommerce uses for its own notes about stock.
+	 *
+	 * @param mixed $note Text, which other plugins may have filtered.
+	 */
+	private static function add_note( \WC_Order $order, $note ): void {
+		$order->add_order_note( $note, 0, false, array( 'note_group' => 'product_stock' ) );
 	}
 }

@@ -197,3 +197,40 @@ add_filter( 'woocommerce_can_reduce_order_stock', '__return_false', 50 );
 create_order( array( array( $item, 3 ) ) );
 remove_filter( 'woocommerce_can_reduce_order_stock', '__return_false', 50 );
 check( 'reduction switched off by a filter', array( 2, 5 ), buckets( $item ) );
+
+// Other plugins listen to WooCommerce's stock actions. They get the same from these lines as from ordinary ones: a
+// product that has the new count, and notes that belong to stock.
+$told = array();
+add_action( 'woocommerce_reduce_order_item_stock', static function ( $item, $change ) use ( &$told ): void {
+	$told['reduce'][] = array( $change['from'], $change['to'], $change['product']->get_stock_quantity(), $change['product']->get_stock_status(), $change['product']->get_meta( '_cwcc_made_to_order_quantity' ) );
+}, 10, 2 );
+add_action( 'woocommerce_restore_order_item_stock', static function ( $item, $new, $old ) use ( &$told ): void {
+	$told['restore'][] = array( $old, $new, $item->get_product()->get_stock_quantity(), $item->get_product()->get_stock_status(), $item->get_product()->get_meta( '_cwcc_made_to_order_quantity' ) );
+}, 10, 3 );
+add_action( 'woocommerce_restock_refunded_item', static function ( $id, $old, $new, $order, $product ) use ( &$told ): void {
+	$told['refund'][] = array( $old, $new, $product->get_stock_quantity(), $product->get_stock_status(), $product->get_meta( '_cwcc_made_to_order_quantity' ) );
+}, 10, 5 );
+add_filter( 'woocommerce_refund_restock_note', static function ( $note, $old, $new, $order, $product ) use ( &$told ): string {
+	$told['note'][] = array( $old, $new, $product->get_stock_quantity() );
+	return "$note Checked.";
+}, 10, 5 );
+$ours   = bucket_product( 3, 1 );
+$theirs = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 3 ) );
+$order  = create_order( array( array( $ours, 4 ), array( $theirs, 3 ) ) );
+$lines  = array_map( static fn(): array => array( 'qty' => 2, 'refund_total' => 0 ), $order->get_items() );
+wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => 0, 'restock_items' => true, 'line_items' => $lines ) );
+$notes = wc_get_order_notes( array( 'order_id' => $order->get_id(), 'type' => 'internal' ) );
+reload_order( $order )->update_status( 'cancelled' );
+check( 'actions: taken', array( array( 3, 0, 0, 'outofstock', '0' ), array( 3, 0, 0, 'outofstock', '' ) ), $told['reduce'] );
+check( 'actions: refunded', array( array( 0, 1, 1, 'instock', '1' ), array( 0, 2, 2, 'instock', '' ) ), $told['refund'] );
+check( 'filter: note of a refund', array( array( 0, 1, 1 ), array( 0, 2, 2 ) ), $told['note'] );
+check( 'actions: cancelled', array( array( 1, 3, 3, 'instock', '1' ), array( 2, 3, 3, 'instock', '' ) ), $told['restore'] );
+check( 'both notes went through the filter', 2, count( array_filter( $notes, static fn( $note ): bool => str_ends_with( $note->content, 'Checked.' ) ) ) );
+$groups = array();
+foreach ( wc_get_order_notes( array( 'order_id' => $order->get_id() ) ) as $note ) {
+	if ( preg_match( '/^(Stock (taken|returned|levels reduced|levels increased):|Item #)/', $note->content, $match ) ) {
+		$groups[ $match[1] ] = get_comment_meta( $note->id, 'note_group', true );
+	}
+}
+ksort( $groups );
+check( 'notes are in the group of stock notes', array( 'Item #' => 'product_stock', 'Stock levels increased:' => 'product_stock', 'Stock levels reduced:' => 'product_stock', 'Stock returned:' => 'product_stock', 'Stock taken:' => 'product_stock' ), $groups );

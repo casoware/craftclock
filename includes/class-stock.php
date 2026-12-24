@@ -373,11 +373,12 @@ final class Stock {
 	 * Change both counts at once and save the product, so that status, caches, parent and webhooks follow.
 	 * The made-to-order count never goes below zero.
 	 *
-	 * @return bool False when there were fewer made-to-order units than asked for. Nothing changed then.
+	 * @return \WC_Product|null The product with its new counts. Null when there were fewer made-to-order units than asked
+	 *                          for. Nothing changed then.
 	 */
-	public static function change_quantities( int $product_id, int $ready, int $made_to_order ): bool {
+	public static function change_quantities( int $product_id, int $ready, int $made_to_order ): ?\WC_Product {
 		if ( ! self::change_made_to_order_quantity( $product_id, $made_to_order ) ) {
-			return false;
+			return null;
 		}
 
 		$product = wc_get_product( $product_id );
@@ -386,7 +387,7 @@ final class Stock {
 		} elseif ( 0 !== $made_to_order ) {
 			$product->save();
 		}
-		return true;
+		return $product;
 	}
 
 	/**
