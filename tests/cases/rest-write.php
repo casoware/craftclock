@@ -1,0 +1,101 @@
+<?php
+/** Single writes: validation, what changes, and one save for everything. */
+defined( 'ABSPATH' ) || exit;
+require_once dirname( __DIR__ ) . '/rest.php';
+
+use Casoware\CraftClock\Stock;
+
+$key              = api_key();
+list( $parent, $all ) = variable_product();
+$route            = "products/{$parent->get_id()}/variations/{$all[0]->get_id()}";
+$summary          = static function ( WC_Product $product ): array {
+	$product = reload_product( $product );
+	return array( Stock::get_own_mode( $product ), Stock::get_made_to_order_quantity( $product ), $product->get_manage_stock( 'edit' ), $product->get_stock_quantity( 'edit' ), $product->get_backorders( 'edit' ) );
+};
+
+// Stock quantity and buckets together, on a variation that did not manage stock.
+$response = rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 4, 'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 10 ) ) );
+check( 'buckets', 200, $response['status'] );
+check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'state' => 'ready_to_ship' ), $response['json']['casoware_craftclock'] ?? $response['json'] );
+check( 'stored', array( 'buckets', 10, true, 4, 'no' ), $summary( $all[0] ) );
+
+rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 3 ) ) );
+check( 'only the quantity', array( 'buckets', 3, true, 4, 'no' ), $summary( $all[0] ) );
+rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 0 ) );
+check( 'without the field', array( 'buckets', 3, true, 0, 'no' ), $summary( $all[0] ) );
+rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => (object) array() ) );
+check( 'empty object', array( 'buckets', 3, true, 0, 'no' ), $summary( $all[0] ) );
+
+// A client may send back what it read.
+$read     = rest_api( $key, 'GET', $route )['json'];
+$response = rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => $read['casoware_craftclock'] ) );
+check( 'round trip', array( 200, $read['casoware_craftclock'] ), array( $response['status'], $response['json']['casoware_craftclock'] ) );
+
+$invalid = array(
+	'unknown mode'        => array( 'availability' => 'sometimes', 'made_to_order_quantity' => 9 ),
+	'null mode'           => array( 'availability' => null ),
+	'negative quantity'   => array( 'made_to_order_quantity' => -1 ),
+	'fraction'            => array( 'made_to_order_quantity' => 1.5 ),
+	'text quantity'       => array( 'made_to_order_quantity' => 'many' ),
+	'null quantity'       => array( 'made_to_order_quantity' => null ),
+	'boolean quantity'    => array( 'made_to_order_quantity' => true ),
+	'unknown field'       => array( 'made_to_order_qty' => 9 ),
+	'not an object'       => 'buckets',
+	'list'                => array( 'buckets' ),
+	'null'                => null,
+);
+foreach ( $invalid as $name => $value ) {
+	$response = rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 99, 'casoware_craftclock' => $value ) );
+	check( $name, array( 400, 'casoware_craftclock_invalid' ), array( $response['status'], $response['json']['code'] ?? '' ) );
+}
+check( 'unchanged by invalid requests', array( 'buckets', 3, true, 0, 'no' ), $summary( $all[0] ) );
+
+foreach ( array( array( 'availability' => 'buckets' ), array( 'made_to_order_quantity' => 5 ) ) as $value ) {
+	$response = rest_api( $key, 'PUT', "products/{$parent->get_id()}", array( 'casoware_craftclock' => $value ) );
+	check( 'variable product: ' . key( $value ), array( 400, 'casoware_craftclock_invalid' ), array( $response['status'], $response['json']['code'] ?? '' ) );
+}
+$response = rest_api( $key, 'PUT', "products/{$parent->get_id()}", array( 'casoware_craftclock' => array( 'availability' => 'made_to_order' ) ) );
+check( 'variable product mode', 'made_to_order', $response['json']['casoware_craftclock']['availability'] ?? null );
+check( 'variation follows it', 'made_to_order', rest_api( $key, 'GET', "products/{$parent->get_id()}/variations/{$all[1]->get_id()}" )['json']['casoware_craftclock']['state'] );
+
+rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) );
+check( 'follow removes the mode', array( 'follow', false ), array( $summary( $all[0] )[0], metadata_exists( 'post', $all[0]->get_id(), Stock::MODE_META ) ) );
+
+// Creation.
+$response = rest_api(
+	$key,
+	'POST',
+	'products',
+	array(
+		'name'                => 'Oak Side Table',
+		'regular_price'       => '240',
+		'stock_quantity'      => 1,
+		'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 6 ),
+	)
+);
+check( 'create', array( 201, 1, true, 6 ), array( $response['status'], $response['json']['stock_quantity'], $response['json']['manage_stock'], $response['json']['casoware_craftclock']['made_to_order_quantity'] ) );
+$response = rest_api(
+	$key,
+	'POST',
+	"products/{$parent->get_id()}/variations",
+	array(
+		'regular_price'       => '10',
+		'stock_quantity'      => 2,
+		'casoware_craftclock' => array( 'availability' => 'buckets' ),
+	)
+);
+check( 'create variation', array( 201, 2, 'buckets' ), array( $response['status'], $response['json']['stock_quantity'], $response['json']['casoware_craftclock']['availability'] ) );
+
+// One save for one write.
+wp_set_current_user( get_user_by( 'login', 'admin' )->ID );
+$saves = 0;
+$count = static function () use ( &$saves ): void {
+	++$saves;
+};
+add_action( 'woocommerce_update_product_variation', $count );
+add_action( 'woocommerce_after_product_object_save', $count );
+$request = new WP_REST_Request( 'PUT', "/wc/v3/products/{$parent->get_id()}/variations/{$all[2]->get_id()}" );
+$request->set_body_params( array( 'stock_quantity' => 7, 'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 1 ) ) );
+check( 'internal request', 200, rest_do_request( $request )->get_status() );
+check( 'saved once', 2, $saves ); // One of each action.
+check( 'all values in it', array( 'buckets', 1, true, 7, 'no' ), $summary( $all[2] ) );

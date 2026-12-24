@@ -1,0 +1,39 @@
+<?php
+/** The field in REST responses, and nowhere else. */
+defined( 'ABSPATH' ) || exit;
+require_once dirname( __DIR__ ) . '/rest.php';
+
+use Casoware\CraftClock\Stock;
+
+$key                  = api_key( 'shop_manager', 'read' );
+list( $parent, $all ) = variable_product( array( 'tagged' => true ) );
+Stock::set_availability( $all[0], 'buckets', 5 );
+$all[0]->set_stock_quantity( 2 );
+$all[0]->save();
+Stock::set_availability( $all[1], 'buckets', 5 );
+$all[1]->save();
+
+$response = rest_api( $key, 'GET', "products/{$parent->get_id()}/variations?per_page=100" );
+$items    = array_column( $response['json'], null, 'id' );
+$first    = $items[ $all[0]->get_id() ];
+check( 'list', 200, $response['status'] );
+check( 'ready', array( 'availability' => 'buckets', 'made_to_order_quantity' => 5, 'state' => 'ready_to_ship' ), $first['casoware_craftclock'] );
+check( 'ready stock', array( true, 2, 'instock' ), array( $first['manage_stock'], $first['stock_quantity'], $first['stock_status'] ) );
+
+$second = $items[ $all[1]->get_id() ];
+check( 'made to order', array( 'availability' => 'buckets', 'made_to_order_quantity' => 5, 'state' => 'made_to_order' ), $second['casoware_craftclock'] );
+check( 'made to order stock', array( 0, 'instock' ), array( $second['stock_quantity'], $second['stock_status'] ) );
+check( 'follows the tag', array( 'availability' => 'follow', 'made_to_order_quantity' => 0, 'state' => 'made_to_order' ), $items[ $all[2]->get_id() ]['casoware_craftclock'] );
+
+$product = simple_product();
+check( 'simple product', array( 'availability' => 'follow', 'made_to_order_quantity' => 0, 'state' => 'ready_to_ship' ), rest_api( $key, 'GET', "products/{$product->get_id()}" )['json']['casoware_craftclock'] );
+check( 'variation through /products', 'buckets', rest_api( $key, 'GET', "products/{$all[0]->get_id()}" )['json']['casoware_craftclock']['availability'] );
+$fields = static fn( string $names ): array => array_diff_key( rest_api( $key, 'GET', "products/{$product->get_id()}?_fields=$names" )['json'], array( '_links' => '' ) );
+check( '_fields without id', array( 'casoware_craftclock' => array( 'state' => 'ready_to_ship' ) ), $fields( 'casoware_craftclock.state' ) );
+check( '_fields without the field', array( 'id' => $product->get_id() ), $fields( 'id' ) );
+
+$schema = rest_api( $key, 'OPTIONS', 'products' )['json']['schema']['properties']['casoware_craftclock'];
+check( 'schema', array( 'follow', 'ready', 'made_to_order', 'buckets' ), $schema['properties']['availability']['enum'] );
+
+$public = json_decode( wp_remote_retrieve_body( wp_remote_get( home_url( "/wp-json/wp/v2/product/{$product->get_id()}" ) ) ), true );
+check( 'public WordPress route', array( $product->get_id(), false ), array( $public['id'], array_key_exists( 'casoware_craftclock', $public ) ) );
