@@ -61,6 +61,23 @@ check( 'variation follows it', 'made_to_order', rest_api( $key, 'GET', "products
 rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) );
 check( 'follow removes the mode', array( 'follow', false ), array( $summary( $all[0] )[0], metadata_exists( 'post', $all[0]->get_id(), Stock::MODE_META ) ) );
 
+// A product keeps these values when it becomes another type. Sent back as read they are fine, set anew they are not.
+foreach ( array( 'variable', 'grouped', 'external' ) as $type ) {
+	foreach ( array( 'buckets', 'follow' ) as $mode ) {
+		$product = bucket_product( 2, 3 );
+		Stock::set_availability( $product, $mode, null );
+		$product->save();
+		$route_of = "products/{$product->get_id()}";
+		check( "$mode, now $type", 200, rest_api( $key, 'PUT', $route_of, array( 'type' => $type ) )['status'] );
+		$read     = rest_api( $key, 'GET', $route_of )['json'];
+		$response = rest_api( $key, 'PUT', $route_of, $read );
+		check( "$mode, now $type, sent back", array( 200, $mode, 3 ), array( $response['status'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
+		check( "$mode, now $type, another quantity", 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 4 ) ) )['status'] );
+		check( "$mode, now $type, cleared", 0, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'follow', 'made_to_order_quantity' => 0 ) ) )['json']['casoware_craftclock']['made_to_order_quantity'] ?? null );
+		check( "$mode, now $type, buckets anew", 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'buckets' ) ) )['status'] );
+	}
+}
+
 // Creation.
 $response = rest_api(
 	$key,

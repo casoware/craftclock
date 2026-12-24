@@ -48,3 +48,24 @@ check( 'new product', $refused, array( $response['status'], $response['json']['c
 // WooCommerce fills in false when a new item leaves it out. That is not a request to turn it off.
 $response = rest_api( $key, 'POST', "products/{$parent->get_id()}/variations/batch", array( 'create' => array( array( 'regular_price' => '10', 'stock_quantity' => 3 ) + $buckets ) ) );
 check( 'new variation without it', array( true, 3 ), array( $response['json']['create'][0]['manage_stock'] ?? null, $response['json']['create'][0]['stock_quantity'] ?? null ) );
+
+// With stock management off for the whole store, every item is read as not managing its stock. Sending that back is not
+// a request to turn it off for the item.
+$simple               = bucket_product( 2, 3 );
+list( $parent, $all ) = variable_product( array(), array( '1 m' ), array( 'manage_stock' => true, 'stock_quantity' => 2 ) );
+set_buckets( $all[0], 2, 3 );
+update_option( 'woocommerce_manage_stock', 'no' );
+try {
+	$items = array( $simple->get_id() => "products/{$simple->get_id()}", $all[0]->get_id() => "products/{$parent->get_id()}/variations/{$all[0]->get_id()}" );
+	foreach ( $items as $id => $route ) {
+		$read = rest_api( $key, 'GET', $route )['json'];
+		check( "store-wide off: $route is read as", array( false, 'buckets', 3 ), array( $read['manage_stock'], $read['casoware_craftclock']['availability'], $read['casoware_craftclock']['made_to_order_quantity'] ) );
+		$response = rest_api( $key, 'PUT', $route, array( 'regular_price' => '12' ) + $read );
+		check( "store-wide off: $route sent back", array( 200, '12' ), array( $response['status'], $response['json']['regular_price'] ?? $response['json']['message'] ) );
+	}
+} finally {
+	update_option( 'woocommerce_manage_stock', 'yes' );
+}
+foreach ( array_keys( $items ) as $id ) {
+	check( 'on again: still counted', array( 'buckets', true, 2, 3, '12' ), $summary( $id ) );
+}

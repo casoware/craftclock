@@ -113,3 +113,20 @@ $order->payment_complete();
 check( 'paid', array( array( 0, 1 ), '2 In Stock, 3 Made to Order' ), array( $count( $item ), $text( reload_order( $order ) )[0] ) );
 reload_order( $order )->update_status( 'cancelled' );
 check( 'paid, then cancelled', array( 5, 1 ), $count( $item ) );
+
+// The REST API takes back what it gave, and refuses changes that would do nothing.
+require_once dirname( __DIR__ ) . '/rest.php';
+$key = api_key();
+foreach ( array( 'ready', 'made_to_order', 'buckets', 'follow' ) as $mode ) {
+	$item     = $stored( $mode, $counted, 5 );
+	$route    = "products/{$item->get_id()}";
+	$response = rest_api( $key, 'PUT', $route, array( 'regular_price' => '12' ) + rest_api( $key, 'GET', $route )['json'] );
+	check( "REST, $mode: sent back as read", array( 200, '12', $mode, 5 ), array( $response['status'], $response['json']['regular_price'] ?? $response['json']['message'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
+	check( "REST, $mode: stored", array( 2, 5 ), $count( $item ) );
+	foreach ( array( array( 'availability' => 'ready' === $mode ? 'follow' : 'ready' ), array( 'made_to_order_quantity' => 6 ), array( 'availability' => $mode === 'follow' ? '' : $mode, 'made_to_order_quantity' => 4 ) ) as $change ) {
+		$response = rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => $change ) );
+		check( "REST, $mode: " . wp_json_encode( $change ), array( 400, 'casoware_craftclock_invalid' ), array( $response['status'], $response['json']['code'] ?? '' ) );
+	}
+}
+$response = rest_api( $key, 'PUT', $route, array( 'manage_stock' => false, 'casoware_craftclock' => array( 'availability' => 'follow' ) ) );
+check( 'REST: other values are written', array( 200, false ), array( $response['status'], reload_product( $item )->get_manage_stock() ) );

@@ -153,9 +153,13 @@ final class Rest {
 	}
 
 	/**
-	 * Whether the client itself sends a manage_stock that is not true. WordPress fills in false for new items.
+	 * Whether the client itself sends a manage_stock that is not true. WordPress fills in false for new items, and
+	 * WooCommerce says false for every item while stock management is off for the whole store.
 	 */
 	private static function turns_off_managed_stock( \WP_REST_Request $request ): bool {
+		if ( 'yes' !== get_option( 'woocommerce_manage_stock' ) ) {
+			return false;
+		}
 		$sent = array_merge( $request->get_query_params(), $request->get_body_params(), $request->get_json_params() ?? array() );
 		return isset( $sent['manage_stock'] ) && ! wc_string_to_bool( $sent['manage_stock'] );
 	}
@@ -177,12 +181,6 @@ final class Rest {
 			return self::error( sprintf( __( 'Unknown field: %s.', 'casoware-craftclock' ), reset( $unknown ) ) );
 		}
 
-		$is_change = array_key_exists( 'availability', $value ) || array_key_exists( 'made_to_order_quantity', $value );
-		if ( $is_change && ! Stock::is_supported() ) {
-			/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
-			return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %1$s or newer. This store has %2$s.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE, WC_VERSION ) );
-		}
-
 		$mode     = null;
 		$quantity = null;
 
@@ -200,9 +198,23 @@ final class Rest {
 				return self::error( __( 'made_to_order_quantity must be a whole number, 0 or more.', 'casoware-craftclock' ) );
 			}
 			$quantity = (int) $quantity;
-			if ( $quantity > 0 && ! $product->is_type( array( 'simple', 'variation' ) ) ) {
-				return self::error( __( 'made_to_order_quantity applies to variations and simple products only.', 'casoware-craftclock' ) );
+		}
+
+		$has_counts = $product->is_type( array( 'simple', 'variation' ) );
+		if ( ! $has_counts || ! Stock::is_supported() ) {
+			// These items can still have values from before. A client may send back what it read.
+			$mode     = Stock::get_own_mode( $product ) === $mode ? null : $mode;
+			$quantity = Stock::get_made_to_order_quantity( $product ) === $quantity ? null : $quantity;
+			if ( null === $mode && null === $quantity ) {
+				return $product;
 			}
+		}
+		if ( ! Stock::is_supported() ) {
+			/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
+			return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %1$s or newer. This store has %2$s.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE, WC_VERSION ) );
+		}
+		if ( $quantity > 0 && ! $has_counts ) {
+			return self::error( __( 'made_to_order_quantity applies to variations and simple products only.', 'casoware-craftclock' ) );
 		}
 
 		$managed = true === $product->get_manage_stock( 'edit' );
