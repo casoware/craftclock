@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Run the tests in a disposable store. See README.md.
+# Usage: tests/run.sh               start a store, run every case, remove the store
+#        tests/run.sh test [name]   run cases (whose name contains "name") on a kept store
+#        tests/run.sh down          remove a kept store
+set -euo pipefail
+cd "$(dirname "$0")"
+
+export CRAFTCLOCK_TEST_NAME="${CRAFTCLOCK_TEST_NAME:-craftclock-test}"
+plugin=wp-content/plugins/casoware-craftclock
+
+dc() { docker compose --project-name "$CRAFTCLOCK_TEST_NAME" "$@"; }
+in_cli() { dc exec -T cli "$@" </dev/null; }
+down() { dc down --volumes --remove-orphans; }
+
+up() {
+	down
+	dc up --detach --wait cli
+	# Docker creates the parents of the plugin mount as root.
+	dc exec -T --user root cli chown 33:33 wp-content wp-content/plugins </dev/null
+	in_cli bash "$plugin/tests/setup.sh"
+}
+
+run_cases() {
+	local passed=0 failed=0 cases=0 file name output p f
+	in_cli sh -c ': > wp-content/debug.log'
+	for file in cases/*"${1:-}"*.php; do
+		[[ -e "$file" ]] || { echo "No case matches '${1:-}'." >&2; return 1; }
+		name="$(basename "$file" .php)"
+		output="$(in_cli wp eval-file "$plugin/tests/run-case.php" "$name" 2>&1)" || true
+		read -r p f < <(sed -n 's/^@@ //p' <<<"$output" | tail -n 1) || { p=0 f=1; }
+		if ((f)); then
+			echo "FAIL $name ($p passed, $f failed)"
+		else
+			echo "PASS $name ($p checks)"
+		fi
+		# Failed checks, and anything the case printed itself.
+		sed -e '/^@@ /d' -e '/^$/d' <<<"$output"
+		((passed += p, failed += f, cases += 1))
+	done
+
+	# PHP errors raised by the plugin or its tests, in web requests and on the command line.
+	if output="$(in_cli grep -E "PHP [A-Za-z ]+:.*$plugin/" wp-content/debug.log)"; then
+		echo 'FAIL PHP errors in debug.log'
+		sort <<<"$output" | head -n 20
+		((failed += 1))
+	fi
+
+	echo "$cases cases: $passed checks passed, $failed failed"
+	((failed == 0))
+}
+
+case "${1:-all}" in
+	all)
+		[[ -n "${KEEP:-}" ]] || trap 'down >/dev/null 2>&1' EXIT
+		up
+		run_cases
+		;;
+	test)
+		[[ -n "$(dc ps --quiet --status running cli)" ]] || { echo 'No store is up. Start one with: KEEP=1 tests/run.sh' >&2; exit 1; }
+		run_cases "${2:-}"
+		;;
+	down) down ;;
+	*)
+		echo 'Usage: tests/run.sh [test [name] | down]' >&2
+		exit 2
+		;;
+esac

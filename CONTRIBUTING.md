@@ -16,6 +16,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `assets/` | Hand-written browser script and CSS for the blocks notice |
 | `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
 | `bin/build-zip.sh` | Builds the installable zip |
+| `tests/` | Disposable test store in Docker and its test cases |
 
 ## Checks
 
@@ -26,9 +27,10 @@ find . -name '*.php' -print0 | xargs -0 -n1 php -l    # on PHP 8.3 and the newes
 node --check assets/js/blocks.js
 bin/build-zip.sh                                      # packages committed files; fails if the version strings differ
 pip install -r docs/requirements.txt && mkdocs build --strict
+tests/run.sh                                          # needs Docker; PHP_VERSION and WC_VERSION pick the versions
 ```
 
-There are no automated tests, so try storefront and checkout changes in a store with both the Cart and Checkout blocks and the classic shortcodes.
+`tests/run.sh` starts a throwaway store with the working tree as the plugin, places orders through the classic checkout and the Store API, and removes the store. [tests/README.md](tests/README.md) shows how to keep the store up and add a case. The tests do not run a browser, so also look at storefront and checkout changes in one.
 
 ## Code rules
 
