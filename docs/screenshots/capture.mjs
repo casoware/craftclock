@@ -181,6 +181,10 @@ await edit('Patch Cable', 'variations_options');
 const variation = admin.locator('.woocommerce_variation').filter({ has: admin.locator('select option[selected][value="2 m"]') });
 await variation.locator('h3').click({ position: { x: 5, y: 5 } });
 await variation.locator('.cwcc-variation-mode').waitFor();
+// WooCommerce's box can be scrolled from code, and the click did: the rows above would be under its title.
+await variation.evaluate((element) => {
+	for (let parent = element; parent; parent = parent.parentElement) parent.scrollTop = 0;
+});
 await admin.mouse.move(0, 0);
 await shoot(
 	admin,
