@@ -1,0 +1,157 @@
+/* Badges: products list, stock report and collapsed variation rows. */
+.cwcc-badge {
+	background: #f0f0f1;
+	border-radius: 3px;
+	color: #3c434a;
+	display: inline-block;
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 1.4;
+	margin: 2px 0;
+	padding: 2px 6px;
+}
+
+.cwcc-badge-ready {
+	background: #e3f0d3;
+	color: #3f5c12;
+}
+
+.cwcc-badge-made_to_order {
+	background: #fcebc8;
+	color: #6b4a08;
+}
+
+.cwcc-badge-buckets {
+	background: #dcebf7;
+	color: #0a4b78;
+}
+
+.woocommerce_variation h3 .cwcc-badge {
+	margin-left: 6px;
+	vertical-align: middle;
+}
+
+/* What shoppers see. */
+.cwcc-state-ready_to_ship {
+	color: #4b6e16;
+}
+
+.cwcc-state-made_to_order {
+	color: #85590a;
+}
+
+.cwcc-state-out_of_stock {
+	color: #a44;
+}
+
+/* WooCommerce shows and hides these fields by product type, so this has to win. */
+.cwcc-off {
+	display: none !important;
+}
+
+#woocommerce-product-data .cwcc-warning {
+	background: #fcf9e8;
+	border-left: 4px solid #dba617;
+	margin: 10px 12px;
+	padding: 6px 10px;
+}
+
+#woocommerce-product-data .cwcc-warning p {
+	line-height: 1.5;
+	margin: 0;
+	padding: 0;
+}
+
+/* Longer than WooCommerce's label, so it takes two lines. */
+#inventory_product_data .cwcc-stock-label {
+	line-height: 1.5;
+}
+
+/* Table for many variations. */
+#cwcc_bulk_availability .cwcc-scroll {
+	max-height: 70vh;
+	overflow: auto;
+}
+
+#cwcc_bulk_availability table {
+	border-collapse: collapse;
+	width: 100%;
+}
+
+#cwcc_bulk_availability th,
+#cwcc_bulk_availability td {
+	padding: 4px 8px;
+	text-align: left;
+	vertical-align: middle;
+}
+
+#cwcc_bulk_availability th {
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+#cwcc_bulk_availability thead {
+	background: #fff;
+	box-shadow: 0 1px 0 #ddd;
+	position: sticky;
+	top: 0;
+	z-index: 1;
+}
+
+#cwcc_bulk_availability .cwcc-fill td {
+	background: #f6f7f7;
+}
+
+#cwcc_bulk_availability tbody tr + tr td {
+	border-top: 1px solid #f0f0f1;
+}
+
+#cwcc_bulk_availability .cwcc-check {
+	padding-right: 0;
+	width: 1px;
+}
+
+#cwcc_bulk_availability .cwcc-name small {
+	color: #646970;
+	display: block;
+	white-space: nowrap;
+}
+
+#cwcc_bulk_availability input[type="checkbox"] {
+	float: none;
+	margin: 0;
+}
+
+#cwcc_bulk_availability select,
+#cwcc_bulk_availability input[type="number"] {
+	float: none;
+	line-height: 1.5;
+	margin: 0;
+	min-height: 30px;
+	padding-bottom: 2px;
+	padding-top: 2px;
+}
+
+#cwcc_bulk_availability select {
+	font-size: 13px;
+	width: 250px;
+}
+
+#cwcc_bulk_availability input[type="number"] {
+	width: 70px;
+}
+
+#cwcc_bulk_availability .button {
+	line-height: 2;
+	min-height: 30px;
+}
+
+/* A count that the chosen mode does not use. */
+#cwcc_bulk_availability input:disabled {
+	visibility: hidden;
+}
+
+#cwcc_bulk_availability .cwcc-changed {
+	border-color: #2271b1;
+	box-shadow: inset 3px 0 0 #2271b1;
+}
