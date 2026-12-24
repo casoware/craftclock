@@ -121,7 +121,8 @@ final class Order_Stock {
 	 * @param \WP_REST_Request $request Checkout request.
 	 */
 	public static function read_block_checkout( $order, $request ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed
-		self::$shown_in_block = $request['extensions']['casoware-craftclock'][ Plugin::UNITS_FIELD ] ?? null;
+		$shown                = $request['extensions']['casoware-craftclock'][ Plugin::UNITS_FIELD ] ?? null;
+		self::$shown_in_block = is_string( $shown ) ? $shown : null;
 	}
 
 	/**
