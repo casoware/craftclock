@@ -20,6 +20,9 @@ final class Stock {
 	/** The first WooCommerce version with everything this class needs to keep items from being oversold. */
 	const MINIMUM_WOOCOMMERCE = '11.3.1';
 
+	/** Whether WooCommerce was new enough in the last request: yes or no. */
+	private const SUPPORTED_OPTION = 'cwcc_supported';
+
 	/** Order that WooCommerce is placing a stock hold for. */
 	private static int $holding_order_id = 0;
 
@@ -33,8 +36,7 @@ final class Stock {
 		add_filter( 'woocommerce_product_class', array( __CLASS__, 'product_class' ), 10, 4 );
 		add_action( 'woocommerce_before_product_object_save', array( __CLASS__, 'prepare_save' ), 20 );
 		add_filter( 'woocommerce_product_is_in_stock', array( __CLASS__, 'refuse_uncounted' ), 20, 2 );
-		// WooCommerce updates itself before product types are registered, so repair later in the same request.
-		add_action( 'woocommerce_updated', static fn() => did_action( 'wp_loaded' ) ? self::repair() : add_action( 'wp_loaded', array( __CLASS__, 'repair' ) ) );
+		add_action( 'wp_loaded', array( __CLASS__, 'repair_when_supported' ) );
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
 
 		// Cart and checkout limits.
@@ -493,6 +495,18 @@ final class Stock {
 			return 'buckets' !== self::get_own_mode( $product ) || true !== $product->managing_stock() || $product->backorders_allowed() || $product->get_stock_quantity() > 0;
 		}
 		return $in_stock && ! self::is_uncounted( $product );
+	}
+
+	/**
+	 * Repair once after WooCommerce was too old. It can go back and forth between two versions, and its own version
+	 * number and update hook only follow the first time.
+	 */
+	public static function repair_when_supported(): void {
+		$supported = self::is_supported() ? 'yes' : 'no';
+		// Autoloaded. Of several requests at the same time, only the one that changes the row gets true.
+		if ( defined( 'WC_VERSION' ) && get_option( self::SUPPORTED_OPTION ) !== $supported && update_option( self::SUPPORTED_OPTION, $supported, true ) ) {
+			self::repair();
+		}
 	}
 
 	/**

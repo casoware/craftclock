@@ -27,6 +27,8 @@ $text = static function ( WC_Order $order ): array {
 };
 
 check( 'not supported', false, Stock::is_supported() );
+( new Shopper() )->get( '/' );
+check( 'and remembered, to repair items later', 'no', get_option( 'cwcc_supported' ) );
 $counted = array( 'manage_stock' => true, 'stock_quantity' => 2 );
 
 // The tag decides, whatever the setting says.

@@ -106,11 +106,14 @@ WP_CLI::runcommand( 'plugin deactivate casoware-craftclock --quiet' );
 WP_CLI::runcommand( 'plugin activate casoware-craftclock --quiet' );
 check( 'activation does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
 
-// And after an update of a WooCommerce that was too old.
+// And when WooCommerce is new enough again after it was too old. Its own version number does not tell: it stays at the
+// newest version that ever ran.
 $break();
-update_option( 'woocommerce_version', '11.2.3' );
+( new Shopper() )->get( '/' );
+check( 'nothing changed: nothing repaired', 'outofstock', $status( $both['made'] ) );
+update_option( 'cwcc_supported', 'no' );
 ( new Shopper() )->get( '/' );
 wp_cache_flush();
-check( 'updated', WC_VERSION, get_option( 'woocommerce_version' ) );
-check( 'WooCommerce update does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
+check( 'supported again', array( 'yes', 'instock', 'instock', 'instock' ), array( get_option( 'cwcc_supported' ), $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
+check( 'loaded with every page', 'yes', wp_load_alloptions()['cwcc_supported'] ?? null );
 check( 'products keep their type', array( 'simple', 'variation', 'variable' ), array( reload_product( $both['made'] )->get_type(), reload_product( $variation )->get_type(), reload_product( $parent )->get_type() ) );
