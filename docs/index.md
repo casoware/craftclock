@@ -20,11 +20,11 @@ It does not change prices, taxes, shipping rates or order totals. It changes sto
 
 | | Minimum |
 |---|---|
-| WordPress | 6.2 |
-| WooCommerce | 8.0 |
+| WordPress | 7.0 |
+| WooCommerce | 11.3.1 |
 | PHP | 8.3 |
 
-Your WooCommerce version may need newer WordPress and PHP versions than these.
+Older WooCommerce versions can sell more than is in stock when several shoppers check out at once. Your WooCommerce version may need newer WordPress and PHP versions than these.
 
 The plugin supports the Cart and Checkout blocks, the classic cart and checkout shortcodes, and High-Performance Order Storage (HPOS).
 

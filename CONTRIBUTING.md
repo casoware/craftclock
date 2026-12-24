@@ -4,7 +4,7 @@ Bug reports and pull requests are welcome. For a larger change, open an issue fi
 
 ## Setup
 
-There is no build step, no Composer and no npm. Clone the repository into `wp-content/plugins/casoware-craftclock` of a WordPress 6.2+ site with WooCommerce 8.0+ and activate the plugin.
+There is no build step, no Composer and no npm. Clone the repository into `wp-content/plugins/casoware-craftclock` of a WordPress 7.0+ site with WooCommerce 11.3.1+ and activate the plugin.
 
 | Path | Holds |
 |---|---|

@@ -1,7 +1,7 @@
 === Casoware CraftClock ===
 Contributors: casoware
 Tags: woocommerce, made to order, lead time, cart, checkout
-Requires at least: 6.2
+Requires at least: 7.0
 Tested up to: 7.2
 Requires PHP: 8.3
 Requires Plugins: woocommerce
@@ -14,6 +14,8 @@ x-release-please-end:
 Made-to-order lead times for WooCommerce
 
 == Description ==
+
+Requires WooCommerce 11.3.1 or newer.
 
 For stores that make some products to order. Tag a product `made-to-order`, set a lead time, and shoppers see it in the cart, checkout, order confirmation and order emails. Every order keeps the lead time it was placed with.
 

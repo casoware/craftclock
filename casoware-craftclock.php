@@ -8,10 +8,10 @@
  * x-release-please-end
  * Author: casoware
  * Author URI: https://github.com/casoware
- * Requires at least: 6.2
+ * Requires at least: 7.0
  * Requires Plugins: woocommerce
  * Requires PHP: 8.3
- * WC requires at least: 8.0
+ * WC requires at least: 11.3.1
  * Update URI: https://github.com/casoware/craftclock
  * Text Domain: casoware-craftclock
  * License: MIT
