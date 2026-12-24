@@ -15,6 +15,9 @@ final class Plugin {
 	private const ITEM_META_AVAILABILITY = 'Availability';
 	private const ITEM_META_LEAD_TIME    = 'Production Lead Time';
 
+	/** Cart data and checkout field: see get_cart_units(). The classic form puts "cwcc_" in front. */
+	const UNITS_FIELD = 'made_to_order_units';
+
 	/** Keys of the text on an order line. */
 	const LINE_TEXT_META = array( self::ITEM_META_AVAILABILITY, self::ITEM_META_LEAD_TIME );
 
@@ -29,6 +32,7 @@ final class Plugin {
 
 		// Classic Cart/Checkout notice fallbacks. Blocks use Store API extension data and SlotFill.
 		add_action( 'woocommerce_before_cart_totals', array( __CLASS__, 'render_classic_cart_notice' ), 20 );
+		add_action( 'woocommerce_review_order_after_cart_contents', array( __CLASS__, 'render_classic_units_field' ) );
 		add_action( 'woocommerce_review_order_before_payment', array( __CLASS__, 'render_classic_checkout_notice' ), 20 );
 		add_filter( 'woocommerce_update_order_review_fragments', array( __CLASS__, 'refresh_classic_checkout_notice' ), 20 );
 
@@ -61,10 +65,6 @@ final class Plugin {
 		}
 
 		$split = $info['split'] ?? null;
-		// Also for items without a mode, because they can get one before the shopper orders.
-		if ( Stock::is_supported() && ( $cart_item['data'] ?? null ) instanceof \WC_Product ) {
-			self::remember_shown( $cart_item['data']->get_id() );
-		}
 		if ( $split && $split['ready'] > 0 && $split['made_to_order'] > 0 ) {
 			$item_data[] = array(
 				'key'   => self::get_in_stock_value(),
@@ -209,6 +209,17 @@ final class Plugin {
 	}
 
 	/**
+	 * The form sends along what its order review shows. The field is inside the table, so WooCommerce replaces both
+	 * together. Browsers allow a hidden field between the rows.
+	 */
+	public static function render_classic_units_field(): void {
+		$units = self::get_cart_units();
+		if ( null !== $units ) {
+			echo '<input type="hidden" name="cwcc_' . esc_attr( self::UNITS_FIELD ) . '" value="' . esc_attr( $units ) . '" />';
+		}
+	}
+
+	/**
 	 * The notice is outside of what WooCommerce reloads when the checkout page updates.
 	 *
 	 * @param array $fragments HTML by selector.
@@ -241,6 +252,17 @@ final class Plugin {
 				'schema_type'     => ARRAY_A,
 			)
 		);
+
+		if ( Stock::is_supported() ) {
+			woocommerce_store_api_register_endpoint_data(
+				array(
+					'endpoint'        => \Automattic\WooCommerce\StoreApi\Schemas\V1\CheckoutSchema::IDENTIFIER,
+					'namespace'       => 'casoware-craftclock',
+					'schema_callback' => array( __CLASS__, 'get_store_api_checkout_schema' ),
+					'schema_type'     => ARRAY_A,
+				)
+			);
+		}
 	}
 
 	/**
@@ -253,6 +275,10 @@ final class Plugin {
 		$data      = array(
 			'has_made_to_order' => self::cart_has_made_to_order(),
 		);
+		$units     = self::get_cart_units();
+		if ( null !== $units ) {
+			$data[ self::UNITS_FIELD ] = $units;
+		}
 
 		foreach ( array( 'cart', 'checkout' ) as $area ) {
 			$config = Settings::get_area_config( $area, $lead_time );
@@ -283,6 +309,13 @@ final class Plugin {
 				'readonly'    => true,
 			),
 		);
+		if ( Stock::is_used() ) {
+			$schema[ self::UNITS_FIELD ] = array(
+				'description' => __( 'Made-to-order units in the cart: product or variation ID, colon, units, separated by commas. Empty when all units are ready to ship.', 'casoware-craftclock' ),
+				'type'        => 'string',
+				'readonly'    => true,
+			);
+		}
 
 		foreach ( array( 'cart', 'checkout' ) as $area ) {
 			$prefix = $area . '_';
@@ -304,6 +337,20 @@ final class Plugin {
 		}
 
 		return $schema;
+	}
+
+	/**
+	 * What the Checkout block sends along with an order.
+	 *
+	 * @return array
+	 */
+	public static function get_store_api_checkout_schema(): array {
+		return array(
+			self::UNITS_FIELD => array(
+				'description' => __( 'The value from the cart that the shopper saw when placing the order. The checkout stops with a message when more units have to be made to order by now.', 'casoware-craftclock' ),
+				'type'        => array( 'string', 'null' ),
+			),
+		);
 	}
 
 	/**
@@ -585,15 +632,23 @@ final class Plugin {
 	}
 
 	/**
-	 * Keep how many made-to-order units of an item the shopper gets to see.
+	 * Made-to-order units of the cart as text, such as "12:2,15:1": product or variation ID and units. An item that is
+	 * not in it has none. Checkout pages send back what they show, so that Order_Stock can tell when it has changed.
+	 *
+	 * @return string|null Null in stores without availability per item, where nothing can change.
 	 */
-	private static function remember_shown( int $product_id ): void {
-		$total = 0;
-		$cart  = WC()->cart ? WC()->cart->get_cart() : array();
-		foreach ( Stock::allocate_cart() as $key => $split ) {
-			$total += $cart[ $key ]['data']->get_id() === $product_id ? $split['made_to_order'] : 0;
+	private static function get_cart_units(): ?string {
+		if ( ! WC()->cart || ! Stock::is_used() ) {
+			return null;
 		}
-		Stock::remember_shown( array( $product_id => $total ) );
+		$units = array();
+		$cart  = WC()->cart->get_cart();
+		foreach ( Stock::allocate_cart() as $key => $split ) {
+			$id           = $cart[ $key ]['data']->get_id();
+			$units[ $id ] = ( $units[ $id ] ?? 0 ) + $split['made_to_order'];
+		}
+		$units = array_filter( $units );
+		return implode( ',', array_map( static fn( int $id, int $made ): string => "$id:$made", array_keys( $units ), $units ) );
 	}
 
 	/**

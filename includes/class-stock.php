@@ -20,9 +20,6 @@ final class Stock {
 	/** The first WooCommerce version with everything this class needs to keep items from being oversold. */
 	const MINIMUM_WOOCOMMERCE = '11.3.1';
 
-	/** Session key: made-to-order units per product ID the shopper was last shown. */
-	private const SHOWN = 'cwcc_shown_made_to_order';
-
 	/** Order that WooCommerce is placing a stock hold for. */
 	private static int $holding_order_id = 0;
 
@@ -39,7 +36,6 @@ final class Stock {
 		// WooCommerce updates itself before product types are registered, so repair later in the same request.
 		add_action( 'woocommerce_updated', static fn() => did_action( 'wp_loaded' ) ? self::repair() : add_action( 'wp_loaded', array( __CLASS__, 'repair' ) ) );
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
-		add_action( 'woocommerce_cart_emptied', array( __CLASS__, 'forget_shown' ) );
 
 		// Cart and checkout limits.
 		add_filter( 'woocommerce_order_hold_stock_minutes', array( __CLASS__, 'remember_holding_order' ), 20, 2 );
@@ -112,6 +108,14 @@ final class Stock {
 	 */
 	public static function get_made_to_order_quantity( \WC_Product $product ): int {
 		return max( 0, (int) $product->get_meta( self::QUANTITY_META ) );
+	}
+
+	/**
+	 * Whether any item of the store has a setting of its own.
+	 */
+	public static function is_used(): bool {
+		global $wpdb;
+		return self::is_supported() && (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 1", self::MODE_META ) );
 	}
 
 	/**
@@ -305,36 +309,6 @@ final class Stock {
 			'ready'         => max( 0, $ready + min( 0, $made ) ),
 			'made_to_order' => max( 0, $made + min( 0, $ready ) ),
 		);
-	}
-
-	/**
-	 * Made-to-order units per product ID that the shopper was last shown. An item that was never shown is not in it.
-	 *
-	 * @return array<int,int>
-	 */
-	public static function get_shown(): array {
-		return WC()->session ? (array) WC()->session->get( self::SHOWN, array() ) : array();
-	}
-
-	/**
-	 * @param array<int,int> $shown Made-to-order units per product ID.
-	 */
-	public static function remember_shown( array $shown ): void {
-		$before = self::get_shown();
-		$after  = $shown + $before;
-		// WooCommerce refuses a checkout when another request saved the session, so save only real changes.
-		if ( WC()->session && array_diff_assoc( $after, $before ) ) {
-			WC()->session->set( self::SHOWN, $after );
-		}
-	}
-
-	/**
-	 * The next cart starts from nothing.
-	 */
-	public static function forget_shown(): void {
-		if ( self::get_shown() ) {
-			WC()->session->set( self::SHOWN, null );
-		}
 	}
 
 	/**

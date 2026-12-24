@@ -25,6 +25,9 @@ final class Order_Stock {
 	/** Order the Checkout block is placing from a cart in this request. */
 	private static int $cart_order_id = 0;
 
+	/** What the Checkout block sent about the units it showed, see Plugin::UNITS_FIELD. */
+	private static ?string $shown_in_block = null;
+
 	/** Taken stock that may need mail: product ID => ready units taken. */
 	private static array $to_announce = array();
 
@@ -35,6 +38,7 @@ final class Order_Stock {
 		// Right after WooCommerce holds the stock, before payment.
 		add_action( 'woocommerce_checkout_order_created', array( __CLASS__, 'confirm_classic_checkout' ), 11 );
 		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'forget_promise' ), 30 );
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'read_block_checkout' ), 10, 2 );
 		add_action( 'woocommerce_store_api_checkout_order_processed', array( __CLASS__, 'confirm_store_api_checkout' ), 1 );
 		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'confirm_pay_page' ) );
 
@@ -84,10 +88,11 @@ final class Order_Stock {
 
 	/**
 	 * @param \WC_Order $order New order, with its stock on hold.
-	 * @throws \Exception When the shopper was shown fewer made-to-order units than the order needs.
+	 * @throws \Exception When the page showed fewer made-to-order units than the order needs.
 	 */
 	public static function confirm_classic_checkout( $order ): void {
-		$message = self::promise( $order, Stock::get_shown(), true );
+		$shown   = $_POST[ 'cwcc_' . Plugin::UNITS_FIELD ] ?? null; // phpcs:ignore WordPress.Security -- WooCommerce checked the nonce, and only numbers are read from it.
+		$message = self::promise( $order, is_string( $shown ) ? self::read_units( $shown ) : null, true );
 		if ( '' !== $message ) {
 			WC()->session?->set( 'refresh_totals', true ); // The checkout page loads its order review again.
 			throw new \Exception( esc_html( $message ) );
@@ -112,12 +117,31 @@ final class Order_Stock {
 	}
 
 	/**
+	 * @param \WC_Order        $order   Order.
+	 * @param \WP_REST_Request $request Checkout request.
+	 */
+	public static function read_block_checkout( $order, $request ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed
+		self::$shown_in_block = $request['extensions']['casoware-craftclock'][ Plugin::UNITS_FIELD ] ?? null;
+	}
+
+	/**
+	 * @param string $units Text from Plugin::get_cart_units(), as the shopper's browser sent it back.
+	 * @return array<int,int> Units by product ID.
+	 */
+	private static function read_units( string $units ): array {
+		preg_match_all( '/\b(\d+):(\d+)\b/', $units, $matches );
+		return array_map( 'intval', array_combine( $matches[1], $matches[2] ) );
+	}
+
+	/**
 	 * @param \WC_Order $order Order with its stock on hold, or an existing order that is being paid.
-	 * @throws RouteException When the shopper was shown fewer made-to-order units than the order needs.
+	 * @throws RouteException When the page showed fewer made-to-order units than the order needs.
 	 */
 	public static function confirm_store_api_checkout( $order ): void {
 		try {
-			$message = $order->get_id() === self::$cart_order_id ? self::promise( $order, Stock::get_shown(), true ) : self::confirm_payment( $order );
+			$message = $order->get_id() === self::$cart_order_id
+				? self::promise( $order, null === self::$shown_in_block ? null : self::read_units( self::$shown_in_block ), true )
+				: self::confirm_payment( $order );
 		} catch ( \Exception $error ) {
 			$message = $error->getMessage();
 		}
@@ -468,12 +492,14 @@ final class Order_Stock {
 	/**
 	 * Decide the split of every line whose item has a mode and store it on the line.
 	 *
-	 * @param \WC_Order      $order Order whose stock is on hold.
-	 * @param array<int,int> $shown Made-to-order units per product ID that the shopper has seen, only for items they saw.
-	 * @param bool           $new   Whether the order was just made from the cart.
+	 * @param \WC_Order           $order Order whose stock is on hold.
+	 * @param array<int,int>|null $shown Made-to-order units by product ID that the shopper saw on the page that placed the
+	 *                                   order. This only decides about the message, never about the split. Null when the
+	 *                                   page did not say, such as a wallet button: then nothing it told can be wrong.
+	 * @param bool                $new   Whether the order was just made from the cart.
 	 * @return string A message for the shopper when there are more than that. '' when the order can go on.
 	 */
-	private static function promise( \WC_Order $order, array $shown, bool $new ): string {
+	private static function promise( \WC_Order $order, ?array $shown, bool $new ): string {
 		$lines = array_map( static fn( array $line ): array => array_diff_key( $line, array( 'split' => 0 ) ), self::get_lines( $order ) );
 		if ( ! array_filter( array_column( $lines, 'has_mode' ) ) ) {
 			return '';
@@ -504,10 +530,7 @@ final class Order_Stock {
 				$totals[ $id ] = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
 			}
 		}
-		// A shopper who was told nothing about an item, such as with a wallet button, was told nothing wrong.
-		$changed = array_filter( $totals, static fn( array $total, int $id ): bool => isset( $shown[ $id ] ) && $total['made_to_order'] > $shown[ $id ], ARRAY_FILTER_USE_BOTH );
-		// The message shows the new split, so placing the order again confirms it.
-		Stock::remember_shown( array_map( static fn( array $total ): int => $total['made_to_order'], $changed ) );
+		$changed = null === $shown ? array() : array_filter( $totals, static fn( array $total, int $id ): bool => $total['made_to_order'] > ( $shown[ $id ] ?? 0 ), ARRAY_FILTER_USE_BOTH );
 		return self::describe_changes( array_map( static fn( int $id ): array => array( $names[ $id ], $changed[ $id ] ), array_keys( $changed ) ) );
 	}
 

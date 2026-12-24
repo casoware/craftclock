@@ -30,7 +30,7 @@ final class Blocks_Integration implements IntegrationInterface {
 		$script_asset      = file_exists( $script_asset_path )
 			? require $script_asset_path
 			: array(
-				'dependencies' => array( 'wc-blocks-checkout', 'wp-element', 'wp-plugins' ),
+				'dependencies' => array( 'wc-blocks-checkout', 'wp-data', 'wp-element', 'wp-plugins' ),
 				'version'      => CWCC_VERSION,
 			);
 

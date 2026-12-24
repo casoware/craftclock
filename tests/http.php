@@ -23,6 +23,8 @@ final class Shopper {
 	private array $cookies = array();
 	private string $nonce  = '';
 	private string $form   = '';
+	/** What the Checkout block shows, from the last cart it got. Null when the store has nothing to say about it. */
+	private ?string $shown = null;
 
 	/** Load a page. $path is a path on the store or a full store URL. */
 	public function get( string $path ): array {
@@ -32,6 +34,11 @@ final class Shopper {
 	/** Submit a form. $path as in get(). */
 	public function post( string $path, array $fields ): array {
 		return self::send( array( array( $this, 'POST', $path, http_build_query( $fields ), array() ) ) )[0];
+	}
+
+	/** A second tab of the same visitor: the same session, but what this one shows stays as it is. */
+	public function open_tab(): self {
+		return clone $this;
 	}
 
 	/** The store's administrator, logged in. */
@@ -62,7 +69,7 @@ final class Shopper {
 		return $this->store_api( 'POST', 'cart/remove-item', array( 'key' => $key ) );
 	}
 
-	/** Place the order as the Checkout block does. $data replaces parts of the request. */
+	/** Place the order as the Checkout block does. $data replaces parts of the request: array( 'extensions' => array() ) for other clients. */
 	public function checkout( array $data = array() ): array {
 		return self::send( array( $this->checkout_request( $data ) ) )[0];
 	}
@@ -145,6 +152,7 @@ final class Shopper {
 			'billing_address'  => SHOPPER_ADDRESS + array( 'email' => 'shopper@example.com' ),
 			'shipping_address' => SHOPPER_ADDRESS,
 			'payment_method'   => 'cod',
+			'extensions'       => null === $this->shown ? array() : array( 'casoware-craftclock' => array( 'made_to_order_units' => $this->shown ) ),
 		);
 		return $this->store_api_request( 'POST', 'checkout', $data );
 	}
@@ -163,6 +171,7 @@ final class Shopper {
 			'shipping_method'                    => array( $this->first_shipping_method( $page ) ),
 			'payment_method'                     => 'cod',
 			'woocommerce-process-checkout-nonce' => $match[1],
+			'cwcc_made_to_order_units'           => preg_match( '/name="cwcc_made_to_order_units" value="([^"]*)"/', $page, $match ) ? $match[1] : null,
 		);
 		return array( $this, 'POST', '/?wc-ajax=checkout', http_build_query( $fields ), array() );
 	}
@@ -237,6 +246,11 @@ final class Shopper {
 				'headers' => $headers[ $i ],
 			);
 			curl_multi_remove_handle( $multi, $handle );
+
+			$cart = $json['data']['cart'] ?? $json; // An error can have the new cart with it.
+			if ( isset( $cart['items'] ) ) {
+				$requests[ $i ][0]->shown = $cart['extensions']['casoware-craftclock']['made_to_order_units'] ?? null;
+			}
 		}
 
 		return $responses;

@@ -2,6 +2,7 @@
 return array(
 	'dependencies' => array(
 		'wc-blocks-checkout',
+		'wp-data',
 		'wp-element',
 		'wp-plugins',
 	),

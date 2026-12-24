@@ -13,6 +13,7 @@
 
 	var registerPlugin = window.wp.plugins.registerPlugin;
 	var createElement = window.wp.element.createElement;
+	var useEffect = window.wp.element.useEffect;
 	var ExperimentalOrderMeta = window.wc.blocksCheckout.ExperimentalOrderMeta;
 
 	if (!registerPlugin || !createElement || !ExperimentalOrderMeta) {
@@ -84,11 +85,28 @@
 		);
 	}
 
+	// Sends along what this page shows, so that the store can tell the shopper when it has changed.
+	function ShownUnits(props) {
+		var data = (props.extensions || {})['casoware-craftclock'] || {};
+		var units = data.made_to_order_units;
+		var isCheckout = props.context === 'woocommerce/checkout';
+
+		useEffect(function () {
+			var checkout = isCheckout && window.wp.data && window.wp.data.dispatch('wc/store/checkout');
+			if (checkout && checkout.setExtensionData) {
+				checkout.setExtensionData('casoware-craftclock', { made_to_order_units: units === undefined ? null : units });
+			}
+		}, [isCheckout, units]);
+
+		return null;
+	}
+
 	function render() {
 		return createElement(
 			ExperimentalOrderMeta,
 			null,
-			createElement(MadeToOrderNotice, null)
+			createElement(MadeToOrderNotice, null),
+			createElement(ShownUnits, null)
 		);
 	}
 

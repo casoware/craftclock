@@ -8,6 +8,10 @@ defined( 'ABSPATH' ) || exit;
 
 require_once dirname( __DIR__ ) . '/rest.php';
 
+// Items of other cases may have one.
+delete_post_meta_by_key( '_cwcc_availability' );
+wp_cache_flush();
+
 // Order numbers that no size or color on a page can be equal to.
 $GLOBALS['wpdb']->query( "ALTER TABLE {$GLOBALS['wpdb']->posts} AUTO_INCREMENT = 7000001" );
 
@@ -16,7 +20,7 @@ $tagged = simple_product( array( 'name' => 'Oak Side Table', 'tagged' => true, '
 $plain  = simple_product( array( 'name' => 'Ceramic Mug', 'manage_stock' => true, 'stock_quantity' => 3, 'backorders' => 'notify' ) );
 list( $parent, $variations ) = variable_product( array( 'name' => 'Patch Cable', 'tagged' => true ) );
 
-// The Cart block lists the newest products. Keep items of other cases, which may have an availability, out of it.
+// The Cart block lists the newest products. Keep items of other cases out of it.
 for ( $i = 0; $i < 10; $i++ ) {
 	simple_product();
 }
