@@ -1,0 +1,84 @@
+name: craftclock-demo
+
+services:
+  db:
+    image: mariadb:11.8.9
+    container_name: craftclock-demo-db
+    environment:
+      MARIADB_DATABASE: demo
+      MARIADB_USER: demo
+      MARIADB_PASSWORD: demo
+      MARIADB_RANDOM_ROOT_PASSWORD: '1'
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    networks: [demo]
+
+  wordpress:
+    image: wordpress:7.2.0-php8.3-apache
+    container_name: craftclock-demo-wordpress
+    depends_on:
+      db: { condition: service_healthy }
+    environment: &wordpress-env
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: demo
+      WORDPRESS_DB_USER: demo
+      WORDPRESS_DB_PASSWORD: demo
+      WORDPRESS_DEBUG: '1'
+      WORDPRESS_CONFIG_EXTRA: |
+        define( 'WP_MEMORY_LIMIT', '512M' );
+        define( 'WP_DEBUG_LOG', true );
+        define( 'WP_DEBUG_DISPLAY', false );
+        define( 'DISABLE_WP_CRON', true );
+    healthcheck:
+      test: [CMD, curl, -s, -o, /dev/null, 'http://localhost/']
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    volumes:
+      - site:/var/www/html
+    networks:
+      demo:
+        aliases: [demo.example.com]
+
+  setup:
+    image: wordpress:cli-3.0.1-php8.3
+    profiles: [tools]
+    user: '33:33'
+    environment:
+      <<: *wordpress-env
+      HOME: /tmp
+    entrypoint: [bash]
+    command: [/demo/setup.sh]
+    volumes:
+      - site:/var/www/html
+      - ./:/demo:ro
+      - ../../dist:/dist:ro
+    networks: [demo]
+
+  capture:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    profiles: [tools]
+    working_dir: /work
+    command:
+      - bash
+      - -c
+      - npm install --silent --no-save playwright@1.66.1 sharp@0.35.6 && cp /demo/capture.mjs . && node capture.mjs && chown --reference=/demo/capture.mjs /images/*.png
+    volumes:
+      - site:/site
+      - ./:/demo:ro
+      - ../images:/images
+    networks: [demo]
+
+volumes:
+  site:
+
+networks:
+  demo:
+    name: craftclock-demo
+    # Fixed documentation range, so this works on hosts whose Docker address pools are used up.
+    ipam:
+      config:
+        - subnet: 198.51.100.0/24

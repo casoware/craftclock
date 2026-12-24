@@ -1,0 +1,57 @@
+site_name: Casoware CraftClock
+site_description: Made-to-order lead times for WooCommerce
+site_url: https://casoware.github.io/craftclock/
+repo_url: https://github.com/casoware/craftclock
+repo_name: casoware/craftclock
+edit_uri: ''
+
+theme:
+  name: material
+  font: false
+  icon:
+    logo: material/clock-outline
+  palette:
+    - media: '(prefers-color-scheme: light)'
+      scheme: default
+      primary: green
+      accent: green
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: '(prefers-color-scheme: dark)'
+      scheme: slate
+      primary: green
+      accent: green
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - content.code.copy
+    - navigation.footer
+    - toc.follow
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
+exclude_docs: |
+  /requirements.txt
+  /screenshots/
+
+nav:
+  - Overview: index.md
+  - Install and update: install.md
+  - Settings: settings.md
+  - What shoppers see: storefront.md
+  - Orders and stored data: orders.md

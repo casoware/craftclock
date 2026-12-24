@@ -1,0 +1,12 @@
+.cwcc-order-notice {
+	box-sizing: border-box;
+}
+
+.cwcc-order-notice strong {
+	display: block;
+	margin-bottom: 6px;
+}
+
+.cwcc-order-notice p {
+	margin: 0;
+}

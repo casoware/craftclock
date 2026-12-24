@@ -1,0 +1,482 @@
+<?php
+/**
+ * Settings, defaults and the settings screen.
+ *
+ * @package Casoware\CraftClock
+ */
+
+namespace Casoware\CraftClock;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Settings {
+	private const OPTION_NAME  = 'cwcc_settings';
+	private const OPTION_GROUP = 'cwcc_settings';
+	private const PAGE_SLUG    = 'casoware-craftclock';
+	private const CAPABILITY   = 'manage_woocommerce';
+	private const AREAS        = array( 'cart', 'checkout', 'order', 'email' );
+
+	/**
+	 * Register settings hooks.
+	 */
+	public static function init(): void {
+		add_action( 'admin_menu', array( __CLASS__, 'add_settings_page' ) );
+		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
+		add_filter( 'option_page_capability_' . self::OPTION_GROUP, array( __CLASS__, 'get_capability' ) );
+		add_filter( 'plugin_action_links_' . plugin_basename( CWCC_FILE ), array( __CLASS__, 'add_plugin_action_links' ) );
+	}
+
+	/**
+	 * Capability for opening and saving the settings screen.
+	 *
+	 * WordPress requires manage_options for options.php unless a settings group says otherwise.
+	 *
+	 * @return string
+	 */
+	public static function get_capability(): string {
+		return self::CAPABILITY;
+	}
+
+	/**
+	 * Default settings.
+	 *
+	 * @return array
+	 */
+	public static function defaults(): array {
+		$style = self::default_style();
+		$areas = array();
+
+		foreach ( self::AREAS as $area ) {
+			$areas[ $area ] = array(
+				'mode'       => 'global',
+				'style_mode' => 'global',
+				'title'      => '',
+				'text'       => '',
+				'style'      => $style,
+			);
+		}
+
+		return array(
+			'tag_slug'              => 'made-to-order',
+			'lead_time'             => '',
+			'made_to_order_label'   => __( 'Made to Order', 'casoware-craftclock' ),
+			'show_in_stock'         => true,
+			'availability_label'    => __( 'Availability', 'casoware-craftclock' ),
+			'in_stock_value'        => __( 'In Stock', 'casoware-craftclock' ),
+			'global_title'          => '{made_to_order_label}{lead_time_suffix}',
+			'global_text'           => __( 'Please be advised that your order contains items made to order. Quoted shipping times begin after production of your order is completed. All items on the order will ship together.', 'casoware-craftclock' ),
+			'global_style'          => $style,
+			'areas'                 => $areas,
+			'admin_summary_enabled' => true,
+			'admin_summary_text'    => '{made_to_order_label}{lead_time_suffix}',
+		);
+	}
+
+	/**
+	 * Get merged settings.
+	 *
+	 * @return array
+	 */
+	public static function get_all(): array {
+		$defaults = self::defaults();
+		$saved    = get_option( self::OPTION_NAME, array() );
+
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+
+		return self::merge_settings( $defaults, $saved );
+	}
+
+	/**
+	 * Get a top-level setting.
+	 *
+	 * @param string $key Setting key.
+	 * @param mixed  $fallback Fallback value.
+	 * @return mixed
+	 */
+	public static function get( string $key, $fallback = null ) {
+		$settings = self::get_all();
+		return array_key_exists( $key, $settings ) ? $settings[ $key ] : $fallback;
+	}
+
+	/**
+	 * Resolve a notice area with global/custom content and formatting applied.
+	 *
+	 * @param string $area Area key.
+	 * @param string $lead_time Lead time to interpolate, normally current or snapshotted.
+	 * @return array
+	 */
+	public static function get_area_config( string $area, string $lead_time ): array {
+		$settings = self::get_all();
+		$area_raw = isset( $settings['areas'][ $area ] ) && is_array( $settings['areas'][ $area ] )
+			? $settings['areas'][ $area ]
+			: array();
+
+		$mode       = $area_raw['mode'] ?? 'global';
+		$style_mode = $area_raw['style_mode'] ?? 'global';
+		$enabled    = 'disabled' !== $mode;
+
+		$title = 'custom' === $mode ? (string) ( $area_raw['title'] ?? '' ) : (string) $settings['global_title'];
+		$text  = 'custom' === $mode ? (string) ( $area_raw['text'] ?? '' ) : (string) $settings['global_text'];
+		$style = 'custom' === $style_mode && isset( $area_raw['style'] ) && is_array( $area_raw['style'] )
+			? self::sanitize_style( $area_raw['style'], $settings['global_style'] )
+			: $settings['global_style'];
+
+		return array(
+			'enabled' => $enabled,
+			'title'   => self::interpolate( $title, $lead_time, $settings ),
+			'text'    => self::interpolate( $text, $lead_time, $settings ),
+			'style'   => $style,
+		);
+	}
+
+	/**
+	 * Resolve admin summary text.
+	 *
+	 * @param string $lead_time Snapshotted lead time.
+	 * @return string
+	 */
+	public static function get_admin_summary_text( string $lead_time ): string {
+		$settings = self::get_all();
+		return self::interpolate( (string) $settings['admin_summary_text'], $lead_time, $settings );
+	}
+
+	/**
+	 * Register WordPress setting.
+	 */
+	public static function register_settings(): void {
+		register_setting(
+			self::OPTION_GROUP,
+			self::OPTION_NAME,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( __CLASS__, 'sanitize_settings' ),
+				'default'           => self::defaults(),
+			)
+		);
+	}
+
+	/**
+	 * Add WooCommerce submenu page.
+	 */
+	public static function add_settings_page(): void {
+		add_submenu_page(
+			'woocommerce',
+			__( 'Casoware CraftClock', 'casoware-craftclock' ),
+			__( 'Casoware CraftClock', 'casoware-craftclock' ),
+			self::CAPABILITY,
+			self::PAGE_SLUG,
+			array( __CLASS__, 'render_settings_page' )
+		);
+	}
+
+	/**
+	 * Add Settings link on the Plugins screen.
+	 *
+	 * @param array $links Existing links.
+	 * @return array
+	 */
+	public static function add_plugin_action_links( array $links ): array {
+		$url = admin_url( 'admin.php?page=' . self::PAGE_SLUG );
+		array_unshift( $links, '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'casoware-craftclock' ) . '</a>' );
+		return $links;
+	}
+
+	/**
+	 * Sanitize settings payload.
+	 *
+	 * @param mixed $input Raw input.
+	 * @return array
+	 */
+	public static function sanitize_settings( $input ): array {
+		$defaults = self::defaults();
+		$input    = is_array( $input ) ? $input : array();
+		$output   = $defaults;
+
+		$output['tag_slug']              = sanitize_title( (string) ( $input['tag_slug'] ?? $defaults['tag_slug'] ) );
+		$output['lead_time']             = sanitize_text_field( (string) ( $input['lead_time'] ?? $defaults['lead_time'] ) );
+		$output['made_to_order_label']   = sanitize_text_field( (string) ( $input['made_to_order_label'] ?? $defaults['made_to_order_label'] ) );
+		$output['show_in_stock']         = ! empty( $input['show_in_stock'] );
+		$output['availability_label']    = sanitize_text_field( (string) ( $input['availability_label'] ?? $defaults['availability_label'] ) );
+		$output['in_stock_value']        = sanitize_text_field( (string) ( $input['in_stock_value'] ?? $defaults['in_stock_value'] ) );
+		$output['global_title']          = sanitize_text_field( (string) ( $input['global_title'] ?? $defaults['global_title'] ) );
+		$output['global_text']           = sanitize_textarea_field( (string) ( $input['global_text'] ?? $defaults['global_text'] ) );
+		$output['global_style']          = self::sanitize_style( $input['global_style'] ?? array(), $defaults['global_style'] );
+		$output['admin_summary_enabled'] = ! empty( $input['admin_summary_enabled'] );
+		$output['admin_summary_text']    = sanitize_text_field( (string) ( $input['admin_summary_text'] ?? $defaults['admin_summary_text'] ) );
+
+		foreach ( self::AREAS as $area ) {
+			$raw = isset( $input['areas'][ $area ] ) && is_array( $input['areas'][ $area ] )
+				? $input['areas'][ $area ]
+				: array();
+
+			$mode = (string) ( $raw['mode'] ?? 'global' );
+			if ( ! in_array( $mode, array( 'global', 'custom', 'disabled' ), true ) ) {
+				$mode = 'global';
+			}
+
+			$style_mode = (string) ( $raw['style_mode'] ?? 'global' );
+			if ( ! in_array( $style_mode, array( 'global', 'custom' ), true ) ) {
+				$style_mode = 'global';
+			}
+
+			$output['areas'][ $area ] = array(
+				'mode'       => $mode,
+				'style_mode' => $style_mode,
+				'title'      => sanitize_text_field( (string) ( $raw['title'] ?? '' ) ),
+				'text'       => sanitize_textarea_field( (string) ( $raw['text'] ?? '' ) ),
+				'style'      => self::sanitize_style( $raw['style'] ?? array(), $defaults['global_style'] ),
+			);
+		}
+
+		return $output;
+	}
+
+	/**
+	 * Render settings page.
+	 */
+	public static function render_settings_page(): void {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+
+		$settings   = self::get_all();
+		$tag_exists = taxonomy_exists( 'product_tag' ) && term_exists( $settings['tag_slug'], 'product_tag' );
+		?>
+		<div class="wrap">
+			<h1><?php esc_html_e( 'Casoware CraftClock', 'casoware-craftclock' ); ?></h1>
+			<p><?php esc_html_e( 'Configure made-to-order detection, lead-time text, notice placement, and notice formatting.', 'casoware-craftclock' ); ?></p>
+
+			<h2><?php esc_html_e( 'Setup status', 'casoware-craftclock' ); ?></h2>
+			<ul>
+				<li><strong><?php esc_html_e( 'WooCommerce:', 'casoware-craftclock' ); ?></strong> <?php echo class_exists( 'WooCommerce' ) ? esc_html__( 'available', 'casoware-craftclock' ) : esc_html__( 'not detected', 'casoware-craftclock' ); ?></li>
+				<li><strong><?php esc_html_e( 'Made-to-order product tag:', 'casoware-craftclock' ); ?></strong> <code><?php echo esc_html( $settings['tag_slug'] ); ?></code> — <?php echo $tag_exists ? esc_html__( 'found', 'casoware-craftclock' ) : esc_html__( 'not found yet', 'casoware-craftclock' ); ?></li>
+				<li><strong><?php esc_html_e( 'Current lead time:', 'casoware-craftclock' ); ?></strong> <?php echo '' !== $settings['lead_time'] ? esc_html( $settings['lead_time'] ) : esc_html__( 'not set', 'casoware-craftclock' ); ?></li>
+			</ul>
+			<p class="description"><?php esc_html_e( 'A product is treated as made to order when the configured product tag is applied to it. Variations inherit the tag from their parent product.', 'casoware-craftclock' ); ?></p>
+
+			<form method="post" action="options.php">
+				<?php settings_fields( self::OPTION_GROUP ); ?>
+
+				<h2><?php esc_html_e( 'General', 'casoware-craftclock' ); ?></h2>
+				<table class="form-table" role="presentation">
+					<?php self::render_text_row( 'tag_slug', __( 'Made-to-order tag slug', 'casoware-craftclock' ), $settings['tag_slug'], __( 'Products with this WooCommerce product tag are treated as made to order.', 'casoware-craftclock' ) ); ?>
+					<?php self::render_text_row( 'lead_time', __( 'Production lead time', 'casoware-craftclock' ), $settings['lead_time'], __( 'Plain text, for example “6-8 Weeks”. Available elsewhere with [cwcc_lead_time].', 'casoware-craftclock' ) ); ?>
+					<?php self::render_text_row( 'made_to_order_label', __( 'Made-to-order label', 'casoware-craftclock' ), $settings['made_to_order_label'], __( 'Used for line-item display and the {made_to_order_label} placeholder.', 'casoware-craftclock' ) ); ?>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'In-stock line items', 'casoware-craftclock' ); ?></th>
+						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[show_in_stock]" value="1" <?php checked( $settings['show_in_stock'] ); ?>> <?php esc_html_e( 'Show an in-stock status on cart and checkout line items', 'casoware-craftclock' ); ?></label></td>
+					</tr>
+					<?php self::render_text_row( 'availability_label', __( 'Availability field label', 'casoware-craftclock' ), $settings['availability_label'], __( 'Used for in-stock rows and made-to-order fallback rows when no lead time is set.', 'casoware-craftclock' ) ); ?>
+					<?php self::render_text_row( 'in_stock_value', __( 'In-stock field value', 'casoware-craftclock' ), $settings['in_stock_value'], '' ); ?>
+				</table>
+
+				<h2><?php esc_html_e( 'Global notice', 'casoware-craftclock' ); ?></h2>
+				<p><?php esc_html_e( 'Placements use this content by default. You can override or disable any placement below. Available placeholders: {lead_time}, {lead_time_suffix}, and {made_to_order_label}.', 'casoware-craftclock' ); ?></p>
+				<table class="form-table" role="presentation">
+					<?php self::render_text_row( 'global_title', __( 'Title', 'casoware-craftclock' ), $settings['global_title'], '', true ); ?>
+					<tr>
+						<th scope="row"><label for="cwcc-global-text"><?php esc_html_e( 'Message', 'casoware-craftclock' ); ?></label></th>
+						<td><textarea id="cwcc-global-text" class="large-text" rows="4" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[global_text]"><?php echo esc_textarea( $settings['global_text'] ); ?></textarea></td>
+					</tr>
+				</table>
+
+				<h2><?php esc_html_e( 'Global formatting', 'casoware-craftclock' ); ?></h2>
+				<?php self::render_style_table( 'global_style', $settings['global_style'] ); ?>
+
+				<h2><?php esc_html_e( 'Placement overrides', 'casoware-craftclock' ); ?></h2>
+				<p><?php esc_html_e( 'Each placement defaults to the global content and formatting. Choose Custom to override it, or Don’t show here to suppress the notice in that location.', 'casoware-craftclock' ); ?></p>
+				<?php
+				self::render_area_section( 'cart', __( 'Cart', 'casoware-craftclock' ), __( 'Order-level notice above the checkout action in the Cart Block, with a classic-cart fallback.', 'casoware-craftclock' ), $settings['areas']['cart'] );
+				self::render_area_section( 'checkout', __( 'Checkout', 'casoware-craftclock' ), __( 'Order-level notice in Checkout, with a classic-checkout fallback.', 'casoware-craftclock' ), $settings['areas']['checkout'] );
+				self::render_area_section( 'order', __( 'Customer order details / confirmation', 'casoware-craftclock' ), __( 'Shown on WooCommerce order details, including the order-received/thank-you view where WooCommerce renders the order table.', 'casoware-craftclock' ), $settings['areas']['order'] );
+				self::render_area_section( 'email', __( 'WooCommerce emails', 'casoware-craftclock' ), __( 'Shown after the order table in HTML emails. Plain-text emails receive the same title and message without formatting.', 'casoware-craftclock' ), $settings['areas']['email'] );
+				?>
+
+				<h2><?php esc_html_e( 'WooCommerce admin order screen', 'casoware-craftclock' ); ?></h2>
+				<table class="form-table" role="presentation">
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Admin summary', 'casoware-craftclock' ); ?></th>
+						<td><label><input type="checkbox" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[admin_summary_enabled]" value="1" <?php checked( $settings['admin_summary_enabled'] ); ?>> <?php esc_html_e( 'Show one compact made-to-order summary on the admin order screen', 'casoware-craftclock' ); ?></label></td>
+					</tr>
+					<?php self::render_text_row( 'admin_summary_text', __( 'Admin summary text', 'casoware-craftclock' ), $settings['admin_summary_text'], __( 'Available placeholders: {lead_time}, {lead_time_suffix}, and {made_to_order_label}.', 'casoware-craftclock' ), true ); ?>
+				</table>
+
+				<?php submit_button(); ?>
+			</form>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render a simple text input row.
+	 */
+	private static function render_text_row( string $key, string $label, string $value, string $description = '', bool $wide = false ): void {
+		$id = 'cwcc-' . str_replace( '_', '-', $key );
+		?>
+		<tr>
+			<th scope="row"><label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?></label></th>
+			<td>
+				<input id="<?php echo esc_attr( $id ); ?>" class="<?php echo esc_attr( $wide ? 'large-text' : 'regular-text' ); ?>" type="text" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[<?php echo esc_attr( $key ); ?>]" value="<?php echo esc_attr( $value ); ?>">
+				<?php if ( '' !== $description ) : ?><p class="description"><?php echo esc_html( $description ); ?></p><?php endif; ?>
+			</td>
+		</tr>
+		<?php
+	}
+
+	/**
+	 * Render one placement section.
+	 */
+	private static function render_area_section( string $area, string $label, string $description, array $settings ): void {
+		$name = self::OPTION_NAME . '[areas][' . $area . ']';
+		?>
+		<hr>
+		<h3><?php echo esc_html( $label ); ?></h3>
+		<p class="description"><?php echo esc_html( $description ); ?></p>
+		<table class="form-table" role="presentation">
+			<tr>
+				<th scope="row"><?php esc_html_e( 'Content', 'casoware-craftclock' ); ?></th>
+				<td>
+					<label><input type="radio" name="<?php echo esc_attr( $name ); ?>[mode]" value="global" <?php checked( $settings['mode'], 'global' ); ?>> <?php esc_html_e( 'Use global', 'casoware-craftclock' ); ?></label><br>
+					<label><input type="radio" name="<?php echo esc_attr( $name ); ?>[mode]" value="custom" <?php checked( $settings['mode'], 'custom' ); ?>> <?php esc_html_e( 'Custom', 'casoware-craftclock' ); ?></label><br>
+					<label><input type="radio" name="<?php echo esc_attr( $name ); ?>[mode]" value="disabled" <?php checked( $settings['mode'], 'disabled' ); ?>> <?php esc_html_e( 'Don’t show here', 'casoware-craftclock' ); ?></label>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row"><label><?php esc_html_e( 'Custom title', 'casoware-craftclock' ); ?></label></th>
+				<td><input class="large-text" type="text" name="<?php echo esc_attr( $name ); ?>[title]" value="<?php echo esc_attr( $settings['title'] ); ?>"><p class="description"><?php esc_html_e( 'Used only when Content is set to Custom.', 'casoware-craftclock' ); ?></p></td>
+			</tr>
+			<tr>
+				<th scope="row"><label><?php esc_html_e( 'Custom message', 'casoware-craftclock' ); ?></label></th>
+				<td><textarea class="large-text" rows="4" name="<?php echo esc_attr( $name ); ?>[text]"><?php echo esc_textarea( $settings['text'] ); ?></textarea><p class="description"><?php esc_html_e( 'Used only when Content is set to Custom.', 'casoware-craftclock' ); ?></p></td>
+			</tr>
+			<tr>
+				<th scope="row"><?php esc_html_e( 'Formatting', 'casoware-craftclock' ); ?></th>
+				<td>
+					<label><input type="radio" name="<?php echo esc_attr( $name ); ?>[style_mode]" value="global" <?php checked( $settings['style_mode'], 'global' ); ?>> <?php esc_html_e( 'Use global formatting', 'casoware-craftclock' ); ?></label><br>
+					<label><input type="radio" name="<?php echo esc_attr( $name ); ?>[style_mode]" value="custom" <?php checked( $settings['style_mode'], 'custom' ); ?>> <?php esc_html_e( 'Custom formatting', 'casoware-craftclock' ); ?></label>
+				</td>
+			</tr>
+		</table>
+		<?php self::render_style_table( 'areas][' . $area . '][style', $settings['style'] ); ?>
+		<?php
+	}
+
+	/**
+	 * Render style controls.
+	 */
+	private static function render_style_table( string $key, array $style ): void {
+		$name = self::OPTION_NAME . '[' . $key . ']';
+		?>
+		<table class="form-table" role="presentation">
+			<tr><th scope="row"><?php esc_html_e( 'Colors', 'casoware-craftclock' ); ?></th><td>
+				<label><?php esc_html_e( 'Background', 'casoware-craftclock' ); ?> <input type="color" name="<?php echo esc_attr( $name ); ?>[background_color]" value="<?php echo esc_attr( $style['background_color'] ); ?>"></label>&nbsp;&nbsp;
+				<label><?php esc_html_e( 'Accent', 'casoware-craftclock' ); ?> <input type="color" name="<?php echo esc_attr( $name ); ?>[accent_color]" value="<?php echo esc_attr( $style['accent_color'] ); ?>"></label>&nbsp;&nbsp;
+				<label><?php esc_html_e( 'Text', 'casoware-craftclock' ); ?> <input type="color" name="<?php echo esc_attr( $name ); ?>[text_color]" value="<?php echo esc_attr( $style['text_color'] ); ?>"></label>
+			</td></tr>
+			<tr><th scope="row"><?php esc_html_e( 'Accent / radius', 'casoware-craftclock' ); ?></th><td>
+				<label><?php esc_html_e( 'Accent width', 'casoware-craftclock' ); ?> <input type="number" min="0" max="20" step="1" name="<?php echo esc_attr( $name ); ?>[accent_width]" value="<?php echo esc_attr( $style['accent_width'] ); ?>"> px</label>&nbsp;&nbsp;
+				<label><?php esc_html_e( 'Border radius', 'casoware-craftclock' ); ?> <input type="number" min="0" max="50" step="1" name="<?php echo esc_attr( $name ); ?>[border_radius]" value="<?php echo esc_attr( $style['border_radius'] ); ?>"> px</label>
+			</td></tr>
+			<tr><th scope="row"><?php esc_html_e( 'Padding', 'casoware-craftclock' ); ?></th><td>
+				<label><?php esc_html_e( 'Vertical', 'casoware-craftclock' ); ?> <input type="number" min="0" max="100" step="1" name="<?php echo esc_attr( $name ); ?>[padding_vertical]" value="<?php echo esc_attr( $style['padding_vertical'] ); ?>"> px</label>&nbsp;&nbsp;
+				<label><?php esc_html_e( 'Horizontal', 'casoware-craftclock' ); ?> <input type="number" min="0" max="100" step="1" name="<?php echo esc_attr( $name ); ?>[padding_horizontal]" value="<?php echo esc_attr( $style['padding_horizontal'] ); ?>"> px</label>
+			</td></tr>
+			<tr><th scope="row"><?php esc_html_e( 'Margin', 'casoware-craftclock' ); ?></th><td>
+				<label><?php esc_html_e( 'Top', 'casoware-craftclock' ); ?> <input type="number" min="0" max="100" step="1" name="<?php echo esc_attr( $name ); ?>[margin_top]" value="<?php echo esc_attr( $style['margin_top'] ); ?>"> px</label>&nbsp;&nbsp;
+				<label><?php esc_html_e( 'Bottom', 'casoware-craftclock' ); ?> <input type="number" min="0" max="100" step="1" name="<?php echo esc_attr( $name ); ?>[margin_bottom]" value="<?php echo esc_attr( $style['margin_bottom'] ); ?>"> px</label>
+			</td></tr>
+			<tr><th scope="row"><?php esc_html_e( 'Typography', 'casoware-craftclock' ); ?></th><td>
+				<label><?php esc_html_e( 'Font size', 'casoware-craftclock' ); ?> <input type="number" min="0.5" max="3" step="0.05" name="<?php echo esc_attr( $name ); ?>[font_size]" value="<?php echo esc_attr( $style['font_size'] ); ?>"> em</label>&nbsp;&nbsp;
+				<label><?php esc_html_e( 'Line height', 'casoware-craftclock' ); ?> <input type="number" min="1" max="3" step="0.05" name="<?php echo esc_attr( $name ); ?>[line_height]" value="<?php echo esc_attr( $style['line_height'] ); ?>"></label>
+			</td></tr>
+		</table>
+		<?php
+	}
+
+	/**
+	 * Default notice styling.
+	 */
+	private static function default_style(): array {
+		return array(
+			'background_color'   => '#eef5e4',
+			'accent_color'       => '#7bb861',
+			'text_color'         => '#000000',
+			'accent_width'       => 5,
+			'border_radius'      => 0,
+			'padding_vertical'   => 14,
+			'padding_horizontal' => 18,
+			'margin_top'         => 12,
+			'margin_bottom'      => 0,
+			'font_size'          => 0.95,
+			'line_height'        => 1.45,
+		);
+	}
+
+	/**
+	 * Sanitize a style array.
+	 */
+	private static function sanitize_style( $style, array $fallback ): array {
+		$style = is_array( $style ) ? $style : array();
+
+		return array(
+			'background_color'   => self::sanitize_color( $style['background_color'] ?? $fallback['background_color'], $fallback['background_color'] ),
+			'accent_color'       => self::sanitize_color( $style['accent_color'] ?? $fallback['accent_color'], $fallback['accent_color'] ),
+			'text_color'         => self::sanitize_color( $style['text_color'] ?? $fallback['text_color'], $fallback['text_color'] ),
+			'accent_width'       => self::sanitize_number( $style['accent_width'] ?? $fallback['accent_width'], 0, 20, $fallback['accent_width'], 0 ),
+			'border_radius'      => self::sanitize_number( $style['border_radius'] ?? $fallback['border_radius'], 0, 50, $fallback['border_radius'], 0 ),
+			'padding_vertical'   => self::sanitize_number( $style['padding_vertical'] ?? $fallback['padding_vertical'], 0, 100, $fallback['padding_vertical'], 0 ),
+			'padding_horizontal' => self::sanitize_number( $style['padding_horizontal'] ?? $fallback['padding_horizontal'], 0, 100, $fallback['padding_horizontal'], 0 ),
+			'margin_top'         => self::sanitize_number( $style['margin_top'] ?? $fallback['margin_top'], 0, 100, $fallback['margin_top'], 0 ),
+			'margin_bottom'      => self::sanitize_number( $style['margin_bottom'] ?? $fallback['margin_bottom'], 0, 100, $fallback['margin_bottom'], 0 ),
+			'font_size'          => self::sanitize_number( $style['font_size'] ?? $fallback['font_size'], 0.5, 3, $fallback['font_size'], 2 ),
+			'line_height'        => self::sanitize_number( $style['line_height'] ?? $fallback['line_height'], 1, 3, $fallback['line_height'], 2 ),
+		);
+	}
+
+	private static function sanitize_color( $value, string $fallback ): string {
+		$color = sanitize_hex_color( (string) $value );
+		return $color ?: $fallback;
+	}
+
+	private static function sanitize_number( $value, float $min, float $max, float $fallback, int $precision ) {
+		if ( ! is_numeric( $value ) ) {
+			$value = $fallback;
+		}
+		$value = max( $min, min( $max, (float) $value ) );
+		$value = round( $value, $precision );
+		return 0 === $precision ? (int) $value : $value;
+	}
+
+	/**
+	 * Replace supported placeholders.
+	 */
+	private static function interpolate( string $text, string $lead_time, array $settings ): string {
+		$lead_time        = trim( $lead_time );
+		$lead_time_suffix = '' !== $lead_time ? ': ' . $lead_time : '';
+
+		return strtr(
+			$text,
+			array(
+				'{lead_time}'           => $lead_time,
+				'{lead_time_suffix}'    => $lead_time_suffix,
+				'{made_to_order_label}' => (string) $settings['made_to_order_label'],
+			)
+		);
+	}
+
+	/**
+	 * Recursively merge saved settings over defaults while preserving new keys.
+	 */
+	private static function merge_settings( array $defaults, array $saved ): array {
+		foreach ( $saved as $key => $value ) {
+			if ( is_array( $value ) && isset( $defaults[ $key ] ) && is_array( $defaults[ $key ] ) ) {
+				$defaults[ $key ] = self::merge_settings( $defaults[ $key ], $value );
+			} else {
+				$defaults[ $key ] = $value;
+			}
+		}
+		return $defaults;
+	}
+}

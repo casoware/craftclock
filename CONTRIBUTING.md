@@ -1,0 +1,100 @@
+# Contributing to Casoware CraftClock
+
+Bug reports and pull requests are welcome. For a larger change, open an issue first so the approach can be agreed before you write it.
+
+## Setup
+
+There is no build step, no Composer and no npm. Clone the repository into `wp-content/plugins/casoware-craftclock` of a WordPress 6.2+ site with WooCommerce 8.0+ and activate the plugin.
+
+| Path | Holds |
+|---|---|
+| `casoware-craftclock.php` | Header, constants, class loader, bootstrap, HPOS and Blocks compatibility declarations |
+| `includes/class-plugin.php` | Cart, checkout, order, email and admin output; order snapshots; Store API data |
+| `includes/class-settings.php` | Defaults, sanitizing, settings screen, placeholder and placement resolution |
+| `includes/class-blocks-integration.php` | Script and style registration for the Cart and Checkout blocks |
+| `includes/class-updater.php` | WordPress update data from this repository's latest GitHub release |
+| `assets/` | Hand-written browser script and CSS for the blocks notice |
+| `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
+| `bin/build-zip.sh` | Builds the installable zip |
+
+## Checks
+
+CI runs these on every pull request. To run them yourself:
+
+```bash
+find . -name '*.php' -print0 | xargs -0 -n1 php -l    # on PHP 7.4 and the newest PHP
+node --check assets/js/blocks.js
+bin/build-zip.sh                                      # packages committed files; fails if the version strings differ
+pip install -r docs/requirements.txt && mkdocs build --strict
+```
+
+There are no automated tests, so try storefront and checkout changes in a store with both the Cart and Checkout blocks and the classic shortcodes.
+
+## Code rules
+
+### PHP and JavaScript
+
+- PHP 7.4 is the minimum: no syntax or functions from later versions. Declare parameter and return types, except for parameters that WooCommerce or other plugins may pass differently; check those at runtime.
+- PHP lives in the `Casoware\CraftClock` namespace: `Some_Class` is `includes/class-some-class.php`, loaded on first use. WooCommerce and WordPress classes need a leading backslash. Classes are final with static methods, and hooks are registered in `init()`. Every file starts with the `ABSPATH` guard. WordPress coding style, tabs.
+- `assets/js/blocks.js` ships as written: ES5 syntax and the `window.wp` / `window.wc` globals. A new global dependency also goes into `assets/js/blocks.asset.php`.
+- Global names start with `cwcc_` (functions, hooks, options, transients, shortcode), `cwcc-` (script and style handles, CSS classes, element ids), `CWCC_` (constants) or `_cwcc_` (private meta).
+
+### WooCommerce
+
+- Read and write orders only through WooCommerce objects (`get_meta`, `update_meta_data`, `save`), never `get_post_meta` or SQL. That is what keeps High-Performance Order Storage working.
+- Cover both paths for any storefront or checkout change: blocks (Store API hooks) and classic (template hooks).
+- Blocks get their data from the Store API `casoware-craftclock` extension. A new field needs both `get_store_api_cart_data()` and `get_store_api_cart_schema()`, and the script must tolerate its absence.
+- Refer to `Blocks_Integration` only inside the Blocks registration hooks. It implements a WooCommerce interface that does not exist when WooCommerce is off.
+
+### Settings, escaping and text
+
+- All settings live in one option, registered with the Settings API. A new setting needs a default in `defaults()`, a line in `sanitize_settings()` and a field on the screen. `get_all()` merges saved values over defaults, so older saved data must keep working.
+- Sanitize on save, escape on output (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`). Colors go through `sanitize_hex_color`, numbers through `sanitize_number` with a range. Settings text is plain text, never HTML.
+- The settings screen and saving both use `Settings::CAPABILITY` (`manage_woocommerce`). Saving goes through `options.php`, which would require `manage_options` without the `option_page_capability_cwcc_settings` filter.
+- User-facing strings are translatable with the `casoware-craftclock` text domain, which equals the slug.
+
+### Behavior to preserve
+
+- Orders are snapshots. Order pages, emails and the admin summary read the lead time from the order, never from current settings.
+- Variations use their parent product's tags.
+- The plugin never changes prices, taxes, shipping, stock or totals.
+- An update check that fails returns quietly and is cached; it must never affect the storefront.
+
+## Names that must not change
+
+Existing sites store or depend on these:
+
+| What | Name |
+|---|---|
+| Plugin folder and slug | `casoware-craftclock` |
+| Option | `cwcc_settings`, including its keys |
+| Order meta | `_cwcc_has_made_to_order` |
+| Order item meta | `Availability`, `Production Lead Time` |
+| Store API namespace | `casoware-craftclock` |
+| Shortcode | `cwcc_lead_time` |
+| Release asset | `casoware-craftclock.zip` |
+| `Update URI` header | Must equal `UPDATE_URI` in the updater |
+
+## WordPress.org rules
+
+- The plugin is not in the WordPress.org directory; it updates from GitHub releases. Names, `readme.txt`, escaping and translation follow the directory's rules, so keep new code within them.
+- The directory does not accept plugins that update from another server. The GitHub updater is therefore one class, `includes/class-updater.php`, started by the one line marked `GITHUB UPDATER` in `casoware-craftclock.php`. A directory build leaves out that line, that file, the `Update URI` header, and the update and external-service text in `readme.txt`. Nothing else may refer to `Updater`.
+- "WooCommerce" appears only as a description ("for WooCommerce") or an API name, never in the plugin's own names.
+
+## Documentation and screenshots
+
+Update `docs/` together with any visible change. To regenerate the images, commit the plugin change and run:
+
+```bash
+docs/screenshots/run.sh
+```
+
+It needs Docker, about 3 GB of images and 2 GB of memory. It starts a throwaway demo store, installs the plugin, rewrites the PNG files in `docs/images/` and removes the store. Look at the new images before committing them. The store data is in `docs/screenshots/setup.sh`, the shots in `docs/screenshots/capture.mjs`. Use only invented names, `example.com` addresses and `555-01xx` phone numbers.
+
+## Commits and releases
+
+Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`), because [release-please](https://github.com/googleapis/release-please) derives the next version and the changelog from them.
+
+release-please keeps a release pull request open on `main`. Merging it creates the tag and the GitHub release; the workflow then runs the checks on the tag, builds `casoware-craftclock.zip` and attaches it. Installed copies of the plugin find the new version there.
+
+Do not edit version numbers or `CHANGELOG.md` by hand. release-please writes the version into the lines marked `x-release-please-version` or enclosed by `x-release-please-start-version` / `x-release-please-end`. Keep the markers on their own lines in the plugin header and `readme.txt`: text after a header value becomes part of it. In `readme.txt` they end with a colon, because the WordPress.org parser stops reading headers at the first line without one.
