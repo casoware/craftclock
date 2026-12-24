@@ -15,6 +15,7 @@ final class Settings {
 	private const PAGE_SLUG    = 'casoware-craftclock';
 	public const SCREEN_ID     = 'woocommerce_page_' . self::PAGE_SLUG;
 	private const CAPABILITY   = 'manage_woocommerce';
+	private const DOCS_URL     = 'https://casoware.github.io/craftclock/';
 	private const AREAS        = array( 'cart', 'checkout', 'order', 'email' );
 
 	/**
@@ -25,6 +26,7 @@ final class Settings {
 		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
 		add_filter( 'option_page_capability_' . self::OPTION_GROUP, array( __CLASS__, 'get_capability' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( CWCC_FILE ), array( __CLASS__, 'add_plugin_action_links' ) );
+		add_filter( 'plugin_row_meta', array( __CLASS__, 'add_plugin_row_links' ), 10, 2 );
 	}
 
 	/**
@@ -203,6 +205,20 @@ final class Settings {
 	public static function add_plugin_action_links( array $links ): array {
 		$url = admin_url( 'admin.php?page=' . self::PAGE_SLUG );
 		array_unshift( $links, '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'casoware-craftclock' ) . '</a>' );
+		return $links;
+	}
+
+	/**
+	 * Add the documentation to the links below the plugin's description.
+	 *
+	 * @param array  $links Links of a plugin.
+	 * @param string $file  Main file of that plugin.
+	 * @return array
+	 */
+	public static function add_plugin_row_links( $links, $file ) {
+		if ( plugin_basename( CWCC_FILE ) === $file ) {
+			$links['docs'] = '<a href="' . esc_url( self::DOCS_URL ) . '" aria-label="' . esc_attr__( 'Casoware CraftClock documentation', 'casoware-craftclock' ) . '">' . esc_html__( 'Docs', 'casoware-craftclock' ) . '</a>';
+		}
 		return $links;
 	}
 
