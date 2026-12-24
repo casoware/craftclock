@@ -52,7 +52,7 @@ remove_role( 'maker' );
 // Both counts.
 $id     = $new_id();
 $result = $adjust( $item, array( 'stock_quantity' => 3, 'made_to_order_quantity' => -3, 'request_id' => $id ) );
-check( 'result', array( 'id' => $item->get_id(), 'request_id' => $id, 'stock_quantity' => 7, 'made_to_order_quantity' => 7, 'state' => 'ready_to_ship', 'stock_status' => 'instock', 'repeated' => false ), $result );
+check( 'result', array( 'id' => $item->get_id(), 'request_id' => $id, 'stock_quantity' => 7, 'made_to_order_quantity' => 7, 'state' => 'ready_to_ship', 'stock_status' => 'instock', 'waiting_customers' => null, 'repeated' => false ), $result );
 check( 'counts', array( 7, 7 ), buckets( $item ) );
 $read = rest_api( $key, 'GET', "products/{$item->get_id()}" )['json'];
 check( 'read back', array( 7, 7 ), array( $read['stock_quantity'], $read['casoware_craftclock']['made_to_order_quantity'] ) );

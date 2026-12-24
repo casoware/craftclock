@@ -16,7 +16,7 @@ $summary          = static function ( WC_Product $product ): array {
 // Stock quantity and buckets together, on a variation that did not manage stock.
 $response = rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 4, 'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 10 ) ) );
 check( 'buckets', 200, $response['status'] );
-check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'state' => 'ready_to_ship', 'warning' => null ), $response['json']['casoware_craftclock'] ?? $response['json'] );
+check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $response['json']['casoware_craftclock'] ?? $response['json'] );
 check( 'stored', array( 'buckets', 10, true, 4, 'no' ), $summary( $all[0] ) );
 
 rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 3 ) ) );

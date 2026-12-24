@@ -56,6 +56,7 @@ function cwcc_test_waiting_customers(): void {
 		);
 	}
 }
-if ( get_option( 'cwcc_test_integration' ) ) {
+// Not on the command line: there the option can be left from the case before, and set_waiting() calls the function.
+if ( ! defined( 'WP_CLI' ) && get_option( 'cwcc_test_integration' ) ) {
 	cwcc_test_waiting_customers();
 }
