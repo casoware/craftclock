@@ -12,8 +12,16 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `includes/class-plugin.php` | Cart, checkout, order, email and admin output; order snapshots; Store API data |
 | `includes/class-settings.php` | Defaults, sanitizing, settings screen, placeholder and placement resolution |
 | `includes/class-blocks-integration.php` | Script and style registration for the Cart and Checkout blocks |
+| `includes/class-stock.php` | Availability modes, the two counts, the allocation function, cart and hold limits, product page text |
+| `includes/class-order-stock.php` | What an order promises; units taken and returned by orders |
+| `includes/class-admin.php` | Product editor fields, bulk table, badges, per-line counts on the order screen |
+| `includes/class-rest.php` | The `casoware_craftclock` REST field |
+| `includes/class-product-page.php` | Loads the product page script |
+| `includes/class-sellable-simple.php`, `class-sellable-variation.php` | Product classes that let the classic cart sell from both counts |
 | `includes/class-updater.php` | WordPress update data from this repository's latest GitHub release |
-| `assets/` | Hand-written browser script and CSS for the blocks notice |
+| `assets/js/blocks.js`, `assets/css/blocks.css` | The notice in the Cart and Checkout blocks |
+| `assets/js/product.js` | Product page text that follows the chosen quantity |
+| `assets/js/admin.js`, `assets/css/admin.css` | Product editor and admin badges |
 | `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
 | `bin/build-zip.sh` | Builds the installable zip |
 | `tests/` | Disposable test store in Docker and its test cases |
@@ -24,7 +32,7 @@ CI runs these on every pull request. To run them yourself:
 
 ```bash
 find . -name '*.php' -print0 | xargs -0 -n1 php -l    # on PHP 8.3 and the newest PHP
-node --check assets/js/blocks.js
+for f in assets/js/*.js; do node --check "$f" || exit 1; done
 bin/build-zip.sh                                      # packages committed files; fails if the version strings differ
 pip install -r docs/requirements.txt && mkdocs build --strict
 tests/run.sh                                          # needs Docker; PHP_VERSION and WC_VERSION pick the versions
@@ -38,12 +46,13 @@ tests/run.sh                                          # needs Docker; PHP_VERSIO
 
 - PHP 8.3 is the minimum: no syntax or functions from later versions. Declare parameter and return types, except for parameters that WooCommerce or other plugins may pass differently; check those at runtime.
 - PHP lives in the `Casoware\CraftClock` namespace: `Some_Class` is `includes/class-some-class.php`, loaded on first use. WooCommerce and WordPress classes need a leading backslash. Classes are final with static methods, and hooks are registered in `init()`. Every file starts with the `ABSPATH` guard. WordPress coding style, tabs.
-- `assets/js/blocks.js` ships as written: ES5 syntax and the `window.wp` / `window.wc` globals. A new global dependency also goes into `assets/js/blocks.asset.php`.
+- The scripts ship as written, in ES5 syntax. `blocks.js` uses the `window.wp` / `window.wc` globals; a new global dependency also goes into `assets/js/blocks.asset.php`. `admin.js` needs jQuery, `product.js` needs nothing.
 - Global names start with `cwcc_` (functions, hooks, options, transients, shortcode), `cwcc-` (script and style handles, CSS classes, element ids), `CWCC_` (constants) or `_cwcc_` (private meta).
 
 ### WooCommerce
 
 - Read and write orders only through WooCommerce objects (`get_meta`, `update_meta_data`, `save`), never `get_post_meta` or SQL. That is what keeps High-Performance Order Storage working.
+- Raw SQL is for the two product counts, so that they are read past every cache and changed atomically. The only other queries read WooCommerce's stock hold table and take the database lock for an item.
 - Cover both paths for any storefront or checkout change: blocks (Store API hooks) and classic (template hooks).
 - Blocks get their data from the Store API `casoware-craftclock` extension. A new field needs both `get_store_api_cart_data()` and `get_store_api_cart_schema()`, and the script must tolerate its absence.
 - Refer to `Blocks_Integration` only inside the Blocks registration hooks. It implements a WooCommerce interface that does not exist when WooCommerce is off.
@@ -58,8 +67,13 @@ tests/run.sh                                          # needs Docker; PHP_VERSIO
 ### Behavior to preserve
 
 - Orders are snapshots. Order pages, emails and the admin summary read the lead time from the order, never from current settings.
-- Variations use their parent product's tags.
-- The plugin never changes prices, taxes, shipping, stock or totals.
+- Variations use their parent product's tags. A variation set to Follow product uses the product's availability.
+- The plugin never changes prices, taxes, shipping or totals. It changes stock only for items set to In stock first, then made to order.
+- Never sell more than both counts together hold.
+- A made-to-order unit is never shown as ready to ship.
+- An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
+- Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
+- Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 
 ## Names that must not change
@@ -70,8 +84,12 @@ Existing sites store or depend on these:
 |---|---|
 | Plugin folder and slug | `casoware-craftclock` |
 | Option | `cwcc_settings`, including its keys |
-| Order meta | `_cwcc_has_made_to_order` |
-| Order item meta | `Availability`, `Production Lead Time` |
+| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
+| Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
+| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` |
+| REST field | `casoware_craftclock` |
+| REST error code | `casoware_craftclock_invalid` |
+| Store API error code | `casoware_craftclock_availability_changed` |
 | Store API namespace | `casoware-craftclock` |
 | Shortcode | `cwcc_lead_time` |
 | Release asset | `casoware-craftclock.zip` |
@@ -91,7 +109,7 @@ Update `docs/` together with any visible change. To regenerate the images, commi
 docs/screenshots/run.sh
 ```
 
-It needs Docker, about 3 GB of images and 2 GB of memory. It starts a throwaway demo store, installs the plugin, rewrites the PNG files in `docs/images/` and removes the store. Look at the new images before committing them. The store data is in `docs/screenshots/setup.sh`, the shots in `docs/screenshots/capture.mjs`. Use only invented names, `example.com` addresses and `555-01xx` phone numbers.
+It needs Docker, about 3 GB of images and 2 GB of memory. It starts a throwaway demo store, installs the plugin, rewrites the PNG files in `docs/images/` and removes the store. `CRAFTCLOCK_DEMO_NAME` (container and network name, `craftclock-demo`) and `CRAFTCLOCK_DEMO_SUBNET` (`198.51.100.0/24`) avoid clashes on a shared host. Look at the new images before committing them. The store data is in `docs/screenshots/setup.sh`, the shots in `docs/screenshots/capture.mjs`. Use only invented names, `example.com` addresses and `555-01xx` phone numbers.
 
 ## Commits and releases
 

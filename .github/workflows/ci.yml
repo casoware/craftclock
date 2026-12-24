@@ -42,7 +42,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - run: node --check assets/js/blocks.js
+      - run: for f in assets/js/*.js; do node --check "$f" || exit 1; done
       - run: bin/build-zip.sh
       - name: Check the zip layout
         run: |
