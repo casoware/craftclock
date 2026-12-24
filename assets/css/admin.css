@@ -1,0 +1,122 @@
+/* Product editor: Availability tab and variation fields. */
+#woocommerce-product-data ul.wc-tabs li.cwcc_availability_tab a::before {
+	content: "\f469";
+	font-family: dashicons;
+}
+
+#cwcc_availability_data .options_group {
+	border: 0;
+}
+
+#cwcc_availability_data .cwcc-warning {
+	margin: 10px 12px;
+}
+
+#cwcc_availability_data .cwcc-scroll {
+	border-top: 1px solid #eee;
+	max-height: 65vh;
+	overflow: auto;
+}
+
+.cwcc-availability {
+	border-collapse: collapse;
+	width: 100%;
+}
+
+.cwcc-availability th,
+.cwcc-availability td {
+	padding: 4px 8px;
+	text-align: left;
+	vertical-align: middle;
+}
+
+.cwcc-availability th {
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.cwcc-scroll .cwcc-availability thead {
+	background: #fff;
+	box-shadow: 0 1px 0 #ddd;
+	position: sticky;
+	top: 0;
+	z-index: 1;
+}
+
+.cwcc-availability .cwcc-fill td {
+	background: #f6f7f7;
+}
+
+.cwcc-availability tbody tr + tr td {
+	border-top: 1px solid #f0f0f1;
+}
+
+.cwcc-availability .cwcc-check {
+	padding-right: 0;
+	width: 1px;
+}
+
+.cwcc-availability .cwcc-name small {
+	color: #646970;
+	display: block;
+}
+
+#cwcc_availability_data .cwcc-availability input[type="checkbox"] {
+	float: none;
+	margin: 0;
+}
+
+#cwcc_availability_data .cwcc-availability select,
+#cwcc_availability_data .cwcc-availability input[type="number"] {
+	float: none;
+	line-height: 1.5;
+	margin: 0;
+	min-height: 30px;
+	padding-bottom: 2px;
+	padding-top: 2px;
+}
+
+#cwcc_availability_data .cwcc-availability select {
+	min-width: 130px;
+	width: 100%;
+}
+
+#cwcc_availability_data .cwcc-availability input[type="number"] {
+	width: 80px;
+}
+
+#cwcc_availability_data .cwcc-availability .button {
+	line-height: 2;
+	min-height: 30px;
+}
+
+/* A quantity that the chosen mode does not use. */
+#cwcc_availability_data .cwcc-availability input:disabled {
+	visibility: hidden;
+}
+
+#cwcc_availability_data .cwcc-changed {
+	border-color: #2271b1;
+	box-shadow: inset 3px 0 0 #2271b1;
+}
+
+.cwcc-state {
+	white-space: nowrap;
+}
+
+.cwcc-state-ready_to_ship {
+	color: #5b841b;
+}
+
+.cwcc-state-made_to_order {
+	color: #94660c;
+}
+
+.cwcc-state-out_of_stock {
+	color: #a44;
+}
+
+.cwcc-variation-fields {
+	clear: both;
+	overflow: hidden;
+}
