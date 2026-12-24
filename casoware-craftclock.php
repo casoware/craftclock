@@ -43,6 +43,9 @@ spl_autoload_register(
 );
 
 Settings::init();
+Stock::init();
+Order_Stock::init();
+Product_Page::init();
 Plugin::init();
 
 Updater::init(); // GITHUB UPDATER: a WordPress.org build leaves out this line, includes/class-updater.php and the Update URI header.
