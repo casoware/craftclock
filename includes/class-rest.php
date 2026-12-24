@@ -253,6 +253,10 @@ final class Rest {
 	 * Error for a write with a WooCommerce that is too old.
 	 */
 	public static function version_error(): \WP_Error {
+		if ( ! defined( 'WC_VERSION' ) ) {
+			/* translators: %s: required WooCommerce version */
+			return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %s or newer, which is not active.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE ) );
+		}
 		/* translators: 1: required WooCommerce version, 2: installed WooCommerce version */
 		return self::error( sprintf( __( 'casoware_craftclock can be written with WooCommerce %1$s or newer. This store has %2$s.', 'casoware-craftclock' ), Stock::MINIMUM_WOOCOMMERCE, WC_VERSION ) );
 	}

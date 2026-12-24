@@ -363,11 +363,30 @@ final class Stock {
 	 * @return array{ready:int,made_to_order:int}
 	 */
 	public static function read_quantities( \WC_Product $product ): array {
+		return array_map( 'intval', self::read_exact_quantities( $product ) );
+	}
+
+	/**
+	 * The same, with parts of units in a store that sells those.
+	 *
+	 * @return array{ready:int|float,made_to_order:int}
+	 */
+	public static function read_exact_quantities( \WC_Product $product ): array {
 		global $wpdb;
 		return array(
-			'ready'         => (int) $wpdb->get_var( self::ready_query( $product->get_stock_managed_by_id() ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			'ready'         => wc_stock_amount( (float) $wpdb->get_var( self::ready_query( $product->get_stock_managed_by_id() ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			'made_to_order' => (int) $wpdb->get_var( self::made_to_order_query( $product->get_id() ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		);
+	}
+
+	/**
+	 * SQL for the number in a meta value, 0 if there is none. A database in strict mode stops a change at the first text
+	 * that is not a number, also in rows of other keys, because it may look at the number before the key.
+	 *
+	 * @param string $column Column, safe to use in SQL.
+	 */
+	public static function get_number_sql( string $column ): string {
+		return "CAST( CASE WHEN $column REGEXP '^-?[0-9]+([.][0-9]+)?$' THEN $column ELSE '0' END AS DECIMAL(30,6) )";
 	}
 
 	/**
@@ -402,9 +421,10 @@ final class Stock {
 		}
 
 		add_post_meta( $product_id, self::QUANTITY_META, 0, true );
+		$number  = 'TRUNCATE( ' . self::get_number_sql( 'meta_value' ) . ', 0 )';
 		$changed = $wpdb->query(
 			$wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = CAST( meta_value AS SIGNED ) + %d WHERE post_id = %d AND meta_key = %s AND CAST( meta_value AS SIGNED ) + %d >= 0",
+				"UPDATE {$wpdb->postmeta} SET meta_value = $number + %d WHERE post_id = %d AND meta_key = %s AND $number + %d >= 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 				$change,
 				$product_id,
 				self::QUANTITY_META,

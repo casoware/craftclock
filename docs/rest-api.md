@@ -147,7 +147,8 @@ Three units were built. They are on the shelf now and can no longer be made:
 - Each adjustment is applied completely or not at all. One that fails does not stop the others.
 - The response has one result for each adjustment, in the same order, with the counts **after** the change. `made_to_order_quantity` is `null` for items that are not `buckets`.
 - Units held by unpaid orders are not subtracted, here as in the [counts](#read) you read.
-- If units that were promised as in stock leave the shelf before the order is paid, the order still says in stock and takes units from the made-to-order count, as long as it has any.
+- Adjustments can take units that were promised to unpaid orders. Such an order keeps its text and takes what is left in either count when it is paid; if nothing is left, `stock_quantity` goes below 0.
+- An absolute [write](#write) at the same moment as an adjustment can overwrite it in one of the two counts only, so do not use both for the same item at the same time.
 
 ### Send it again
 
@@ -183,9 +184,9 @@ The answer is HTTP 200 also when adjustments fail, so check every result for an 
 | `casoware_craftclock_request_id_used` | 409 | The `request_id` belongs to another adjustment |
 | `casoware_craftclock_not_found` | 404 | There is no such product |
 | `woocommerce_rest_cannot_edit` | 403 | The user cannot edit this product |
-| `casoware_craftclock_not_saved` | 503 | The database was too busy. Send it again. |
+| `casoware_craftclock_not_saved` | 503 | The database was too busy or reported an error. Send the same adjustment again, with the same `request_id`. |
 
-The whole request fails, and nothing changes, with HTTP 400 when `adjustments` is missing, empty, too long or not a list of objects, or when WooCommerce is older than 11.3.1. It fails with 401 or 403 without [permission](#permission), and with 500 and the code `casoware_craftclock_storage` when the database refuses the plugin's table.
+The whole request fails, and nothing changes, with HTTP 400 when `adjustments` is missing, empty, too long or not a list of objects, or when WooCommerce is off or older than 11.3.1. It fails with 401 or 403 without [permission](#permission), and with 500 and the code `casoware_craftclock_storage` when the database refuses the plugin's table.
 
 ## Errors
 

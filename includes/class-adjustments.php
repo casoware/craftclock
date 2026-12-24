@@ -20,6 +20,9 @@ final class Adjustments {
 
 	private const FIELDS = array( 'id', 'stock_quantity', 'made_to_order_quantity', 'request_id', 'allow_negative' );
 
+	/** Database errors in this request before the current step. */
+	private static int $errors = 0;
+
 	/**
 	 * Initialize hooks.
 	 */
@@ -155,17 +158,39 @@ final class Adjustments {
 			'request_id'     => $values['request_id'],
 		);
 
+		self::expect_answers();
 		$product = wc_get_product( $change['id'] );
-		if ( $product && ! wc_rest_check_post_permissions( $product->is_type( 'variation' ) ? 'product_variation' : 'product', 'edit', $change['id'] ) ) {
+		if ( $product && ! self::may_edit( $product ) ) {
 			return self::cannot_edit();
 		}
 
 		// The first lock is for the client's ID, so that a repeat waits for the answer of the first call. That it changes
 		// nothing does not depend on the lock, see apply(). The second one keeps sales of the item out.
-		return Stock::locked(
+		$result = Stock::locked(
 			array( 'request ' . $change['request_id'] ),
 			static fn() => self::repeat( $change ) ?? Stock::locked( array( $change['id'] ), static fn() => self::adjust_once( $change ) )
 		);
+		// A refusal is final for the client, so it must not come from something that could not be read.
+		return is_wp_error( $result ) && self::has_missed_answer() ? self::not_saved( $change ) : $result;
+	}
+
+	/**
+	 * WordPress reads nothing and goes on when a query fails, so an item can seem to have no stock, or another type.
+	 * From here on, has_missed_answer() tells whether that happened.
+	 */
+	private static function expect_answers(): void {
+		self::$errors = count( $GLOBALS['EZSQL_ERROR'] ?? array() ); // WordPress collects them for the whole request.
+	}
+
+	private static function has_missed_answer(): bool {
+		return count( $GLOBALS['EZSQL_ERROR'] ?? array() ) > self::$errors;
+	}
+
+	/**
+	 * The same permission as for writing the item itself.
+	 */
+	private static function may_edit( \WC_Product $product ): bool {
+		return wc_rest_check_post_permissions( $product->is_type( 'variation' ) ? 'product_variation' : 'product', 'edit', $product->get_id() );
 	}
 
 	/**
@@ -177,7 +202,8 @@ final class Adjustments {
 			/* translators: %s: field name */
 			return sprintf( __( 'Unknown field: %s.', 'casoware-craftclock' ), reset( $unknown ) );
 		}
-		if ( ! rest_is_integer( $values['id'] ?? null ) || $values['id'] < 1 ) {
+		// A number that is too large would become the ID of another item.
+		if ( ! rest_is_integer( $values['id'] ?? null ) || ! filter_var( $values['id'], FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ) ) ) {
 			return __( 'id must be the ID of a simple product or variation.', 'casoware-craftclock' );
 		}
 		if ( ! is_string( $values['request_id'] ?? null ) || ! preg_match( '/\A[A-Za-z0-9_.:-]{1,100}\z/', $values['request_id'] ) ) {
@@ -218,7 +244,7 @@ final class Adjustments {
 		}
 		// The first call can have ended between the change and its answer.
 		$result = null === $record->result ? Stock::locked( array( $change['id'] ), static fn() => self::finish( $change ) ) : json_decode( $record->result, true );
-		return array_merge( $result, array( 'repeated' => true ) );
+		return is_wp_error( $result ) ? $result : array_merge( $result, array( 'repeated' => true ) );
 	}
 
 	/**
@@ -232,6 +258,9 @@ final class Adjustments {
 		if ( ! $product ) {
 			return new \WP_Error( 'casoware_craftclock_not_found', __( 'There is no product with this ID.', 'casoware-craftclock' ), array( 'status' => 404 ) );
 		}
+		if ( ! self::may_edit( $product ) ) {
+			return self::cannot_edit();
+		}
 		if ( ! $product->is_type( array( 'simple', 'variation' ) ) ) {
 			return self::invalid( __( 'id must be a simple product or variation.', 'casoware-craftclock' ) );
 		}
@@ -242,26 +271,32 @@ final class Adjustments {
 			return self::invalid( __( 'The item does not manage its own stock.', 'casoware-craftclock' ) );
 		}
 
-		if ( ! self::is_enough( $change, $product ) ) {
-			return self::not_enough( $product );
+		$units = Stock::read_exact_quantities( $product );
+		if ( self::has_missed_answer() ) {
+			return self::not_saved( $change );
 		}
-		if ( ! self::apply( $change ) ) {
-			// Locks are given up after a while, and WooCommerce sells other items without ours. So the same request can have
-			// been faster, or the units can be gone by now.
-			return self::repeat( $change ) ?? (
-				self::is_enough( $change, $product )
-					? new \WP_Error( 'casoware_craftclock_not_saved', __( 'The adjustment could not be saved. Nothing was changed. Send it again.', 'casoware-craftclock' ), array( 'status' => 503 ) )
-					: self::not_enough( $product )
-			);
+		if ( ! self::is_enough( $change, $units ) ) {
+			return self::not_enough( $product, $units );
 		}
-		return array_merge( self::finish( $change, $product ), array( 'repeated' => false ) );
+		if ( self::apply( $change ) ) {
+			$result = self::finish( $change, $product );
+			return is_wp_error( $result ) ? $result : array_merge( $result, array( 'repeated' => false ) );
+		}
+
+		// Locks are given up after a while, and WooCommerce sells other items without ours. So the same request can have been
+		// faster, or the units can be gone by now.
+		$result = self::repeat( $change );
+		if ( $result ) {
+			return $result;
+		}
+		$units = Stock::read_exact_quantities( $product );
+		return self::is_enough( $change, $units ) ? self::not_saved( $change ) : self::not_enough( $product, $units );
 	}
 
 	/**
 	 * Adding units is always possible, also when a count is below 0 and stays there.
 	 */
-	private static function is_enough( array $change, \WC_Product $product ): bool {
-		$units = Stock::read_quantities( $product );
+	private static function is_enough( array $change, array $units ): bool {
 		return ( $change['ready'] >= 0 || $change['allow_negative'] || $units['ready'] + $change['ready'] >= 0 ) &&
 			( $change['made_to_order'] >= 0 || $units['made_to_order'] + $change['made_to_order'] >= 0 );
 	}
@@ -301,9 +336,10 @@ final class Adjustments {
 			}
 			add_post_meta( $change['id'], $key, 0, true ); // There has to be a row to change.
 			$joins .= $wpdb->prepare( ' JOIN %i %i ON %i.post_id = %d AND %i.meta_key = %s', $wpdb->postmeta, $count, $count, $change['id'], $count, $key );
-			$sets  .= $wpdb->prepare( ', %i.meta_value = COALESCE( %i.meta_value, 0 ) + %d', $count, $count, $units );
+			$number = Stock::get_number_sql( "$count.meta_value" );
+			$sets  .= $wpdb->prepare( ", %i.meta_value = $number + %d", $count, $units ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( $units < 0 && ! $allow_negative ) {
-				$limits .= $wpdb->prepare( ' AND COALESCE( %i.meta_value, 0 ) + %d >= 0', $count, $units );
+				$limits .= $wpdb->prepare( " AND $number + %d >= 0", $units ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			}
 		}
 		$query = $wpdb->prepare( 'UPDATE %i record', $table ) . $joins . " SET $sets" .
@@ -327,11 +363,12 @@ final class Adjustments {
 	 *
 	 * @param array            $change  Adjustment, already applied.
 	 * @param \WC_Product|null $product The item as it was before, null when that is not known any more.
-	 * @return array Result.
+	 * @return array|\WP_Error Result.
 	 */
-	private static function finish( array $change, ?\WC_Product $product = null ): array {
+	private static function finish( array $change, ?\WC_Product $product = null ) {
 		global $wpdb;
 
+		self::expect_answers();
 		$product = $product ?? wc_get_product( $change['id'] );
 		$result  = array(
 			'id'                     => $change['id'],
@@ -343,9 +380,14 @@ final class Adjustments {
 		);
 		if ( $product ) {
 			$product->read_meta_data( true );
-			$units = Stock::read_quantities( $product );
+			$units = Stock::read_exact_quantities( $product );
+		}
+		if ( self::has_missed_answer() ) {
+			return self::not_saved( $change ); // The client sends it again, and gets the answer then.
+		}
+		if ( $product ) {
 			try {
-				self::announce( $change, $product, $units['ready'] );
+				self::announce( $change, $product );
 			} catch ( \Throwable $error ) {
 				// Another plugin failed. The units are counted, and the client has to know that.
 				wc_get_logger()->error( $error->getMessage(), array( 'source' => 'casoware-craftclock' ) );
@@ -368,17 +410,10 @@ final class Adjustments {
 	/**
 	 * Status, caches, WooCommerce's stock actions, webhooks and mail.
 	 */
-	private static function announce( array $change, \WC_Product $product, int $ready ): void {
+	private static function announce( array $change, \WC_Product $product ): void {
 		if ( 0 !== $change['ready'] ) {
-			// WooCommerce's function does everything that belongs to a stock change. The count is written already, and must
-			// not be written again: another sale can have changed it since.
-			$skip = static fn( $query, $id ) => (int) $id === $product->get_id() ? 'DO 0' : $query;
-			add_filter( 'woocommerce_update_product_stock_query', $skip, PHP_INT_MAX, 2 );
-			try {
-				wc_update_product_stock( $product, $ready );
-			} finally {
-				remove_filter( 'woocommerce_update_product_stock_query', $skip, PHP_INT_MAX );
-			}
+			// WooCommerce's function does everything that belongs to a stock change. The count is written already, so add 0.
+			wc_update_product_stock( $product, 0, 'increase' );
 		} else {
 			$product->save();
 		}
@@ -403,18 +438,25 @@ final class Adjustments {
 	}
 
 	/**
+	 * Error for an adjustment that did not get through, or whose answer is not known.
+	 */
+	private static function not_saved( array $change ): \WP_Error {
+		Stock::forget_caches( $change['id'] ); // What could not be read can be there as empty.
+		return new \WP_Error( 'casoware_craftclock_not_saved', __( 'The database was too busy or reported an error. Send the same adjustment again, with the same request_id.', 'casoware-craftclock' ), array( 'status' => 503 ) );
+	}
+
+	/**
 	 * Error with the current counts.
 	 */
-	private static function not_enough( \WC_Product $product ): \WP_Error {
-		$units = Stock::read_quantities( $product );
+	private static function not_enough( \WC_Product $product, array $units ): \WP_Error {
 		$made  = null === Rest::get_quantity( $product ) ? null : $units['made_to_order'];
 		return new \WP_Error(
 			'casoware_craftclock_not_enough',
 			null === $made
-				/* translators: %d: number of units. */
-				? sprintf( __( 'Not enough units. stock_quantity is %d. Nothing was changed.', 'casoware-craftclock' ), $units['ready'] )
+				/* translators: %s: number of units. */
+				? sprintf( __( 'Not enough units. stock_quantity is %s. Nothing was changed.', 'casoware-craftclock' ), $units['ready'] )
 				/* translators: 1 and 2: number of units. */
-				: sprintf( __( 'Not enough units. stock_quantity is %1$d and made_to_order_quantity is %2$d. Nothing was changed.', 'casoware-craftclock' ), $units['ready'], $made ),
+				: sprintf( __( 'Not enough units. stock_quantity is %1$s and made_to_order_quantity is %2$d. Nothing was changed.', 'casoware-craftclock' ), $units['ready'], $made ),
 			array(
 				'status'                 => 400,
 				'stock_quantity'         => $units['ready'],
