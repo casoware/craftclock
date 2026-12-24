@@ -321,7 +321,7 @@ final class Settings {
 								<option value="made_to_order" <?php selected( $settings['restock_made_to_order_to'], 'made_to_order' ); ?>><?php esc_html_e( 'Can be made to order again', 'casoware-craftclock' ); ?></option>
 								<option value="ready" <?php selected( $settings['restock_made_to_order_to'], 'ready' ); ?>><?php esc_html_e( 'Are ready to ship', 'casoware-craftclock' ); ?></option>
 							</select>
-							<p class="description"><?php esc_html_e( 'For refunds with “Restock refunded items” of items in stock buckets. The units of a cancelled order always return to the count they came from.', 'casoware-craftclock' ); ?></p>
+							<p class="description"><?php esc_html_e( 'For refunds with “Restock refunded items”, when the availability is “In stock first, then made to order”. The units of a cancelled order always return to the count they came from.', 'casoware-craftclock' ); ?></p>
 						</td>
 					</tr>
 				</table>

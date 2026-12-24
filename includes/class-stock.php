@@ -100,7 +100,7 @@ final class Stock {
 			throw new \InvalidArgumentException( esc_html__( 'Unknown availability.', 'casoware-craftclock' ) );
 		}
 		if ( 'buckets' === $mode && ! self::supports_buckets( $product ) ) {
-			throw new \InvalidArgumentException( esc_html__( 'Stock buckets need a simple product or a variation.', 'casoware-craftclock' ) );
+			throw new \InvalidArgumentException( esc_html__( '“In stock first, then made to order” needs a simple product or a variation.', 'casoware-craftclock' ) );
 		}
 		if ( null !== $made_to_order_quantity && $made_to_order_quantity < 0 ) {
 			throw new \InvalidArgumentException( esc_html__( 'The made-to-order quantity must be 0 or more.', 'casoware-craftclock' ) );
