@@ -1,9 +1,9 @@
-name: craftclock-demo
+name: ${CRAFTCLOCK_DEMO_NAME:-craftclock-demo}
 
 services:
   db:
     image: mariadb:11.8.9
-    container_name: craftclock-demo-db
+    container_name: ${CRAFTCLOCK_DEMO_NAME:-craftclock-demo}-db
     environment:
       MARIADB_DATABASE: demo
       MARIADB_USER: demo
@@ -18,7 +18,7 @@ services:
 
   wordpress:
     image: wordpress:7.2.0-php8.3-apache
-    container_name: craftclock-demo-wordpress
+    container_name: ${CRAFTCLOCK_DEMO_NAME:-craftclock-demo}-wordpress
     depends_on:
       db: { condition: service_healthy }
     environment: &wordpress-env
@@ -77,8 +77,8 @@ volumes:
 
 networks:
   demo:
-    name: craftclock-demo
+    name: ${CRAFTCLOCK_DEMO_NAME:-craftclock-demo}
     # Fixed documentation range, so this works on hosts whose Docker address pools are used up.
     ipam:
       config:
-        - subnet: 198.51.100.0/24
+        - subnet: ${CRAFTCLOCK_DEMO_SUBNET:-198.51.100.0/24}

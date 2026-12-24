@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 
 ../../bin/build-zip.sh "${1:-HEAD}"
 trap 'docker compose --profile tools down --volumes --remove-orphans' EXIT
+name="${CRAFTCLOCK_DEMO_NAME:-craftclock-demo}"
 docker compose up --detach --wait wordpress
-docker compose run --rm --name craftclock-demo-setup setup
-docker compose run --rm --name craftclock-demo-capture capture
+docker compose run --rm --name "$name-setup" setup
+docker compose run --rm --name "$name-capture" capture
