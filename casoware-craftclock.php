@@ -10,7 +10,7 @@
  * Author URI: https://github.com/casoware
  * Requires at least: 6.2
  * Requires Plugins: woocommerce
- * Requires PHP: 7.4
+ * Requires PHP: 8.3
  * WC requires at least: 8.0
  * Update URI: https://github.com/casoware/craftclock
  * Text Domain: casoware-craftclock

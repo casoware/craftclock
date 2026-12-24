@@ -10,7 +10,7 @@ Made-to-order lead times for WooCommerce. Tag a product `made-to-order`, set a l
 
 Download `casoware-craftclock.zip` from the [latest release](https://github.com/casoware/craftclock/releases/latest) and upload it under **Plugins → Add Plugin → Upload Plugin**. Settings are under **WooCommerce → Casoware CraftClock**. Later versions arrive as normal WordPress plugin updates.
 
-Requires WordPress 6.2, WooCommerce 8.0 and PHP 7.4 or newer. Works with the Cart and Checkout blocks, the classic shortcodes and High-Performance Order Storage.
+Requires WordPress 6.2, WooCommerce 8.0 and PHP 8.3 or newer. Works with the Cart and Checkout blocks, the classic shortcodes and High-Performance Order Storage.
 
 ## Development
 

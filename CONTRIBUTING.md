@@ -22,7 +22,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 CI runs these on every pull request. To run them yourself:
 
 ```bash
-find . -name '*.php' -print0 | xargs -0 -n1 php -l    # on PHP 7.4 and the newest PHP
+find . -name '*.php' -print0 | xargs -0 -n1 php -l    # on PHP 8.3 and the newest PHP
 node --check assets/js/blocks.js
 bin/build-zip.sh                                      # packages committed files; fails if the version strings differ
 pip install -r docs/requirements.txt && mkdocs build --strict
@@ -34,7 +34,7 @@ There are no automated tests, so try storefront and checkout changes in a store 
 
 ### PHP and JavaScript
 
-- PHP 7.4 is the minimum: no syntax or functions from later versions. Declare parameter and return types, except for parameters that WooCommerce or other plugins may pass differently; check those at runtime.
+- PHP 8.3 is the minimum: no syntax or functions from later versions. Declare parameter and return types, except for parameters that WooCommerce or other plugins may pass differently; check those at runtime.
 - PHP lives in the `Casoware\CraftClock` namespace: `Some_Class` is `includes/class-some-class.php`, loaded on first use. WooCommerce and WordPress classes need a leading backslash. Classes are final with static methods, and hooks are registered in `init()`. Every file starts with the `ABSPATH` guard. WordPress coding style, tabs.
 - `assets/js/blocks.js` ships as written: ES5 syntax and the `window.wp` / `window.wc` globals. A new global dependency also goes into `assets/js/blocks.asset.php`.
 - Global names start with `cwcc_` (functions, hooks, options, transients, shortcode), `cwcc-` (script and style handles, CSS classes, element ids), `CWCC_` (constants) or `_cwcc_` (private meta).

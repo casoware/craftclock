@@ -21,7 +21,7 @@ It does not change prices, taxes, shipping rates, stock quantities or order tota
 |---|---|
 | WordPress | 6.2 |
 | WooCommerce | 8.0 |
-| PHP | 7.4 |
+| PHP | 8.3 |
 
 Your WooCommerce version may need newer WordPress and PHP versions than these.
 
