@@ -84,7 +84,7 @@ final class Order_Stock {
 
 	/**
 	 * @param \WC_Order $order New order, with its stock on hold.
-	 * @throws \Exception When the order needs more made-to-order units than the shopper was shown.
+	 * @throws \Exception When the shopper was shown fewer made-to-order units than the order needs.
 	 */
 	public static function confirm_classic_checkout( $order ): void {
 		$message = self::promise( $order, Stock::get_shown(), true );
@@ -113,7 +113,7 @@ final class Order_Stock {
 
 	/**
 	 * @param \WC_Order $order Order with its stock on hold, or an existing order that is being paid.
-	 * @throws RouteException When the order needs more made-to-order units than the shopper was shown.
+	 * @throws RouteException When the shopper was shown fewer made-to-order units than the order needs.
 	 */
 	public static function confirm_store_api_checkout( $order ): void {
 		try {
@@ -469,7 +469,7 @@ final class Order_Stock {
 	 * Decide the split of every line whose item has a mode and store it on the line.
 	 *
 	 * @param \WC_Order      $order Order whose stock is on hold.
-	 * @param array<int,int> $shown Made-to-order units per product ID that the shopper has seen.
+	 * @param array<int,int> $shown Made-to-order units per product ID that the shopper has seen, only for items they saw.
 	 * @param bool           $new   Whether the order was just made from the cart.
 	 * @return string A message for the shopper when there are more than that. '' when the order can go on.
 	 */
@@ -504,7 +504,8 @@ final class Order_Stock {
 				$totals[ $id ] = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
 			}
 		}
-		$changed = array_filter( $totals, static fn( array $total, int $id ): bool => $total['made_to_order'] > ( $shown[ $id ] ?? 0 ), ARRAY_FILTER_USE_BOTH );
+		// A shopper who was told nothing about an item, such as with a wallet button, was told nothing wrong.
+		$changed = array_filter( $totals, static fn( array $total, int $id ): bool => isset( $shown[ $id ] ) && $total['made_to_order'] > $shown[ $id ], ARRAY_FILTER_USE_BOTH );
 		// The message shows the new split, so placing the order again confirms it.
 		Stock::remember_shown( array_map( static fn( array $total ): int => $total['made_to_order'], $changed ) );
 		return self::describe_changes( array_map( static fn( int $id ): array => array( $names[ $id ], $changed[ $id ] ), array_keys( $changed ) ) );

@@ -61,7 +61,8 @@ final class Plugin {
 		}
 
 		$split = $info['split'] ?? null;
-		if ( $split ) {
+		// Also for items without a mode, because they can get one before the shopper orders.
+		if ( Stock::is_supported() && ( $cart_item['data'] ?? null ) instanceof \WC_Product ) {
 			self::remember_shown( $cart_item['data']->get_id() );
 		}
 		if ( $split && $split['ready'] > 0 && $split['made_to_order'] > 0 ) {

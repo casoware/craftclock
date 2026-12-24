@@ -38,6 +38,7 @@ final class Stock {
 		add_filter( 'woocommerce_product_is_in_stock', array( __CLASS__, 'refuse_uncounted' ), 20, 2 );
 		add_action( 'woocommerce_updated', array( __CLASS__, 'repair' ) );
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
+		add_action( 'woocommerce_cart_emptied', array( __CLASS__, 'forget_shown' ) );
 
 		// Cart and checkout limits.
 		add_filter( 'woocommerce_order_hold_stock_minutes', array( __CLASS__, 'remember_holding_order' ), 20, 2 );
@@ -306,7 +307,7 @@ final class Stock {
 	}
 
 	/**
-	 * Made-to-order units per product ID that the shopper was last shown.
+	 * Made-to-order units per product ID that the shopper was last shown. An item that was never shown is not in it.
 	 *
 	 * @return array<int,int>
 	 */
@@ -323,6 +324,15 @@ final class Stock {
 		// WooCommerce refuses a checkout when another request saved the session, so save only real changes.
 		if ( WC()->session && array_diff_assoc( $after, $before ) ) {
 			WC()->session->set( self::SHOWN, $after );
+		}
+	}
+
+	/**
+	 * The next cart starts from nothing.
+	 */
+	public static function forget_shown(): void {
+		if ( self::get_shown() ) {
+			WC()->session->set( self::SHOWN, null );
 		}
 	}
 

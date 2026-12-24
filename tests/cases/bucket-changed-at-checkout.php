@@ -86,3 +86,68 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 	$order = Shopper::order_from( $place( $shopper ) );
 	check( "$path: too few in total", 'classic' === $path ? array( 0, array( 1, 1 ) ) : array( 2, array( 0, 0 ) ), array( $order ? $order->get_item_count() : 0, buckets( $item ) ) );
 }
+
+// A checkout that never showed the cart, as wallet buttons and other clients do. Nothing was said that could be wrong
+// now, so the order goes through, with the truth on it.
+$unseen = static function ( Shopper $shopper, WC_Product $item, int $quantity ): void {
+	$shopper->get( '/robots.txt?add-to-cart=' . $item->get_id() . "&quantity=$quantity" ); // Other pages have the cart in their header.
+};
+foreach ( array( 'classic', 'blocks' ) as $path ) {
+	/** Ready to order without having seen what is added from here on. */
+	$start = static function () use ( $path ): Shopper {
+		$shopper = new Shopper();
+		if ( 'classic' === $path ) {
+			$shopper->classic_add( simple_product( array( 'name' => 'Ceramic Mug' ) ) );
+			$shopper->open_classic_checkout();
+		} else {
+			$shopper->cart();
+		}
+		return $shopper;
+	};
+	$open  = static function ( WC_Product $product, int $quantity ) use ( $path ): Shopper {
+		$shopper = new Shopper();
+		'classic' === $path ? $shopper->classic_add( $product, $quantity ) : $shopper->add( $product, $quantity );
+		'classic' === $path && $shopper->open_classic_checkout();
+		return $shopper;
+	};
+	$place = static fn( Shopper $shopper ): ?WC_Order => Shopper::order_from( 'classic' === $path ? $shopper->classic_checkout() : $shopper->checkout() );
+	$told  = static function ( ?WC_Order $order ): ?array {
+		$lines = $order ? line_meta( $order ) : array();
+		$meta  = end( $lines );
+		return $meta ? array( $meta['Availability'], $meta['Production Lead Time'] ?? '', (int) $meta['_cwcc_ready_quantity'], (int) $meta['_cwcc_made_to_order_quantity'], $order->get_meta( '_cwcc_has_made_to_order' ) ) : null;
+	};
+
+	foreach ( array( array( 0, 5, 2, array( 'Made to Order', '2-3 Weeks', 0, 2, 'yes' ) ), array( 3, 1, 4, array( '3 In Stock, 1 Made to Order', '2-3 Weeks', 3, 1, 'yes' ) ), array( 2, 5, 2, array( 'In Stock', '', 2, 0, 'no' ) ) ) as list( $ready, $made, $quantity, $expected ) ) {
+		$item    = bucket_product( $ready, $made );
+		$shopper = $start();
+		$unseen( $shopper, $item, $quantity );
+		check( "$path, nothing shown, $ready + $made", $expected, $told( $place( $shopper ) ) );
+		check( "$path, nothing shown, $ready + $made: counts", array( $ready - $expected[2], $made - $expected[3] ), buckets( $item ) );
+	}
+	$item = simple_product();
+	Stock::set_availability( $item, 'made_to_order', null );
+	$item->save();
+	$shopper = $start();
+	$unseen( $shopper, $item, 1 );
+	check( "$path, nothing shown, made to order only", array( 'Made to Order', '2-3 Weeks', 0, 1, 'yes' ), $told( $place( $shopper ) ) );
+
+	// More units than were shown: the shopper has to hear it first.
+	$item    = bucket_product( 0, 5 );
+	$shopper = $open( $item, 1 );
+	$unseen( $shopper, $item, 1 );
+	check( "$path, one shown, two ordered", null, $told( $place( $shopper ) ) );
+	check( "$path, one shown, two ordered, second try", array( 'Made to Order', '2-3 Weeks', 0, 2, 'yes' ), $told( $place( $shopper ) ) );
+
+	// What was shown for an earlier order does not count for the next one.
+	$item    = bucket_product( 1, 5 );
+	$shopper = $open( $item, 1 );
+	check( "$path, first order", 'In Stock', $told( $place( $shopper ) )[0] ?? null );
+	if ( 'classic' === $path ) {
+		$shopper->classic_add( simple_product() );
+		$shopper->open_classic_checkout();
+	} else {
+		$shopper->cart();
+	}
+	$unseen( $shopper, $item, 1 );
+	check( "$path, next order, nothing shown", 'Made to Order', $told( $place( $shopper ) )[0] ?? null );
+}

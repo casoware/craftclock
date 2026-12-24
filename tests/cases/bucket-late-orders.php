@@ -14,12 +14,7 @@ $notes = static fn( WC_Order $order ): string => implode( "\n", wp_list_pluck( w
 /** An unpaid order as the checkout leaves it: stock held, split promised. */
 $unpaid = static function ( WC_Product $product, int $quantity ): WC_Order {
 	$order = create_order( array( array( $product, $quantity ) ), 'pending' );
-	try {
-		do_action( 'woocommerce_checkout_order_created', $order );
-	} catch ( Exception ) {
-		wc_release_stock_for_order( $order );
-		do_action( 'woocommerce_checkout_order_created', $order ); // This shopper saw no cart, so the first try only tells them the split.
-	}
+	do_action( 'woocommerce_checkout_order_created', $order );
 	return reload_order( $order );
 };
 $expire = static function ( WC_Order $order ): void {
