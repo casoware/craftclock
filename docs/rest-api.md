@@ -72,11 +72,11 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 ```
 
 - Send only what changes. Values you leave out stay as they are.
-- You can send back a value you read. `state` and `warning` are ignored on write.
+- `state` and `warning` are ignored on write, so you can send back a value you read.
 - Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
 - An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
 - Changing away from `buckets` keeps `manage_stock` on and keeps both counts.
-- `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request. While stock management is off for the whole store, WooCommerce gives `false` for every item. Sending that back is accepted and changes nothing.
+- `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request.
 - On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
 - Counts are absolute values. A sale between your read and your write is overwritten, so write when something happens (units built, a stock count), right after a fresh read, and not on a timer.
 
@@ -90,8 +90,8 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 - `casoware_craftclock` that is not an object, or a key in it that does not exist;
 - an `availability` other than the four values;
 - a `made_to_order_quantity` that is negative, a fraction or `null`;
-- `buckets`, or a quantity above 0, on a variable product itself. Set them on its variations. Grouped and external products cannot have them either. A value from before the product had this type is still read, and accepted when you send it back;
-- `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`, while the store manages stock;
+- `buckets`, or a quantity above 0, on a variable product itself. Set them on its variations;
+- `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;
 - any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `state` follows the tag, because [only that is used](availability.md#with-an-older-woocommerce).
 
 A single request answers with HTTP 400. A batch answers with HTTP 200 even when items fail, so check every item for an `error` object:

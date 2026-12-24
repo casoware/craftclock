@@ -80,8 +80,6 @@ When something in the cart could ship sooner in an order of its own, the made-to
 
 If stock changes before the shopper places the order, and more of it would now be made than the shopper saw, checkout stops with "Availability has changed", names the items and asks to place the order again.
 
-What counts is what that checkout page showed, also when the shopper has the store open in several tabs or on two devices. Wallet buttons and other apps that order without the checkout page are not stopped. The order then says what is true at that moment.
-
 While more can be made, WooCommerce's "left in stock" badge is not shown for the item.
 
 ## Edit the numbers
