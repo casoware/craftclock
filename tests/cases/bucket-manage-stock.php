@@ -156,7 +156,7 @@ foreach ( array( 'simple' => bucket_product( ... ), 'variation' => $variation_of
 	reload_order( $late )->payment_complete(); // The gateway says so anyway.
 	check( "$kind, broken: paid units are counted", array( 0, 2 ), buckets( $item ) );
 	$item = $break( $item );
-	Stock::repair();
+	repair_all();
 	check( "$kind, repaired: no units are invented", array( true, 0, 2, 'no', 'instock' ), $props( reload_product( $item ) ) );
 	check( "$kind, repaired: limited", array( 201, 400 ), array( $status( $item, 2 ), $status( $item, 3 ) ) );
 }

@@ -207,7 +207,7 @@ Quick edit, bulk edit, the bulk actions for variations, the product import and a
 - **Tell them now** tells them. If the item is sold out again by then, or nobody is waiting any more, nobody is told.
 - **Not now** keeps them on the list, and you are asked again with the next units.
 
-The notice waits until you answer. It belongs to the user who saved the item, and other users do not see it. It appears on the admin pages of WordPress and the products list, but not on **WooCommerce > Home** and in **Analytics**, which hide notices. When a scheduled product goes live, its author is asked. If the author may not edit it, everyone who can edit products is asked. They are also asked when CraftClock is turned on again and that makes items available.
+The notice waits until you answer. It belongs to the user who saved the item, and other users do not see it. It appears on the admin pages of WordPress and the products list, but not on **WooCommerce > Home** and in **Analytics**, which hide notices. When a scheduled product goes live, its author is asked. If the author may not edit it, everyone who can edit products is asked. They are also asked when CraftClock is turned on again and that makes items available. This happens a few items at a time with the next page views, and an item is not sold until its turn. If several variations in a question have the same name, their ID is added.
 
 If somebody bought the item while you had the page open, WooCommerce may refuse your new quantity. Nobody is told then, even after **Save and tell them**. A message above the product says so. Check the quantity and save again.
 

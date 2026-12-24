@@ -42,8 +42,8 @@ final class Waiting_Customers {
 	/** @var array<int, true> Items whose customers were told in this request. */
 	private static array $told = array();
 
-	/** User who gets the questions of a repair, null outside a repair. */
-	private static ?int $repair_user = null;
+	/** Whether an item is being repaired. */
+	private static bool $is_repair = false;
 
 	/** Whether a background job is running, and what is known about the REST request. */
 	private static bool $is_job         = false;
@@ -108,7 +108,7 @@ final class Waiting_Customers {
 	public static function may_tell( $may, $product_id ) {
 		$product_id = (int) $product_id;
 		$has_to_ask = self::has_to_ask(); // Reads the form, too.
-		if ( isset( self::$answers[ $product_id ] ) ) {
+		if ( isset( self::$answers[ $product_id ] ) && ! self::$is_repair ) {
 			return self::$answers[ $product_id ] && self::read_offer( $product_id )['for_sale'];
 		}
 		if ( $has_to_ask && ! array_key_exists( $product_id, self::$before ) ) {
@@ -149,18 +149,30 @@ final class Waiting_Customers {
 	}
 
 	/**
-	 * Save items that this plugin repairs. Nobody is told without being asked for, also when no merchant is there.
+	 * Save an item that this plugin repairs. Nobody is told, and everybody who may edit the item is asked: it is chance
+	 * whose request repairs it.
+	 *
+	 * @param int      $id     Product or variation.
+	 * @param bool     $again  Whether a request before this one did not finish. The item can be available since then.
+	 * @param callable $repair Saves the item.
 	 */
-	public static function hold_back( callable $repair ): void {
-		$user              = self::has_to_ask() ? get_current_user_id() : 0;
-		self::$repair_user = $user;
+	public static function repair( int $id, bool $again, callable $repair ): void {
+		$before          = self::$before;
+		self::$before    = array();
+		self::$is_repair = true;
 		try {
+			if ( $again ) {
+				foreach ( array_filter( array( $id, (int) wp_get_post_parent_id( $id ) ) ) as $one ) {
+					self::$before[ $one ] = self::nothing();
+				}
+			}
 			$repair();
-			self::settle();
 		} finally {
-			self::$repair_user = null;
-			if ( ! $user ) {
-				self::$before = array(); // Whatever else this request changes is not a repair.
+			try {
+				self::settle(); // Also after an error, which can come when the item is available already.
+			} finally {
+				self::$is_repair = false;
+				self::$before    = $before; // Whatever else this request changes is not a repair.
 			}
 		}
 	}
@@ -175,7 +187,7 @@ final class Waiting_Customers {
 		if ( ! has_filter( 'cwcc_waiting_customers' ) ) {
 			return false;
 		}
-		if ( null !== self::$repair_user ) {
+		if ( self::$is_repair ) {
 			return true;
 		}
 		if ( self::$is_job || wp_doing_cron() || ! did_action( 'set_current_user' ) || ! current_user_can( 'edit_products' ) ) {
@@ -278,6 +290,22 @@ final class Waiting_Customers {
 		);
 	}
 
+	/**
+	 * Add the ID to names that several items have, such as variations for any value of every attribute.
+	 *
+	 * @param array<int, array> $items Offers by product ID.
+	 * @return array<int, array>
+	 */
+	private static function tell_apart( array $items ): array {
+		$times = array_count_values( array_column( $items, 'name' ) );
+		foreach ( $items as $id => $item ) {
+			if ( $times[ $item['name'] ] > 1 ) {
+				$items[ $id ]['name'] .= " (#$id)";
+			}
+		}
+		return $items;
+	}
+
 	private static function nothing(): array {
 		return array(
 			'listed'        => false,
@@ -307,17 +335,21 @@ final class Waiting_Customers {
 	 */
 	public static function settle(): void {
 		foreach ( array_filter( self::$before ) as $id => $before ) {
-			$offer = self::read_offer( $id );
+			$offer   = self::read_offer( $id );
 			$is_more = ! $before['for_sale'] || $offer['ready'] > $before['ready'] || $offer['made_to_order'] > $before['made_to_order'] || ( $before['backorder'] && ! $offer['backorder'] );
 			if ( ! $offer['for_sale'] || ! $is_more ) {
 				continue; // Also with a yes: the variation panels were saved and told in a request of their own.
 			}
-			if ( ! empty( self::$answers[ $id ] ) ) {
+			if ( self::$is_repair ) {
+				if ( self::count( $id ) ) {
+					self::ask_later( $id, 0 );
+				}
+			} elseif ( ! empty( self::$answers[ $id ] ) ) {
 				self::tell( $id );
 			} elseif ( isset( self::$answers[ $id ] ) ) {
 				delete_post_meta( $id, self::QUESTION_META );
 			} elseif ( self::count( $id ) ) {
-				self::ask_later( $id, self::$repair_user ?? get_current_user_id() );
+				self::ask_later( $id, get_current_user_id() );
 			}
 		}
 	}
@@ -332,20 +364,24 @@ final class Waiting_Customers {
 	}
 
 	/**
-	 * A scheduled product goes live, usually without a merchant. Its author is asked.
+	 * A scheduled product goes live, and nobody saves it: its author is asked. A merchant who saves it is asked by
+	 * settle(). A request with an API key that has no answer tells nobody and asks nobody, as with all it changes.
 	 *
 	 * @param string   $status New status.
 	 * @param string   $former Former status.
 	 * @param \WP_Post $post   Post.
 	 */
 	public static function ask_after_schedule( $status, $former, $post ): void {
-		if ( 'publish' !== $status || 'future' !== $former || 'product' !== $post->post_type || ! has_filter( 'cwcc_waiting_customers' ) || self::has_to_ask() ) {
+		if ( 'publish' !== $status || 'future' !== $former || 'product' !== $post->post_type || ! has_filter( 'cwcc_waiting_customers' ) ) {
+			return;
+		}
+		if ( self::$has_api_key || ( self::has_to_ask() && array_key_exists( $post->ID, self::$before ) ) ) {
 			return;
 		}
 		$product = wc_get_product( $post->ID );
 		$ids     = $product && $product->is_type( 'variable' ) ? $product->get_children() : array();
 		foreach ( array( $post->ID, ...$ids ) as $id ) {
-			if ( self::count( $id ) && self::read_offer( $id )['for_sale'] ) {
+			if ( false !== ( self::$answers[ $id ] ?? null ) && self::count( $id ) && self::read_offer( $id )['for_sale'] ) {
 				self::ask_later( $id, user_can( (int) $post->post_author, 'edit_post', $id ) ? (int) $post->post_author : 0 );
 			}
 		}
@@ -362,10 +398,11 @@ final class Waiting_Customers {
 		$names = array();
 		foreach ( self::$named as $id ) {
 			if ( ! isset( self::$told[ $id ] ) && self::count( $id ) ) {
-				$names[] = self::read_offer( $id )['name'];
+				$names[ $id ] = self::read_offer( $id );
 			}
 		}
 		self::$named = array();
+		$names       = array_column( self::tell_apart( $names ), 'name' );
 		if ( $names ) {
 			/* translators: %s: products or variations */
 			\WC_Admin_Meta_Boxes::add_error( esc_html( sprintf( __( 'The save was not complete, so nobody was told about: %s. The customers keep waiting. Check the quantities and save again.', 'casoware-craftclock' ), implode( '; ', $names ) ) ) );
@@ -496,7 +533,7 @@ final class Waiting_Customers {
 				);
 			}
 		}
-		return $items;
+		return self::tell_apart( $items );
 	}
 
 	/**
@@ -563,7 +600,7 @@ final class Waiting_Customers {
 				break;
 			}
 		}
-		return $questions;
+		return self::tell_apart( $questions );
 	}
 
 	/**

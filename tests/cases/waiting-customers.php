@@ -303,6 +303,34 @@ foreach ( array( 'its author' => array( 1, '1' ), 'everybody, if the author may 
 	$click( array( $product->get_id() => 'no' ) );
 }
 
+// With an API key: the answer counts, and without one nobody is asked, as with other changes.
+$key  = api_key( 'administrator' );
+$soon = static function () use ( $sold_out, $merchant, $nonce ): WC_Product {
+	$product = $sold_out();
+	$merchant->post( "/wp-json/wc/v3/products/{$product->get_id()}?_wpnonce=" . $nonce( 'wp_rest' ), array( 'status' => 'future', 'date_created' => '2030-01-01T00:00:00', 'stock_quantity' => 4 ) );
+	told();
+	return $product;
+};
+foreach ( array( 'no answer' => array( null, 0, false ), 'false' => array( false, 0, false ), 'true' => array( true, 1, false ) ) as $which => list( $value, $mails, $is_asked ) ) {
+	$product = $soon();
+	rest_api( $key, 'PUT', "products/{$product->get_id()}", array( 'status' => 'publish', 'date_created' => '2026-01-01T00:00:00' ) + ( null === $value ? array() : array( 'casoware_craftclock' => array( 'tell_waiting_customers' => $value ) ) ) );
+	wp_cache_flush();
+	check( "published with an API key, $which", array( 'publish', $mails, $is_asked ), array( get_post_status( $product->get_id() ), count( told() ), (bool) get_post_meta( $product->get_id(), '_cwcc_waiting_question' ) ) );
+}
+$product = $soon();
+rest_api( "admin:$app", 'PUT', "products/{$product->get_id()}", array( 'status' => 'publish', 'date_created' => '2026-01-01T00:00:00', 'casoware_craftclock' => array( 'tell_waiting_customers' => false ) ) );
+check( 'published with a phone app, false', array( array(), array() ), array( told(), $asked()[0] ) );
+
+// By other code, while a merchant opens a page.
+$product = $soon();
+$file    = WPMU_PLUGIN_DIR . '/craftclock-publish-' . wp_rand() . '.php';
+file_put_contents( $file, "<?php\nadd_action( 'admin_init', function () { if ( 'future' === get_post_status( {$product->get_id()} ) ) { wp_publish_post( {$product->get_id()} ); } } );" );
+$merchant->get( '/wp-admin/index.php' );
+unlink( $file );
+wp_cache_flush();
+check( 'published by other code on a page of a merchant: asked', array( 'publish', array(), array( $product->get_id() ) ), array( get_post_status( $product->get_id() ), told(), $asked()[0] ) );
+$click( array( $product->get_id() => 'no' ) );
+
 /* ---- Names tell variations apart ---- */
 $attributes = array();
 foreach ( array( 'Length', 'Color', 'Plug' ) as $one ) {
@@ -314,7 +342,7 @@ foreach ( array( 'Length', 'Color', 'Plug' ) as $one ) {
 }
 $cable = save_product( new WC_Product_Variable(), array( 'name' => 'Cable', 'attributes' => $attributes ) );
 $plugs = array();
-foreach ( array( array( 'A', 'A', 'B' ), array( 'A', 'B', '' ) ) as $values ) {
+foreach ( array( array( 'A', 'A', 'B' ), array( 'A', 'B', '' ), array( '', '', '' ), array( '', '', '' ) ) as $values ) {
 	$one = new WC_Product_Variation();
 	$one->set_parent_id( $cable->get_id() );
 	$one->set_attributes( array_combine( array( 'length', 'color', 'plug' ), $values ) );
@@ -325,7 +353,8 @@ $editor = $merchant->get( "/wp-admin/post.php?post={$cable->get_id()}&action=edi
 $rest   = "/wp-json/wc/v3/products/{$cable->get_id()}/variations/batch?_wpnonce=" . $nonce( 'wp_rest' );
 $merchant->post( $rest, array( 'update' => array_map( static fn( $one ) => array( 'id' => $one->get_id(), 'stock_quantity' => 1 ), $plugs ) ) );
 $text = $asked()[1];
-foreach ( array( 'Cable - A, A, B', 'Cable - A, B, Any Plug' ) as $label ) {
+$any  = 'Cable - Any Length, Any Color, Any Plug';
+foreach ( array( 'Cable - A, A, B', 'Cable - A, B, Any Plug', "$any (#{$plugs[2]->get_id()})", "$any (#{$plugs[3]->get_id()})" ) as $label ) {
 	check( "name: $label", array( true, true ), array( str_contains( $editor, "\"name\":\"$label\"" ), str_contains( $text, "wait for $label (" ) ) );
 }
 $click( array( 'all' => 'no' ), implode( ',', $asked()[0] ) );
@@ -378,7 +407,7 @@ if ( supports_modes() ) {
 	update_post_meta( $product->get_id(), '_stock_status', 'outofstock' );
 	wc_update_product_lookup_tables_column( 'stock_status' );
 	wp_cache_flush();
-	Stock::repair();
+	repair_all();
 	check( 'repair: made available, nobody told', array( 'instock', array() ), array( reload_product( $product )->get_stock_status(), told() ) );
 	check( 'repair: both are asked', array( true, true ), array( in_array( $product->get_id(), $asked()[0], true ), in_array( $product->get_id(), $asked( $other )[0], true ) ) );
 	check( 'repair: made to order', true, str_contains( $asked()[1], 'made to order now' ) );

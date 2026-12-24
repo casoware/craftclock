@@ -64,7 +64,7 @@ $page = visible_text( ( new Shopper() )->get( get_permalink( $stored( 'made_to_o
 check( 'no text on the product page', false, str_contains( $page, '2-3 Weeks' ) );
 check( 'nothing to repair', 'outofstock', ( static function () use ( $stored ): string {
 	$item = $stored( 'buckets', array( 'manage_stock' => true, 'stock_quantity' => 0 ), 5 );
-	Stock::repair();
+	repair_all();
 	return reload_product( $item )->get_stock_status();
 } )() );
 

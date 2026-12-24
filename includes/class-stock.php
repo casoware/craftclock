@@ -20,8 +20,15 @@ final class Stock {
 	/** The first WooCommerce version with everything this class needs to keep items from being oversold. */
 	const MINIMUM_WOOCOMMERCE = '11.3.1';
 
-	/** Whether WooCommerce was new enough in the last request: yes or no. */
+	/** Whether items were repaired: yes, no after a request with a WooCommerce that is too old, empty after an activation. */
 	private const SUPPORTED_OPTION = 'cwcc_supported';
+
+	/** The repair while it is under way: the item it is at, and how often that was tried. Not tried means that it is done. */
+	private const REPAIR_OPTION = 'cwcc_repair';
+
+	/** Seconds that one request spends on the repair, and how often it tries an item. */
+	private const REPAIR_SECONDS = 0.5;
+	private const REPAIR_TRIES   = 3;
 
 	/** Order that WooCommerce is placing a stock hold for. */
 	private static int $holding_order_id = 0;
@@ -337,8 +344,9 @@ final class Stock {
 	 *
 	 * @param array<int|string> $product_ids Product IDs, or other names to lock.
 	 * @param callable          $callback    Callback.
+	 * @param bool              $or_skip     Whether to do nothing instead of waiting for somebody else.
 	 */
-	public static function locked( array $product_ids, callable $callback ): mixed {
+	public static function locked( array $product_ids, callable $callback, bool $or_skip = false ): mixed {
 		global $wpdb;
 
 		// Always in the same order, so that two orders with the same items cannot wait for each other.
@@ -347,7 +355,10 @@ final class Stock {
 		try {
 			foreach ( $names as $name ) {
 				// Without the lock the changes are still atomic, so go on after 10 seconds rather than lose an order.
-				$wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 10 )', $name ) );
+				$has_lock = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, $or_skip ? 0 : 10 ) );
+				if ( $or_skip && '0' === $has_lock ) {
+					return null;
+				}
 			}
 			return $callback();
 		} finally {
@@ -511,9 +522,9 @@ final class Stock {
 	}
 
 	/**
-	 * Stock management can still be off, for the whole store or for an item that was changed while the plugin was off.
-	 * Nothing would limit what is sold then, so sell nothing. And with a WooCommerce that is too old, an item can still
-	 * be marked as in stock because units can be made.
+	 * Stock management can still be off, for the whole store or for an item that was changed while the plugin was off,
+	 * and backorders can still be on. Nothing would limit what is sold then, so sell nothing until that is repaired. And
+	 * with a WooCommerce that is too old, an item can still be marked as in stock because units can be made.
 	 *
 	 * @param bool        $in_stock Whether the item is in stock.
 	 * @param \WC_Product $product  Product.
@@ -523,61 +534,113 @@ final class Stock {
 		if ( $in_stock && ! self::is_supported() ) {
 			return 'buckets' !== self::get_own_mode( $product ) || true !== $product->managing_stock() || $product->backorders_allowed() || $product->get_stock_quantity() > 0;
 		}
-		return $in_stock && ! self::is_uncounted( $product );
+		return $in_stock && ! self::is_uncounted( $product ) && ( 'no' === $product->get_backorders( 'edit' ) || ! self::has_bucket_mode( $product ) );
 	}
 
 	/**
-	 * Activation: repair with the next request. In this one, plugins that work with this one may not be connected yet.
+	 * Activation: repair with the next requests. In this one, plugins that work with this one may not be connected yet.
 	 */
 	public static function repair_later(): void {
+		delete_option( self::REPAIR_OPTION );
 		update_option( self::SUPPORTED_OPTION, '', true );
 	}
 
 	/**
-	 * Repair once after an activation, and after WooCommerce was too old. It can go back and forth between two versions,
-	 * and its own version number and update hook only follow the first time.
+	 * Repair after an activation, and after WooCommerce was too old. It can go back and forth between two versions, and
+	 * its own version number and update hook only follow the first time. Every request does a part, one request at a time.
 	 */
 	public static function repair_when_supported(): void {
-		$supported = self::is_supported() ? 'yes' : 'no';
-		// Autoloaded. Of several requests at the same time, only the one that changes the row gets true.
-		if ( defined( 'WC_VERSION' ) && get_option( self::SUPPORTED_OPTION ) !== $supported && update_option( self::SUPPORTED_OPTION, $supported, true ) ) {
-			self::repair();
+		if ( ! defined( 'WC_VERSION' ) ) {
+			return;
+		}
+		$is_repaired = get_option( self::SUPPORTED_OPTION ); // Autoloaded.
+		if ( self::is_supported() ) {
+			if ( 'yes' !== $is_repaired ) {
+				self::locked( array( 'repair' ), array( __CLASS__, 'repair_some' ), true );
+			}
+		} elseif ( 'no' !== $is_repaired ) {
+			delete_option( self::REPAIR_OPTION );
+			update_option( self::SUPPORTED_OPTION, 'no', true );
 		}
 	}
 
 	/**
 	 * While the plugin was off or WooCommerce was too old, stock management and backorders of an item could be changed,
 	 * and saved items without ready units were marked as out of stock. Save the items this happened to, and no others.
+	 *
+	 * The request can end at any point. What it was at is written down first, so that the next one tries it again, and
+	 * goes on without it when it fails every time. An item that is still wrong is not sold, see refuse_uncounted().
 	 */
-	public static function repair(): void {
+	public static function repair_some(): void {
 		global $wpdb;
 
-		if ( ! self::is_supported() ) {
+		// Another request can have finished since this one read its options.
+		if ( 'yes' === $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::SUPPORTED_OPTION ) ) ) {
 			return;
 		}
-		$ids = $wpdb->get_col(
+		$end   = microtime( true ) + self::REPAIR_SECONDS;
+		$at    = (array) get_option( self::REPAIR_OPTION ) + array( 'item' => 0, 'tries' => 0 );
+		$limit = 100;
+		$ids   = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT DISTINCT mode.post_id FROM {$wpdb->postmeta} mode
 				LEFT JOIN {$wpdb->postmeta} managed ON managed.post_id = mode.post_id AND managed.meta_key = '_manage_stock'
 				LEFT JOIN {$wpdb->postmeta} quantity ON quantity.post_id = mode.post_id AND quantity.meta_key = %s
 				LEFT JOIN {$wpdb->postmeta} status ON status.post_id = mode.post_id AND status.meta_key = '_stock_status'
 				LEFT JOIN {$wpdb->postmeta} backorders ON backorders.post_id = mode.post_id AND backorders.meta_key = '_backorders'
-				WHERE mode.meta_key = %s AND mode.meta_value = 'buckets'
-				AND ( COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )",
+				WHERE mode.meta_key = %s AND mode.meta_value = 'buckets' AND mode.post_id > %d
+				AND ( COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )
+				ORDER BY mode.post_id LIMIT %d",
 				self::QUANTITY_META,
-				self::MODE_META
+				self::MODE_META,
+				$at['item'],
+				$limit
 			)
 		);
-		Waiting_Customers::hold_back(
-			static function () use ( $ids ): void {
-				foreach ( $ids as $id ) {
-					$product = wc_get_product( $id );
-					if ( $product && self::has_bucket_mode( $product ) ) {
-						$product->save();
-					}
+		if ( $wpdb->last_error ) {
+			return;
+		}
+		$is_last = count( $ids ) < $limit;
+		$ids     = array_map( 'intval', $at['tries'] ? array( $at['item'], ...$ids ) : $ids );
+		foreach ( $ids as $id ) {
+			if ( microtime( true ) > $end ) {
+				$is_last = false;
+				break;
+			}
+			$tries = $id === $at['item'] ? $at['tries'] : 0;
+			$at    = array(
+				'item'  => $id,
+				'tries' => $tries + 1,
+			);
+			update_option( self::REPAIR_OPTION, $at, false );
+			if ( self::REPAIR_TRIES === $tries ) {
+				wc_get_logger()->error( "Item $id: gave up the repair after $tries tries. Check the item and save it.", array( 'source' => 'casoware-craftclock' ) );
+			}
+			if ( $tries <= self::REPAIR_TRIES ) {
+				try {
+					// After the last try only ask: a try that failed can have made the item available.
+					Waiting_Customers::repair( $id, $tries > 0, $tries < self::REPAIR_TRIES ? static fn() => self::repair_item( $id ) : '__return_null' );
+				} catch ( \Throwable $error ) {
+					wc_get_logger()->error( "Item $id could not be repaired: " . $error->getMessage(), array( 'source' => 'casoware-craftclock' ) );
+					return;
 				}
 			}
-		);
+			$at['tries'] = 0;
+		}
+		if ( $is_last ) {
+			update_option( self::SUPPORTED_OPTION, 'yes', true );
+			delete_option( self::REPAIR_OPTION );
+		} else {
+			update_option( self::REPAIR_OPTION, $at, false );
+		}
+	}
+
+	private static function repair_item( int $id ): void {
+		$product = wc_get_product( $id );
+		if ( $product && self::has_bucket_mode( $product ) ) {
+			$product->save();
+			\WC_Post_Data::do_deferred_product_sync(); // The product of a variation, too, rather than at the end of the request.
+		}
 	}
 
 	/**

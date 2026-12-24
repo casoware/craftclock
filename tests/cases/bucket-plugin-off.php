@@ -5,8 +5,6 @@
 
 defined( 'ABSPATH' ) || exit;
 
-use Casoware\CraftClock\Stock;
-
 $line  = static fn( WC_Order $order ): WC_Order_Item_Product => current( reload_order( $order )->get_items() );
 /** An order for 2 ready and 3 made-to-order units; nothing is left. */
 $place = static function (): array {
@@ -82,13 +80,23 @@ set_buckets( $variation, 0, 2 );
 $backorders = bucket_product( 0, 0 );
 $ids        = array( ...array_map( static fn( $product ) => $product->get_id(), array_values( $both ) ), $variation->get_id() );
 $break      = static fn() => without_plugin( 'foreach ( ' . wp_json_encode( $ids ) . ' as $id ) { $p = wc_get_product( $id ); $p->set_name( "Saved while off" ); $p->set_backorders( "no" ); $p->save(); } $p = wc_get_product( ' . $backorders->get_id() . ' ); $p->set_backorders( "yes" ); $p->save();' );
+/** Visitors until everything is repaired. */
+$visit      = static function (): void {
+	for ( $i = 0; $i < 10; $i++ ) {
+		( new Shopper() )->get( '/' );
+		wp_cache_flush();
+		if ( 'yes' === get_option( 'cwcc_supported' ) ) {
+			return;
+		}
+	}
+};
 $break();
 check( 'off: out of stock', array( 'outofstock', 'outofstock', 'outofstock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
 $saved = array();
 add_action( 'woocommerce_update_product', $count = static function ( $id ) use ( &$saved ): void { $saved[] = $id; } );
 add_action( 'woocommerce_update_product_variation', $count );
 wp_cache_flush();
-Stock::repair();
+repair_all();
 sort( $saved );
 $want = array( $both['made']->get_id(), $variation->get_id(), $backorders->get_id() );
 sort( $want );
@@ -97,25 +105,23 @@ WC_Post_Data::do_deferred_product_sync();
 check( 'status again', array( 'instock', 'outofstock', 'instock', 'outofstock', 'instock', 'instock' ), array( ...array_values( array_map( $status, $both ) ), $status( $variation ), $status( $parent ) ) );
 check( 'backorders off again', array( 'no', 'outofstock' ), array( reload_product( $backorders )->get_backorders(), $status( $backorders ) ) );
 $saved = array();
-Stock::repair();
+repair_all();
 check( 'nothing left to repair', array(), $saved );
 
 // The same through a real deactivation and activation.
 $break();
 WP_CLI::runcommand( 'plugin deactivate casoware-craftclock --quiet' );
 WP_CLI::runcommand( 'plugin activate casoware-craftclock --quiet' );
-( new Shopper() )->get( '/' );
-wp_cache_flush();
-check( 'the first request after activation does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
+$visit();
+check( 'the first requests after activation do it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
 
 // And when WooCommerce is new enough again after it was too old. Its own version number does not tell: it stays at the
 // newest version that ever ran.
 $break();
-( new Shopper() )->get( '/' );
+$visit();
 check( 'nothing changed: nothing repaired', 'outofstock', $status( $both['made'] ) );
 update_option( 'cwcc_supported', 'no' );
-( new Shopper() )->get( '/' );
-wp_cache_flush();
+$visit();
 check( 'supported again', array( 'yes', 'instock', 'instock', 'instock' ), array( get_option( 'cwcc_supported' ), $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
 check( 'loaded with every page', 'yes', wp_load_alloptions()['cwcc_supported'] ?? null );
 check( 'products keep their type', array( 'simple', 'variation', 'variable' ), array( reload_product( $both['made'] )->get_type(), reload_product( $variation )->get_type(), reload_product( $parent )->get_type() ) );

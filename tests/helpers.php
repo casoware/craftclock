@@ -208,6 +208,14 @@ function without_plugin( string $php ): string {
 	);
 }
 
+/** All parts of the repair after an activation, in this process. */
+function repair_all(): void {
+	Casoware\CraftClock\Stock::repair_later();
+	do {
+		Casoware\CraftClock\Stock::repair_when_supported();
+	} while ( ! in_array( get_option( 'cwcc_supported' ), array( 'yes', 'no' ), true ) );
+}
+
 /** Let a number of customers wait for an item. The plugin in mu-plugin.php keeps them, for the rest of the case. */
 function set_waiting( WC_Product $product, int $count ): void {
 	update_option( 'cwcc_test_integration', 'yes' );
