@@ -9,6 +9,7 @@ cd "$(dirname "$0")"
 
 export CRAFTCLOCK_TEST_NAME="${CRAFTCLOCK_TEST_NAME:-craftclock-test}"
 plugin=wp-content/plugins/casoware-craftclock
+release_1_0_0=85bbbb248b044d096d548c02e7e23883498dfc84
 
 dc() { docker compose --project-name "$CRAFTCLOCK_TEST_NAME" "$@"; }
 in_cli() { dc exec -T cli "$@" </dev/null; }
@@ -20,6 +21,10 @@ up() {
 	# Docker creates the parents of the plugin mount as root.
 	dc exec -T --user root cli chown 33:33 wp-content wp-content/plugins </dev/null
 	in_cli bash "$plugin/tests/setup.sh"
+
+	# For the case that compares a store without the newer settings with release 1.0.0. CI has only the latest commit.
+	git cat-file -e "$release_1_0_0" 2>/dev/null || git fetch --quiet --depth=1 origin "$release_1_0_0"
+	git -C .. archive --prefix=craftclock-1.0.0/ "$release_1_0_0" casoware-craftclock.php includes assets | dc exec -T cli tar -x -C wp-content/plugins
 }
 
 run_cases() {

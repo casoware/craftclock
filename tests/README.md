@@ -33,6 +33,8 @@ check( 'one is left', 1, reload_product( $product )->get_stock_quantity() );
 
 Cases named `bucket-*`, `admin-*` and `rest-*` need the WooCommerce version that availability per item needs. With an older one they are skipped, and `old-woocommerce*` cases run instead: `WC_VERSION=11.2.3 tests/run.sh`.
 
+`tag-same-as-1.0.0` compares a store that only uses the tag with release 1.0.0, which `run.sh` takes from the Git history.
+
 Each case starts with the baseline plugin settings (lead time `2-3 Weeks`) and no captured mail. The database is shared by all cases and kept between re-runs, so create the products a case changes. After an HTTP request, read objects with `reload_product()` or `reload_order()`.
 
 A run also fails when `debug.log` holds a PHP error from the plugin or the tests.
