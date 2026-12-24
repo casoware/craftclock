@@ -1,171 +1,275 @@
-/* Product editor: the Availability tab and the availability fields in the variation panels. */
+/* Product editor: availability beside WooCommerce's stock fields, and the table for many variations. */
 (function ($) {
 	'use strict';
 
 	$(function () {
-		var $panel = $('#cwcc_availability_data');
-		if (!$panel.length) {
+		var $product = $('#cwcc-product-fields');
+		if (!$product.length) {
 			return;
 		}
 
 		var $editor = $('#woocommerce-product-data');
-		var $changes = $('#cwcc-availability-changes').val('');
-		var $simple = $panel.find('[data-cwcc-type="simple"]');
-		var $variable = $panel.find('[data-cwcc-type="variable"]');
-		var states = $panel.data('states');
-		var stockManagement = 1 === $panel.data('stock-management');
-		var noStock = Number($panel.data('no-stock'));
-		var tagged = 1 === $panel.data('tagged');
-		var stale = true; // The variations table has to be loaded, again, before it is shown.
-		var request = null;
-		var lastSelected = null;
+		var context = $product.data('context');
+		var texts = context.texts;
+
+		/* ---- What shoppers see ---- */
+
+		var $productMode = $('#cwcc_product_availability');
 
 		function isVariable() {
 			return 0 === String($('#product-type').val()).indexOf('variable');
 		}
 
-		function was($row, field) {
-			return String($row.attr('data-' + field));
+		function productHasStock() {
+			return Number($('#_stock').val()) > context.noStock || allowsBackorders();
+		}
+
+		function allowsBackorders() {
+			var $field = $('[name="_backorders"]');
+			return 'no' !== ($field.is('select') ? $field.val() : $field.filter(':checked').val());
+		}
+
+		/**
+		 * item: mode, isVariation, stock, quantity, and available (for sale by WooCommerce's stock alone).
+		 * Returns the state and the text for it.
+		 */
+		function describe(item) {
+			var mode = item.mode;
+			var stock = Number(item.stock);
+			var state;
+
+			if ('follow' === mode && item.isVariation) {
+				mode = $productMode.val();
+			}
+			if ('follow' === mode) {
+				mode = context.tagged ? 'made_to_order' : 'ready';
+			}
+
+			if ('buckets' === mode) {
+				if (!context.stockManagement) {
+					return { state: 'out_of_stock', text: texts.needs_stock };
+				}
+				if (stock > 0 && Number(item.quantity) > 0) {
+					return {
+						state: 'ready_to_ship',
+						text: (1 === stock ? texts.then_one : texts.then)
+							.replace('%1$s', texts.ready_to_ship)
+							.replace('%2$s', stock)
+							.replace('%3$s', texts.made_to_order)
+					};
+				}
+				state = stock > 0 ? 'ready_to_ship' : Number(item.quantity) > 0 ? 'made_to_order' : 'out_of_stock';
+			} else if (!item.available) {
+				state = 'out_of_stock';
+			} else {
+				state = 'made_to_order' === mode ? 'made_to_order' : 'ready_to_ship';
+			}
+			return { state: state, text: texts[state] };
+		}
+
+		function show($summary, item) {
+			var result = describe(item);
+			$summary.attr('class', 'cwcc-summary cwcc-state-' + result.state).text(result.text);
+		}
+
+		/* The stock quantity is the first of two counts, so its label says which one. */
+		function labelStock($field, buckets) {
+			var $label = $field.find('label').first();
+			if (undefined === $label.data('cwcc-label')) {
+				$label.data('cwcc-label', $label.text());
+			}
+			$label.toggleClass('cwcc-stock-label', buckets).text(buckets ? context.stockLabel : $label.data('cwcc-label'));
+		}
+
+		/* ---- Inventory tab ---- */
+
+		var $manageStock = $('#_manage_stock');
+		var $stockField = $('._stock_field');
+		var $quantityField = $product.find('.cwcc-quantity-field');
+		var $summaryLine = $product.find('.cwcc-summary-line');
+		var $modeField = $productMode.closest('.form-field');
+		var bucketsBeforeVariable = false;
+
+		$('._manage_stock_field').after($modeField);
+		$stockField.after($quantityField);
+		$modeField.after($product.find('.cwcc-product-stock-warning'));
+
+		function refreshProduct() {
+			var variable = isVariable();
+			var buckets;
+
+			// The counts of a variable product belong to its variations.
+			$productMode.find('option[value="buckets"]').prop({ hidden: variable, disabled: variable });
+			if (variable && 'buckets' === $productMode.val()) {
+				bucketsBeforeVariable = true;
+				$productMode.val('follow');
+			} else if (!variable && bucketsBeforeVariable) {
+				bucketsBeforeVariable = false;
+				$productMode.val('buckets');
+			}
+			buckets = 'buckets' === $productMode.val();
+
+			// Both counts need managed stock without backorders. The server sets both, too.
+			if (buckets && $manageStock.length && !$manageStock.is(':checked')) {
+				$('#_stock').val($('[name="_original_stock"]').val());
+				$manageStock.prop('checked', true).trigger('change');
+			}
+			$manageStock.prop('disabled', buckets);
+			$('[name="_backorders"]').prop('disabled', buckets);
+			$('._backorders_field').toggleClass('cwcc-off', buckets);
+
+			labelStock($stockField, buckets);
+			$quantityField.toggleClass('cwcc-off', !buckets);
+			$summaryLine.insertAfter(buckets && $stockField.length ? $quantityField : $modeField);
+			show($summaryLine.find('.cwcc-summary'), {
+				mode: $productMode.val(),
+				stock: $('#_stock').val(),
+				quantity: $quantityField.find('input').val(),
+				available: $manageStock.is(':checked') ? productHasStock() : 'outofstock' !== $('[name="_stock_status"]').filter('select, :checked').val()
+			});
+
+			$('.cwcc-product-stock-warning').toggleClass('cwcc-off', !(variable && $manageStock.is(':checked') && !productHasStock()));
+		}
+
+		/* ---- Variation panels ---- */
+
+		function refreshVariation($variation, changed) {
+			var $mode = $variation.find('.cwcc-variation-mode');
+			var $manage = $variation.find('.variable_manage_stock');
+			var $stock = $variation.find('[name^="variable_stock["]');
+			var $stockField = $stock.closest('.form-field');
+			var $quantityField = $variation.find('.cwcc-quantity-field');
+			var $summaryLine = $variation.find('.cwcc-summary-line');
+			var $backorders = $variation.find('[name^="variable_backorders"]');
+			var buckets = 'buckets' === $mode.val();
+			var available;
+
+			if (!$mode.length) {
+				return;
+			}
+
+			if (changed && buckets && !$manage.is(':checked')) {
+				$manage.prop('checked', true).trigger('change');
+			}
+			if (buckets) {
+				$backorders.val('no');
+			}
+			$manage.prop('disabled', buckets && $manage.is(':checked'));
+			$backorders.prop('disabled', buckets).closest('.form-field').toggleClass('cwcc-off', buckets);
+
+			// Next to the stock quantity, where the backorders field was.
+			if ($stockField.length && !$stockField.next().is($quantityField)) {
+				$stockField.after($quantityField);
+			}
+			labelStock($stockField, buckets);
+			$quantityField.toggleClass('cwcc-off', !buckets);
+			$summaryLine.insertAfter(buckets && $manage.is(':checked') ? $quantityField : $mode.closest('.form-field'));
+
+			if ($manage.is(':checked')) {
+				available = Number($stock.val()) > context.noStock || 'no' !== $backorders.val();
+			} else if ($manageStock.is(':checked')) {
+				available = productHasStock();
+			} else {
+				available = 'outofstock' !== $variation.find('[name^="variable_stock_status"]').val();
+			}
+			show($summaryLine.find('.cwcc-summary'), {
+				mode: $mode.val(),
+				isVariation: true,
+				stock: $stock.val(),
+				quantity: $quantityField.find('input').val(),
+				available: available
+			});
+		}
+
+		function refreshVariations() {
+			$('#variable_product_options').find('.woocommerce_variation').each(function () {
+				refreshVariation($(this), false);
+			});
+		}
+
+		$editor.on('change', '.cwcc-variation-mode', function () {
+			refreshVariation($(this).closest('.woocommerce_variation'), true);
+		});
+		$editor.on('change input', '.woocommerce_variation :input', function () {
+			refreshVariation($(this).closest('.woocommerce_variation'), false);
+		});
+		$editor.on('woocommerce_variations_loaded woocommerce_variations_added', refreshVariations);
+
+		/* ---- Table for many variations ---- */
+
+		var $panel = $('#cwcc_bulk_availability');
+		var $table = $panel.find('.cwcc-table');
+		var $changes = $('#cwcc-availability-changes').val('');
+		var stale = true; // The table has to be loaded, again, before it is shown.
+		var request = null;
+		var lastSelected = null;
+
+		function was($row, name) {
+			return String($row.attr('data-' + name));
 		}
 
 		function field($row, name) {
 			return $row.find('[data-field="' + name + '"]');
 		}
 
-		/* ---- One row ---- */
-
-		function isManaged($row) {
-			return $row.closest($simple).length ? $('#_manage_stock').is(':checked') : '1' === was($row, 'managed');
-		}
-
-		function stateOf($row) {
-			var mode = field($row, 'availability').val();
-			var stock = Number(field($row, 'stock').val());
-			var productMode = $variable.find('#cwcc-product-mode').val();
-			var available;
-
-			if ('buckets' === mode && stockManagement) {
-				if (stock > 0) {
-					return 'ready_to_ship';
-				}
-				return Number(field($row, 'quantity').val()) > 0 ? 'made_to_order' : 'out_of_stock';
-			}
-
-			available = stockManagement && isManaged($row)
-				? stock > noStock || '1' === was($row, 'backorders')
-				: '1' === was($row, 'in-stock');
-			if (!available) {
-				return 'out_of_stock';
-			}
-
-			if ('buckets' === mode) { // Not counted while stock management is off.
-				mode = Number(field($row, 'quantity').val()) > 0 ? 'made_to_order' : 'ready';
-			}
-			if ('follow' === mode && $row.closest($variable).length) {
-				mode = productMode;
-			}
-			if ('follow' === mode) {
-				mode = tagged ? 'made_to_order' : 'ready';
-			}
-			return 'made_to_order' === mode ? 'made_to_order' : 'ready_to_ship';
-		}
-
 		function changesOf($row) {
-			var row = {};
+			var changes = {};
 			$row.find('[data-field]:enabled').each(function () {
 				var name = $(this).attr('data-field');
-				var value = $(this).val();
-				// The simple product's stock is saved by WooCommerce's own field.
-				if (value !== was($row, name) && !('stock' === name && $row.closest($simple).length)) {
-					row[name] = [was($row, name), value];
+				if ($(this).val() !== was($row, name)) {
+					changes[name] = [was($row, name), $(this).val()];
 				}
 			});
-			return row;
+			return changes;
 		}
 
 		function refreshRow($row) {
 			var buckets = 'buckets' === field($row, 'availability').val();
-			var $stock = field($row, 'stock');
-			var state;
+			var managed = context.stockManagement && (buckets || '1' === was($row, 'managed'));
+			var $stock = field($row, 'stock').prop('disabled', !managed);
 
-			$stock.prop('disabled', !stockManagement || !(buckets || isManaged($row)));
 			field($row, 'quantity').prop('disabled', !buckets);
-			if (buckets && stockManagement && '' === $stock.val()) {
+			if (managed && '' === $stock.val()) {
 				$stock.val('0');
 			}
-
 			$row.find('[data-field]').each(function () {
 				$(this).toggleClass('cwcc-changed', !this.disabled && $(this).val() !== was($row, $(this).attr('data-field')));
 			});
-
-			// Untouched rows keep the state from the server.
-			if ($row.data('touched')) {
-				state = stateOf($row);
-				$row.find('.cwcc-state').attr('class', 'cwcc-state cwcc-state-' + state).text(states[state]);
-			}
-		}
-
-		function touch($rows) {
-			$rows.each(function () {
-				refreshRow($(this).data('touched', true));
+			show($row.find('.cwcc-summary'), {
+				mode: field($row, 'availability').val(),
+				isVariation: true,
+				stock: $stock.val(),
+				quantity: field($row, 'quantity').val(),
+				available: managed ? Number($stock.val()) > context.noStock || '1' === was($row, 'backorders') : '1' === was($row, 'in-stock')
 			});
-			writeChanges();
 		}
 
 		/* Keep the submitted field current: WooCommerce submits the form from code, too. */
 		function writeChanges() {
 			var rows = {};
-			var $mode = $variable.find('#cwcc-product-mode');
-
-			if (isVariable() && $mode.length && $mode.val() !== was($mode, 'was')) {
-				rows[$mode.attr('data-id')] = { availability: [was($mode, 'was'), $mode.val()] };
+			if (isVariable()) {
+				$table.find('.cwcc-row').each(function () {
+					var changes = changesOf($(this));
+					if (!$.isEmptyObject(changes)) {
+						rows[$(this).attr('data-id')] = changes;
+					}
+				});
 			}
-			(isVariable() ? $variable : $simple).find('.cwcc-row').each(function () {
-				var row = changesOf($(this));
-				if (!$.isEmptyObject(row)) {
-					rows[$(this).attr('data-id')] = row;
-				}
-			});
 			$changes.val($.isEmptyObject(rows) ? '' : JSON.stringify(rows));
 		}
 
-		/* ---- Simple product: its stock is the quantity field in the Inventory tab ---- */
-
-		function lockManageStock() {
-			var buckets = !isVariable() && 'buckets' === field($simple, 'availability').val();
-			var $manage = $('#_manage_stock');
-
-			if (buckets && !$manage.is(':checked') && $simple.find('.cwcc-row').data('touched')) {
-				$('#_stock').val(field($simple, 'stock').val());
-				$manage.prop('checked', true).trigger('change');
-			}
-			$manage.prop('disabled', buckets && $manage.is(':checked'));
-			$('[name="_backorders"]').prop('disabled', buckets);
+		function refreshRows($rows) {
+			$rows.each(function () {
+				refreshRow($(this));
+			});
+			writeChanges();
 		}
-
-		$simple.on('change input', '[data-field="stock"]', function () {
-			$('#_stock').val($(this).val());
-		});
-		$('#_stock').on('change input', function () {
-			field($simple, 'stock').val($(this).val());
-			touch($simple.find('.cwcc-row'));
-		});
-		$('#_manage_stock').on('change', function () {
-			if (!isVariable()) {
-				if ($(this).is(':checked')) {
-					field($simple, 'stock').val($('#_stock').val());
-				}
-				refreshRow($simple.find('.cwcc-row'));
-			}
-		});
-
-		/* ---- Variations table ---- */
 
 		function loadTable() {
 			var pending = {};
 
 			stale = false;
-			$variable.find('.cwcc-row').each(function () {
+			$table.find('.cwcc-row').each(function () {
 				pending[$(this).attr('data-id')] = changesOf($(this));
 			});
 			if (request) {
@@ -178,42 +282,28 @@
 				security: $panel.data('nonce'),
 				product_id: $panel.data('product')
 			}).done(function (html) {
-				var $mode = $variable.find('#cwcc-product-mode');
-				var modeWas = $mode.attr('data-was');
-				var mode = $mode.val();
-
-				$variable.html(html);
-				$mode = $variable.find('#cwcc-product-mode');
-				if (modeWas === $mode.attr('data-was')) {
-					$mode.val(mode);
-				}
+				$table.html(html);
 
 				// Put back edits that are not saved, unless the stored value has changed since.
-				$variable.find('.cwcc-row').each(function () {
+				$table.find('.cwcc-row').each(function () {
 					var $row = $(this);
 					$.each(pending[$row.attr('data-id')] || {}, function (name, pair) {
 						if (pair[0] === was($row, name)) {
 							field($row, name).val(pair[1]);
-							$row.data('touched', true);
 						}
 					});
-					refreshRow($row);
 				});
 				lastSelected = null;
-				writeChanges();
-				$(document.body).trigger('init_tooltips');
-			}).fail(function (xhr, status) {
+				refreshRows($table.find('.cwcc-row'));
+			}).fail(function () {
 				stale = true;
-				if ('abort' !== status) {
-					$variable.empty();
-				}
 			}).always(function () {
 				$panel.unblock();
 			});
 		}
 
-		$editor.on('click', '.cwcc_availability_tab a', function () {
-			if (stale && isVariable()) {
+		$editor.on('click', '.cwcc_bulk_tab a', function () {
+			if (stale) {
 				loadTable();
 			}
 		});
@@ -224,40 +314,24 @@
 		});
 
 		function selectedRows() {
-			return $variable.find('.cwcc-select:checked').closest('.cwcc-row');
+			return $table.find('.cwcc-select:checked').closest('.cwcc-row');
 		}
 
 		function showFillTarget() {
 			var count = selectedRows().length;
-			var $target = $variable.find('.cwcc-fill-target');
+			var total = $table.find('.cwcc-row').length;
+			var $target = $table.find('.cwcc-fill-target');
 			$target.text(count ? $target.attr('data-selected').replace('%d', count) : $target.attr('data-all'));
-			$variable.find('.cwcc-select-all').prop({
-				checked: count > 0 && count === $variable.find('.cwcc-row').length,
-				indeterminate: count > 0 && count < $variable.find('.cwcc-row').length
-			});
+			$table.find('.cwcc-select-all').prop({ checked: count > 0 && count === total, indeterminate: count > 0 && count < total });
 		}
-
-		$variable.on('click', '.cwcc-select', function (event) {
-			var $boxes = $variable.find('.cwcc-select');
-			var index = $boxes.index(this);
-			if (event.shiftKey && null !== lastSelected) {
-				$boxes.slice(Math.min(index, lastSelected), Math.max(index, lastSelected) + 1).prop('checked', this.checked);
-			}
-			lastSelected = index;
-			showFillTarget();
-		});
-		$variable.on('change', '.cwcc-select-all', function () {
-			$variable.find('.cwcc-select').prop('checked', this.checked);
-			showFillTarget();
-		});
 
 		function fill() {
 			var $rows = selectedRows();
-			$rows = $rows.length ? $rows : $variable.find('.cwcc-row');
+			$rows = $rows.length ? $rows : $table.find('.cwcc-row');
 
-			// Availability first: it decides which quantities a row has.
+			// Availability first: it decides which counts a row has.
 			$.each(['availability', 'stock', 'quantity'], function (i, name) {
-				var value = $variable.find('[data-fill="' + name + '"]').val();
+				var value = $table.find('[data-fill="' + name + '"]').val();
 				if ('' !== value) {
 					$rows.each(function () {
 						field($(this), name).filter(':enabled').val(value);
@@ -265,12 +339,25 @@
 					});
 				}
 			});
-			touch($rows);
-			$variable.find('[data-fill]').val('');
+			writeChanges();
+			$table.find('[data-fill]').val('');
 		}
 
-		$variable.on('click', '.cwcc-apply', fill);
-		$panel.on('keydown', 'input', function (event) {
+		$table.on('click', '.cwcc-select', function (event) {
+			var $boxes = $table.find('.cwcc-select');
+			var index = $boxes.index(this);
+			if (event.shiftKey && null !== lastSelected) {
+				$boxes.slice(Math.min(index, lastSelected), Math.max(index, lastSelected) + 1).prop('checked', this.checked);
+			}
+			lastSelected = index;
+			showFillTarget();
+		});
+		$table.on('change', '.cwcc-select-all', function () {
+			$table.find('.cwcc-select').prop('checked', this.checked);
+			showFillTarget();
+		});
+		$table.on('click', '.cwcc-apply', fill);
+		$table.on('keydown', 'input', function (event) {
 			if ('Enter' === event.key) { // Would submit the product form.
 				event.preventDefault();
 				if ($(this).is('[data-fill]')) {
@@ -278,47 +365,24 @@
 				}
 			}
 		});
-
-		$variable.on('change', '#cwcc-product-mode', function () {
-			$(this).toggleClass('cwcc-changed', $(this).val() !== was($(this), 'was'));
-			touch($variable.find('.cwcc-row'));
-		});
-		$panel.on('change input', '[data-field]', function () {
-			touch($(this).closest('.cwcc-row'));
-			lockManageStock();
+		$table.on('change input', '[data-field]', function () {
+			refreshRows($(this).closest('.cwcc-row'));
 		});
 
-		$(document.body).on('woocommerce-product-type-change', function () {
-			lockManageStock();
-			writeChanges();
-		});
+		/* ---- The product's fields decide about everything that follows them ---- */
 
-		refreshRow($simple.find('.cwcc-row'));
-		lockManageStock();
-
-		/* ---- Fields in the variation panels ---- */
-
-		// Buckets need managed stock without backorders. The server sets both.
-		function lockVariation($variation, buckets) {
-			var $manage = $variation.find('.variable_manage_stock');
-			$variation.find('.cwcc-variation-quantity').toggleClass('hidden', !buckets);
-			$manage.prop('disabled', buckets && $manage.is(':checked'));
-			$variation.find('select[name^="variable_backorders"]').prop('disabled', buckets);
+		function refreshAll() {
+			refreshProduct();
+			refreshVariations();
+			refreshRows($table.find('.cwcc-row'));
 		}
 
-		$editor.on('change', '.cwcc-variation-mode', function () {
-			var $variation = $(this).closest('.woocommerce_variation');
-			var buckets = 'buckets' === $(this).val();
-			if (buckets) {
-				$variation.find('.variable_manage_stock:not(:checked)').prop('checked', true).trigger('change');
-				$variation.find('select[name^="variable_backorders"]').val('no');
-			}
-			lockVariation($variation, buckets);
-		});
-		$editor.on('woocommerce_variations_loaded woocommerce_variations_added', function () {
-			$editor.find('.cwcc-variation-mode').each(function () {
-				lockVariation($(this).closest('.woocommerce_variation'), 'buckets' === $(this).val());
-			});
-		});
+		$('#inventory_product_data').on(
+			'change input',
+			'#cwcc_product_availability, #cwcc_product_made_to_order_quantity, #_manage_stock, #_stock, [name="_backorders"], [name="_stock_status"]',
+			refreshAll
+		);
+		$(document.body).on('woocommerce-product-type-change', refreshAll);
+		refreshAll();
 	});
 })(jQuery);

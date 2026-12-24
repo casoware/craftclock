@@ -13,18 +13,32 @@ Stock::set_availability( $bucket, 'buckets', 5 );
 $bucket->set_stock_quantity( 2 );
 $bucket->save();
 $bucket = reload_product( $bucket );
-check( 'bucket item', '<mark>In stock</mark><br><small>2 ready, 5 made to order</small>', $stock_html( $bucket, '<mark>In stock</mark> (2)' ) );
-check( 'other item', '<mark>In stock</mark> (2)', $stock_html( simple_product( array( 'manage_stock' => true, 'stock_quantity' => 2 ) ), '<mark>In stock</mark> (2)' ) );
+$badge  = static fn( string $mode, string $text, string $title = '' ): string => "<br><span class=\"cwcc-badge cwcc-badge-$mode\"" . ( $title ? " title=\"$title\"" : '' ) . ">$text</span>";
+check( 'both counts', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 5 made to order', 'In stock first, then made to order' ), $stock_html( $bucket, '<mark>In stock</mark> (2)' ) );
+check( 'no mode', '<mark>In stock</mark> (2)', $stock_html( simple_product( array( 'tagged' => true, 'manage_stock' => true, 'stock_quantity' => 2 ) ), '<mark>In stock</mark> (2)' ) );
+
+$made = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 2 ) );
+Stock::set_availability( $made, 'made_to_order', null );
+$made->save();
+check( 'made to order only', '<mark>In stock</mark> (2)' . $badge( 'made_to_order', 'Made to order only' ), $stock_html( $made, '<mark>In stock</mark> (2)' ) );
 
 list( $parent, $all ) = variable_product( array( 'manage_stock' => true, 'stock_quantity' => 0, 'backorders' => 'yes' ) );
-check( 'variable product without buckets', '<mark>In stock</mark> (0)', $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
+check( 'variable product without a mode', '<mark>In stock</mark> (0)', $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
 foreach ( array( 0 => 3, 1 => 4 ) as $i => $quantity ) {
 	Stock::set_availability( $all[ $i ], 'buckets', $quantity );
 	$all[ $i ]->set_stock_quantity( 1 );
 	$all[ $i ]->save();
 }
 $parent = reload_product( $parent );
-check( 'variable product', '<mark>In stock</mark><br><small>2 ready, 7 made to order in 2 of 3 variations</small>', $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
+check( 'variable product', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 7 made to order', 'In stock first, then made to order: 2 of 3 variations' ), $stock_html( $parent, '<mark>In stock</mark> (0)' ) );
+
+// Collapsed variation rows.
+$header = static fn( WC_Product $variation ): string => wp_strip_all_tags( capture( static fn() => do_action( 'woocommerce_variation_header', get_post( $variation->get_id() ), 0 ) ) );
+check( 'variation with both counts', '1 in stock · 3 made to order', $header( $all[0] ) );
+check( 'variation that follows', 'Follows product: in stock', $header( $all[2] ) );
+Stock::set_availability( $parent, 'made_to_order', null );
+$parent->save();
+check( 'variation that follows a made-to-order product', 'Follows product: made to order', $header( $all[2] ) );
 
 // Order screen. Only lines with a split show one, and never the raw keys.
 $order = create_order( array( array( simple_product( array( 'name' => 'Patch Cable' ) ), 5 ) ), 'pending' );
@@ -34,7 +48,7 @@ check( 'no split', '', $lines() );
 $item->update_meta_data( '_cwcc_ready_quantity', 2 );
 $item->update_meta_data( '_cwcc_made_to_order_quantity', 3 );
 $item->save();
-check( 'split', 'Ready to ship: 2 Made to order: 3', trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( '</div>', ' ', $lines() ) ) ) ) );
+check( 'split', 'In stock: 2 Made to order: 3', trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( '</div>', ' ', $lines() ) ) ) ) );
 $hidden = apply_filters( 'woocommerce_hidden_order_itemmeta', array( '_qty' ) );
 check( 'raw keys are hidden', array(), array_diff( array( '_qty', '_cwcc_ready_quantity', '_cwcc_made_to_order_quantity', '_cwcc_ready_taken', '_cwcc_made_to_order_taken' ), $hidden ) );
 

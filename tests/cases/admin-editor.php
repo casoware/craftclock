@@ -76,16 +76,31 @@ list( , $others ) = variable_product();
 $submit( $parent, array( $others[0]->get_id() => array( 'availability' => array( 'follow', 'buckets' ) ) ) );
 check( 'variation of another product', array( 'follow', null, 0 ), $summary( $others[0] ) );
 
-// Product mode.
-check( 'product mode', array( array(), 'made_to_order' ), array( $submit( $parent, array( $parent->get_id() => array( 'availability' => array( 'follow', 'made_to_order' ) ) ) ), $summary( $parent )[0] ) );
-check( 'no buckets on a variable product', array( 1, 'made_to_order' ), array( count( $submit( $parent, array( $parent->get_id() => array( 'availability' => array( 'made_to_order', 'buckets' ) ) ) ) ), $summary( $parent )[0] ) );
+// Mode of a variable product, in the Inventory tab.
+$inventory = static fn( string $from, string $to, string $quantity_from = '0', string $quantity_to = '0' ): array => array(
+	'cwcc_product_availability'                    => $to,
+	'cwcc_original_product_availability'           => $from,
+	'cwcc_product_made_to_order_quantity'          => $quantity_to,
+	'cwcc_original_product_made_to_order_quantity' => $quantity_from,
+);
+check( 'product mode', array( array(), 'made_to_order', array() ), array( $submit( $parent, '', $inventory( 'follow', 'made_to_order' ) ), $summary( $parent )[0], $saved ) );
+check( 'no counts on a variable product', array( 1, 'made_to_order' ), array( count( $submit( $parent, '', $inventory( 'made_to_order', 'buckets' ) ) ), $summary( $parent )[0] ) );
+check( 'stale mode is refused', array( 1, 'made_to_order' ), array( count( $submit( $parent, '', $inventory( 'follow', 'ready' ) ) ), $summary( $parent )[0] ) );
 
-// Simple product: WooCommerce's fields hold the stock. Buckets keep it managed, also if the form leaves it out.
+// Simple product, with WooCommerce's fields in the same form. Both counts need managed stock, also if the form leaves it out.
 $simple = simple_product();
-$submit( $simple, array( $simple->get_id() => array( 'availability' => array( 'follow', 'buckets' ), 'quantity' => array( '0', '4' ) ) ), array( '_manage_stock' => 'yes', '_stock' => '3', '_original_stock' => '0', '_backorders' => 'yes' ) );
+$submit( $simple, '', $inventory( 'follow', 'buckets', '0', '4' ) + array( '_manage_stock' => 'yes', '_stock' => '3', '_original_stock' => '0', '_backorders' => 'yes' ) );
 check( 'simple product', array( array( 'buckets', 3, 4 ), 'no' ), array( $summary( $simple ), reload_product( $simple )->get_backorders( 'edit' ) ) );
-$submit( $simple, '', array( '_stock' => '3', '_original_stock' => '3' ) );
+$submit( $simple, '', $inventory( 'buckets', 'buckets', '4', '4' ) + array( '_stock' => '3', '_original_stock' => '3' ) );
 check( 'stays managed', array( array( 'buckets', 3, 4 ), true ), array( $summary( $simple ), reload_product( $simple )->get_manage_stock( 'edit' ) ) );
+Stock::set_availability( $simple = reload_product( $simple ), null, 2 );
+$simple->save();
+$submit( $simple, '', $inventory( 'buckets', 'buckets', '4', '4' ) + array( '_stock' => '3', '_original_stock' => '3' ) );
+check( 'untouched quantity keeps a sale', array( 'buckets', 3, 2 ), $summary( $simple ) );
+check( 'stale quantity is refused', array( 1, array( 'buckets', 3, 2 ) ), array( count( $submit( $simple, '', $inventory( 'buckets', 'buckets', '4', '9' ) + array( '_stock' => '3', '_original_stock' => '3' ) ) ), $summary( $simple ) ) );
+foreach ( array( '-1', '2.5', '' ) as $value ) {
+	check( "invalid quantity '$value'", array( 1, array( 'buckets', 3, 2 ) ), array( count( $submit( $simple, '', $inventory( 'buckets', 'buckets', '2', $value ) + array( '_stock' => '3', '_original_stock' => '3' ) ) ), $summary( $simple ) ) );
+}
 
 // Variation panels, which WooCommerce saves on its own.
 $panel = static function ( array $form ) use ( $parent, $idb, &$saved ): array {
@@ -110,14 +125,13 @@ check( 'panel: untouched quantity keeps a sale', array( array(), array( 'buckets
 check( 'panel: stale quantity is refused', array( 1, array( 'buckets', 6, 1 ) ), array( count( $panel( $fields( 'buckets', 'buckets', '3', '9' ) ) ), $summary( $b ) ) );
 check( 'panel without the fields', array( array(), array( 'buckets', 6, 1 ) ), array( $panel( array( 'variable_manage_stock' => array( 4 => 'on' ) ) ), $summary( $b ) ) );
 
-// The tab's table.
-$parent->set_manage_stock( true );
-$parent->set_stock_quantity( 0 );
-$parent->save();
+// The table.
 $_POST = $_REQUEST = array( 'security' => wp_create_nonce( 'cwcc_availability_table' ), 'product_id' => $parent->get_id() );
-add_filter( 'wp_die_handler', $die = static fn() => static fn( $message ) => print( "[died $message]" ) );
+add_filter( 'wp_die_handler', static fn() => static fn( $message ) => print( "[died $message]" ) );
 $html = capture( array( Admin::class, 'send_variations_table' ) );
 check( 'three rows', 3, substr_count( $html, 'class="cwcc-row"' ) );
-check( 'warns about product-level stock', true, str_contains( $html, 'cwcc-warning' ) );
 check( 'no input names, so nothing counts against max_input_vars', 0, substr_count( $html, ' name=' ) );
+wp_set_current_user( 0 );
+$_POST['security'] = $_REQUEST['security'] = wp_create_nonce( 'cwcc_availability_table' );
+check( 'needs permission', true, str_starts_with( capture( array( Admin::class, 'send_variations_table' ) ), '[died -1]' ) );
 $_POST = $_REQUEST = array();

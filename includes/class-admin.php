@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Admin {
 	private const CHANGES_FIELD = 'cwcc_availability_changes';
-	private const PANEL_ID      = 'cwcc_availability_data';
+	private const PANEL_ID      = 'cwcc_bulk_availability';
 	private const TABLE_ACTION  = 'cwcc_availability_table';
 
 	/**
@@ -20,88 +20,142 @@ final class Admin {
 	public static function init(): void {
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
 
-		// Product editor: Availability tab.
-		add_filter( 'woocommerce_product_data_tabs', array( __CLASS__, 'add_product_tab' ) );
-		add_action( 'woocommerce_product_data_panels', array( __CLASS__, 'render_product_panel' ) );
-		add_action( 'wp_ajax_' . self::TABLE_ACTION, array( __CLASS__, 'send_variations_table' ) );
-		add_action( 'woocommerce_admin_process_product_object', array( __CLASS__, 'save_product_row' ) );
-		add_action( 'woocommerce_process_product_meta', array( __CLASS__, 'save_variation_rows' ), 20 );
+		// Inventory tab. This hook runs also when stock management is off; the script puts the fields next to WooCommerce's own.
+		add_action( 'woocommerce_product_options_stock_status', array( __CLASS__, 'render_product_fields' ) );
+		add_action( 'woocommerce_admin_process_product_object', array( __CLASS__, 'save_product_fields' ) );
 
-		// Product editor: variation panels. The inventory hook sits in a section that is hidden while
-		// "Manage stock?" is off, so the fields use the pricing hook, which is always visible.
+		// Variation panels. The inventory hook sits in a section that is hidden while "Manage stock?" is off,
+		// so the fields use the pricing hook, which is always visible, and the script moves the quantity.
+		add_action( 'woocommerce_variation_header', array( __CLASS__, 'render_variation_badge' ) );
 		add_action( 'woocommerce_variation_options_pricing', array( __CLASS__, 'render_variation_fields' ), 20, 3 );
 		add_action( 'woocommerce_admin_process_variation_object', array( __CLASS__, 'save_variation_fields' ), 10, 2 );
 
-		add_filter( 'woocommerce_admin_stock_html', array( __CLASS__, 'add_counts_to_stock_html' ), 10, 2 );
+		// Table for many variations.
+		add_filter( 'woocommerce_product_data_tabs', array( __CLASS__, 'add_bulk_tab' ) );
+		add_action( 'woocommerce_product_data_panels', array( __CLASS__, 'render_bulk_panel' ) );
+		add_action( 'wp_ajax_' . self::TABLE_ACTION, array( __CLASS__, 'send_variations_table' ) );
+		add_action( 'woocommerce_process_product_meta', array( __CLASS__, 'save_variation_rows' ), 20 );
+
+		add_filter( 'woocommerce_admin_stock_html', array( __CLASS__, 'add_badge_to_stock_html' ), 10, 2 );
 
 		add_filter( 'woocommerce_hidden_order_itemmeta', array( __CLASS__, 'hide_order_item_meta' ) );
 		add_action( 'woocommerce_after_order_itemmeta', array( __CLASS__, 'render_order_item_split' ), 10, 2 );
 	}
 
 	/**
-	 * Load the script and styles on the product editor.
+	 * Load the script on the product editor, and the styles also where the badges are.
 	 */
 	public static function enqueue_assets(): void {
 		$screen = get_current_screen();
-		if ( ! $screen || 'product' !== $screen->id ) {
+		if ( ! $screen || ! in_array( $screen->id, array( 'product', 'edit-product', 'woocommerce_page_wc-reports' ), true ) ) {
 			return;
 		}
 
 		wp_enqueue_style( 'cwcc-admin', CWCC_URL . 'assets/css/admin.css', array(), CWCC_VERSION );
-		wp_enqueue_script( 'cwcc-admin', CWCC_URL . 'assets/js/admin.js', array( 'jquery', 'wc-admin-variation-meta-boxes' ), CWCC_VERSION, true );
+		if ( 'product' === $screen->id ) {
+			wp_enqueue_script( 'cwcc-admin', CWCC_URL . 'assets/js/admin.js', array( 'jquery', 'wc-admin-variation-meta-boxes' ), CWCC_VERSION, true );
+		}
 	}
 
 	/**
-	 * Add the Availability tab after Inventory.
-	 *
-	 * @param array $tabs Product data tabs.
-	 * @return array
+	 * Render mode, made-to-order quantity and summary in the Inventory tab.
 	 */
-	public static function add_product_tab( array $tabs ): array {
-		$tabs['cwcc_availability'] = array(
-			'label'    => __( 'Availability', 'casoware-craftclock' ),
-			'target'   => self::PANEL_ID,
-			'class'    => array( 'show_if_simple', 'show_if_variable' ),
-			'priority' => 25,
-		);
-		return $tabs;
-	}
-
-	/**
-	 * Render the tab. The table of a variable product loads when the tab is opened.
-	 */
-	public static function render_product_panel(): void {
+	public static function render_product_fields(): void {
 		global $product_object;
 
 		if ( ! $product_object instanceof \WC_Product ) {
 			return;
 		}
 
-		$labels = self::state_labels();
+		$mode     = Stock::get_own_mode( $product_object );
+		$quantity = (string) Stock::get_made_to_order_quantity( $product_object );
+		$context  = array(
+			'texts'           => self::shopper_texts(),
+			'stockLabel'      => __( 'Quantity in stock (ready to ship)', 'casoware-craftclock' ),
+			'stockManagement' => self::is_stock_management_on(),
+			'noStock'         => self::no_stock_amount(),
+			'tagged'          => Stock::has_tag( $product_object ),
+		);
+
+		echo '<div id="cwcc-product-fields" class="show_if_simple show_if_variable" data-context="' . esc_attr( wp_json_encode( $context ) ) . '">';
+		woocommerce_wp_select(
+			array(
+				'id'            => 'cwcc_product_availability',
+				'value'         => $mode,
+				'label'         => __( 'Availability', 'casoware-craftclock' ),
+				'options'       => self::product_modes(),
+				'desc_tip'      => true,
+				'description'   => __( 'For a variable product, this applies to every variation set to Follow product.', 'casoware-craftclock' ),
+				'wrapper_class' => 'show_if_simple show_if_variable',
+			)
+		);
+		woocommerce_wp_text_input( self::quantity_field( 'cwcc_product_made_to_order_quantity', 'cwcc_product_made_to_order_quantity', $quantity, 'show_if_simple' ) );
+		self::render_summary( 'p', 'form-field show_if_simple' );
+		self::render_product_stock_warning();
+		printf( '<input type="hidden" name="cwcc_original_product_availability" value="%s">', esc_attr( $mode ) );
+		printf( '<input type="hidden" name="cwcc_original_product_made_to_order_quantity" value="%s">', esc_attr( $quantity ) );
+		echo '</div>';
+	}
+
+	/**
+	 * Set the Inventory tab's values before WooCommerce saves the product. It has checked the nonce and capability.
+	 *
+	 * @param \WC_Product $product Product about to be saved, with the submitted values set.
+	 */
+	public static function save_product_fields( $product ): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing
+		if ( ! $product instanceof \WC_Product || ! isset( $_POST['cwcc_product_availability'] ) || ! $product->is_type( array( 'simple', 'variable' ) ) ) {
+			return;
+		}
+
+		$value = static fn( string $field ): string => isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ? sanitize_text_field( wp_unslash( $_POST[ $field ] ) ) : '';
+		// phpcs:enable
+
+		$change = array( 'availability' => array( $value( 'cwcc_original_product_availability' ), $value( 'cwcc_product_availability' ) ) );
+		if ( $product->is_type( 'simple' ) ) {
+			$change['quantity'] = array( $value( 'cwcc_original_product_made_to_order_quantity' ), $value( 'cwcc_product_made_to_order_quantity' ) );
+		}
+		self::apply_change( $product, $change, $product->get_name() );
+	}
+
+	/**
+	 * Add the tab with the table, after Variations.
+	 *
+	 * @param array $tabs Product data tabs.
+	 * @return array
+	 */
+	public static function add_bulk_tab( array $tabs ): array {
+		$tabs['cwcc_bulk'] = array(
+			'label'    => __( 'Bulk availability', 'casoware-craftclock' ),
+			'target'   => self::PANEL_ID,
+			'class'    => array( 'show_if_variable' ),
+			'priority' => 65,
+		);
+		return $tabs;
+	}
+
+	/**
+	 * Render the tab. Its table loads when it is opened.
+	 */
+	public static function render_bulk_panel(): void {
+		global $product_object;
+
+		if ( ! $product_object instanceof \WC_Product ) {
+			return;
+		}
 		?>
 		<div id="<?php echo esc_attr( self::PANEL_ID ); ?>" class="panel woocommerce_options_panel hidden"
 			data-product="<?php echo esc_attr( $product_object->get_id() ); ?>"
 			data-action="<?php echo esc_attr( self::TABLE_ACTION ); ?>"
-			data-nonce="<?php echo esc_attr( wp_create_nonce( self::TABLE_ACTION ) ); ?>"
-			data-states="<?php echo esc_attr( wp_json_encode( $labels ) ); ?>"
-			data-stock-management="<?php echo esc_attr( self::is_stock_management_on() ? '1' : '0' ); ?>"
-			data-no-stock="<?php echo esc_attr( self::no_stock_amount() ); ?>"
-			data-tagged="<?php echo esc_attr( Stock::has_tag( $product_object ) ? '1' : '0' ); ?>">
+			data-nonce="<?php echo esc_attr( wp_create_nonce( self::TABLE_ACTION ) ); ?>">
 			<input type="hidden" id="cwcc-availability-changes" name="<?php echo esc_attr( self::CHANGES_FIELD ); ?>" value="" autocomplete="off">
-			<div class="options_group show_if_simple" data-cwcc-type="simple">
-				<?php self::render_stock_management_warning(); ?>
-				<table class="cwcc-availability">
-					<thead><?php self::render_column_headings( false ); ?></thead>
-					<tbody><?php self::render_row( $product_object, false ); ?></tbody>
-				</table>
-			</div>
-			<div class="options_group show_if_variable" data-cwcc-type="variable"></div>
+			<div class="cwcc-table"></div>
 		</div>
 		<?php
 	}
 
 	/**
-	 * Ajax: current product mode and variations table. Also used after WooCommerce saves variations on its own.
+	 * Ajax: the variations table. Also used after WooCommerce saves variations on its own.
 	 */
 	public static function send_variations_table(): void {
 		check_ajax_referer( self::TABLE_ACTION, 'security' );
@@ -117,132 +171,87 @@ final class Admin {
 	}
 
 	/**
-	 * Render the product mode and one row for each variation.
+	 * Render one row for each variation.
 	 */
 	private static function render_variations_table( \WC_Product $product ): void {
-		$mode = Stock::get_own_mode( $product );
-		$mode = 'buckets' === $mode ? 'follow' : $mode; // Buckets have no meaning on a variable product.
-
-		self::render_stock_management_warning();
-
-		if (
-			self::is_stock_management_on() &&
-			$product->get_manage_stock( 'edit' ) &&
-			'no' === $product->get_backorders( 'edit' ) &&
-			$product->get_stock_quantity( 'edit' ) <= self::no_stock_amount()
-		) {
-			self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the shop lists the product as out of stock. Turn off Stock management in the Inventory tab.', 'casoware-craftclock' ) );
+		if ( ! self::is_stock_management_on() ) {
+			self::render_warning( __( 'Stock management is off in WooCommerce > Settings > Products > Inventory. "In stock first, then made to order" needs it.', 'casoware-craftclock' ) );
 		}
 
 		$children = $product->get_children();
 		_prime_post_caches( $children );
 		$variations = array_filter( array_map( 'wc_get_product', $children ) );
+		if ( ! $variations ) {
+			self::render_warning( __( 'This product has no variations yet.', 'casoware-craftclock' ) );
+			return;
+		}
 		?>
-		<p class="form-field cwcc-product-mode">
-			<label for="cwcc-product-mode"><?php esc_html_e( 'Product', 'casoware-craftclock' ); ?></label>
-			<select id="cwcc-product-mode" data-id="<?php echo esc_attr( $product->get_id() ); ?>" data-was="<?php echo esc_attr( $mode ); ?>">
-				<?php self::render_options( self::product_modes(), $mode ); ?>
-			</select>
-			<?php echo wc_help_tip( __( 'Used by every variation set to Follow product.', 'casoware-craftclock' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-		</p>
-		<?php if ( $variations ) : ?>
-			<div class="cwcc-scroll">
-				<table class="cwcc-availability">
-					<thead>
-						<?php self::render_column_headings( true ); ?>
-						<tr class="cwcc-fill">
-							<td></td>
-							<td class="cwcc-fill-target" data-all="<?php esc_attr_e( 'Fill all', 'casoware-craftclock' ); ?>" data-selected="<?php /* translators: %d: number of selected rows */ esc_attr_e( 'Fill %d selected', 'casoware-craftclock' ); ?>"><?php esc_html_e( 'Fill all', 'casoware-craftclock' ); ?></td>
-							<td>
-								<select data-fill="availability" aria-label="<?php esc_attr_e( 'Availability', 'casoware-craftclock' ); ?>">
-									<?php self::render_options( array( '' => __( 'No change', 'casoware-craftclock' ) ) + self::variation_modes(), '' ); ?>
-								</select>
-							</td>
-							<td><input type="number" step="any" data-fill="stock" aria-label="<?php esc_attr_e( 'Ready to ship', 'casoware-craftclock' ); ?>"></td>
-							<td><input type="number" step="1" min="0" data-fill="quantity" aria-label="<?php esc_attr_e( 'Made to order', 'casoware-craftclock' ); ?>"></td>
-							<td><button type="button" class="button cwcc-apply"><?php esc_html_e( 'Apply', 'casoware-craftclock' ); ?></button></td>
-						</tr>
-					</thead>
-					<tbody>
-						<?php
-						foreach ( $variations as $variation ) {
-							self::render_row( $variation, true );
-						}
-						?>
-					</tbody>
-				</table>
-			</div>
-			<?php
-		endif;
-	}
-
-	/**
-	 * Render the column headings.
-	 */
-	private static function render_column_headings( bool $for_variations ): void {
-		?>
-		<tr>
-			<?php if ( $for_variations ) : ?>
-				<th class="cwcc-check"><input type="checkbox" class="cwcc-select-all" aria-label="<?php esc_attr_e( 'Select all', 'casoware-craftclock' ); ?>"></th>
-				<th><?php esc_html_e( 'Variation', 'casoware-craftclock' ); ?></th>
-			<?php endif; ?>
-			<th><?php esc_html_e( 'Availability', 'casoware-craftclock' ); ?></th>
-			<?php // phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped -- wc_help_tip() escapes. ?>
-			<th><?php echo esc_html__( 'Ready to ship', 'casoware-craftclock' ) . wc_help_tip( __( 'Units on the shelf: the WooCommerce stock quantity. Sold first.', 'casoware-craftclock' ) ); ?></th>
-			<th><?php echo esc_html__( 'Made to order', 'casoware-craftclock' ) . wc_help_tip( __( 'How many more can be sold with a lead time. Used by stock buckets.', 'casoware-craftclock' ) ); ?></th>
-			<?php // phpcs:enable ?>
-			<th><?php esc_html_e( 'State', 'casoware-craftclock' ); ?></th>
-		</tr>
+		<div class="cwcc-scroll">
+			<table>
+				<thead>
+					<tr>
+						<th class="cwcc-check"><input type="checkbox" class="cwcc-select-all" aria-label="<?php esc_attr_e( 'Select all', 'casoware-craftclock' ); ?>"></th>
+						<th><?php esc_html_e( 'Variation', 'casoware-craftclock' ); ?></th>
+						<th><?php esc_html_e( 'Availability', 'casoware-craftclock' ); ?></th>
+						<th><?php esc_html_e( 'In stock', 'casoware-craftclock' ); ?></th>
+						<th><?php esc_html_e( 'Can be made', 'casoware-craftclock' ); ?></th>
+						<th><?php esc_html_e( 'Shoppers see', 'casoware-craftclock' ); ?></th>
+					</tr>
+					<tr class="cwcc-fill">
+						<td></td>
+						<td class="cwcc-fill-target" data-all="<?php esc_attr_e( 'Fill all', 'casoware-craftclock' ); ?>" data-selected="<?php /* translators: %d: number of selected rows */ esc_attr_e( 'Fill %d selected', 'casoware-craftclock' ); ?>"><?php esc_html_e( 'Fill all', 'casoware-craftclock' ); ?></td>
+						<td>
+							<select data-fill="availability" aria-label="<?php esc_attr_e( 'Availability', 'casoware-craftclock' ); ?>">
+								<?php self::render_options( array( '' => __( 'No change', 'casoware-craftclock' ) ) + self::variation_modes(), '' ); ?>
+							</select>
+						</td>
+						<td><input type="number" step="any" data-fill="stock" aria-label="<?php esc_attr_e( 'In stock', 'casoware-craftclock' ); ?>"></td>
+						<td><input type="number" step="1" min="0" data-fill="quantity" aria-label="<?php esc_attr_e( 'Can be made', 'casoware-craftclock' ); ?>"></td>
+						<td><button type="button" class="button cwcc-apply"><?php esc_html_e( 'Apply', 'casoware-craftclock' ); ?></button></td>
+					</tr>
+				</thead>
+				<tbody>
+					<?php
+					foreach ( $variations as $variation ) {
+						self::render_row( $variation );
+					}
+					?>
+				</tbody>
+			</table>
+		</div>
 		<?php
 	}
 
 	/**
-	 * Render the row of a variation or simple product. The data attributes hold the values the user started from.
+	 * Render the row of a variation. The data attributes hold the values the user started from.
 	 */
-	private static function render_row( \WC_Product $product, bool $is_variation ): void {
-		$mode     = Stock::get_own_mode( $product );
-		$managed  = true === $product->get_manage_stock( 'edit' );
-		$stock    = $managed ? (string) wc_stock_amount( $product->get_stock_quantity( 'edit' ) ) : '';
-		$quantity = (string) Stock::get_made_to_order_quantity( $product );
-		$state    = Stock::get_state( $product );
-		$name     = $is_variation ? self::variation_name( $product ) : $product->get_name();
+	private static function render_row( \WC_Product $variation ): void {
+		$mode     = Stock::get_own_mode( $variation );
+		$managed  = true === $variation->get_manage_stock( 'edit' );
+		$stock    = $managed ? (string) wc_stock_amount( $variation->get_stock_quantity( 'edit' ) ) : '';
+		$quantity = (string) Stock::get_made_to_order_quantity( $variation );
+		$name     = self::variation_name( $variation );
+		$sku      = $variation->get_sku( 'edit' );
 		?>
-		<tr class="cwcc-row" data-id="<?php echo esc_attr( $product->get_id() ); ?>"
+		<tr class="cwcc-row" data-id="<?php echo esc_attr( $variation->get_id() ); ?>"
 			data-availability="<?php echo esc_attr( $mode ); ?>"
 			data-stock="<?php echo esc_attr( $stock ); ?>"
 			data-quantity="<?php echo esc_attr( $quantity ); ?>"
 			data-managed="<?php echo esc_attr( $managed ? '1' : '0' ); ?>"
-			data-in-stock="<?php echo esc_attr( $product->is_in_stock() ? '1' : '0' ); ?>"
-			data-backorders="<?php echo esc_attr( $product->backorders_allowed() ? '1' : '0' ); ?>">
-			<?php if ( $is_variation ) : ?>
-				<td class="cwcc-check"><input type="checkbox" class="cwcc-select" aria-label="<?php echo esc_attr( $name ); ?>"></td>
-				<td class="cwcc-name"><?php echo esc_html( $name ); ?><?php if ( '' !== $product->get_sku( 'edit' ) ) : ?><small><?php echo esc_html( $product->get_sku( 'edit' ) ); ?></small><?php endif; ?></td>
-			<?php endif; ?>
+			data-in-stock="<?php echo esc_attr( $variation->is_in_stock() ? '1' : '0' ); ?>"
+			data-backorders="<?php echo esc_attr( $variation->backorders_allowed() ? '1' : '0' ); ?>">
+			<td class="cwcc-check"><input type="checkbox" class="cwcc-select" aria-label="<?php echo esc_attr( $name ); ?>"></td>
+			<td class="cwcc-name"><?php echo esc_html( $name ); ?><?php if ( '' !== $sku ) : ?><small><?php echo esc_html( $sku ); ?></small><?php endif; ?></td>
 			<td>
 				<select data-field="availability" aria-label="<?php esc_attr_e( 'Availability', 'casoware-craftclock' ); ?>">
-					<?php self::render_options( $is_variation ? self::variation_modes() : self::simple_modes(), $mode ); ?>
+					<?php self::render_options( self::variation_modes(), $mode ); ?>
 				</select>
 			</td>
-			<td><input type="number" step="any" data-field="stock" value="<?php echo esc_attr( $stock ); ?>" aria-label="<?php esc_attr_e( 'Ready to ship', 'casoware-craftclock' ); ?>"></td>
-			<td><input type="number" step="1" min="0" data-field="quantity" value="<?php echo esc_attr( $quantity ); ?>" aria-label="<?php esc_attr_e( 'Made to order', 'casoware-craftclock' ); ?>"></td>
-			<td><span class="cwcc-state cwcc-state-<?php echo esc_attr( $state ); ?>"><?php echo esc_html( self::state_labels()[ $state ] ?? $state ); ?></span></td>
+			<td><input type="number" step="any" data-field="stock" value="<?php echo esc_attr( $stock ); ?>" aria-label="<?php esc_attr_e( 'In stock', 'casoware-craftclock' ); ?>"></td>
+			<td><input type="number" step="1" min="0" data-field="quantity" value="<?php echo esc_attr( $quantity ); ?>" aria-label="<?php esc_attr_e( 'Can be made', 'casoware-craftclock' ); ?>"></td>
+			<td><?php self::render_summary( 'span', '', false ); ?></td>
 		</tr>
 		<?php
-	}
-
-	/**
-	 * Save the product's own row (simple product) or mode (variable product) with the rest of the product.
-	 *
-	 * @param \WC_Product $product Product about to be saved, with the submitted values set.
-	 */
-	public static function save_product_row( $product ): void {
-		if ( ! $product instanceof \WC_Product ) {
-			return;
-		}
-
-		$change = self::submitted_changes()[ $product->get_id() ] ?? array();
-		unset( $change['stock'] ); // The simple product row edits WooCommerce's own quantity field.
-		self::apply_change( $product, $change, $product->get_name() );
 	}
 
 	/**
@@ -273,7 +282,7 @@ final class Admin {
 	}
 
 	/**
-	 * Rows submitted by the Availability tab: one JSON field, so many variations do not reach max_input_vars.
+	 * Rows submitted by the table: one JSON field, so many variations do not reach max_input_vars.
 	 * WooCommerce has checked the nonce and the capability before the hooks that use this.
 	 *
 	 * @return array<int, array<string, array{0: string, 1: string}>> Product ID => field => array( value on page load, new value ).
@@ -308,8 +317,8 @@ final class Admin {
 	private static function apply_change( \WC_Product $product, array $change, string $name ): bool {
 		$labels = array(
 			'availability' => __( 'Availability', 'casoware-craftclock' ),
-			'stock'        => __( 'Ready to ship', 'casoware-craftclock' ),
-			'quantity'     => __( 'Made to order', 'casoware-craftclock' ),
+			'stock'        => __( 'Quantity in stock', 'casoware-craftclock' ),
+			'quantity'     => __( 'Can be made to order', 'casoware-craftclock' ),
 		);
 		$stock  = $product->get_stock_quantity( 'edit' );
 		$stored = array(
@@ -317,11 +326,14 @@ final class Admin {
 			'stock'        => null === $stock ? '' : (string) wc_stock_amount( $stock ),
 			'quantity'     => (string) Stock::get_made_to_order_quantity( $product ),
 		);
-		$modes  = $product->is_type( 'variable' ) ? self::product_modes() : self::variation_modes();
+		$modes  = $product->is_type( 'variation' ) ? self::variation_modes() : self::product_modes();
 		$new    = array();
 
 		if ( $product->is_type( 'variable' ) && 'buckets' === $stored['availability'] ) {
-			$stored['availability'] = 'follow'; // As shown in the tab.
+			$stored['availability'] = 'follow'; // Has no meaning there, and the editor shows it that way.
+		}
+		if ( $product->is_type( 'variable' ) ) {
+			unset( $modes['buckets'] );
 		}
 
 		foreach ( array_intersect_key( $change, $labels ) as $field => list( $seen, $value ) ) {
@@ -386,6 +398,18 @@ final class Admin {
 	}
 
 	/**
+	 * Show the mode in a variation's row, which is collapsed most of the time.
+	 *
+	 * @param \WP_Post $variation_post Variation post.
+	 */
+	public static function render_variation_badge( $variation_post ): void {
+		$variation = wc_get_product( $variation_post );
+		if ( $variation instanceof \WC_Product_Variation ) {
+			echo wp_kses_post( self::badge_html( $variation ) );
+		}
+	}
+
+	/**
 	 * Render the fields in a variation's panel.
 	 *
 	 * @param int      $loop           Position in the list.
@@ -400,40 +424,24 @@ final class Admin {
 
 		$loop     = (int) $loop;
 		$mode     = Stock::get_own_mode( $variation );
-		$quantity = Stock::get_made_to_order_quantity( $variation );
+		$quantity = (string) Stock::get_made_to_order_quantity( $variation );
 
 		echo '<div class="cwcc-variation-fields">';
 		woocommerce_wp_select(
 			array(
 				'id'            => "cwcc_availability{$loop}",
 				'name'          => "cwcc_availability[{$loop}]",
-				'class'         => 'cwcc-variation-mode select short',
+				'class'         => 'cwcc-variation-mode',
 				'value'         => $mode,
 				'label'         => __( 'Availability', 'casoware-craftclock' ),
 				'options'       => self::variation_modes(),
-				'desc_tip'      => true,
-				'description'   => __( 'Stock buckets sell the stock quantity first, then the made-to-order quantity.', 'casoware-craftclock' ),
-				'wrapper_class' => 'form-row form-row-first',
+				'wrapper_class' => 'form-row form-row-full',
 			)
 		);
-		woocommerce_wp_text_input(
-			array(
-				'id'                => "cwcc_made_to_order_quantity{$loop}",
-				'name'              => "cwcc_made_to_order_quantity[{$loop}]",
-				'value'             => $quantity,
-				'label'             => __( 'Made-to-order quantity', 'casoware-craftclock' ),
-				'type'              => 'number',
-				'custom_attributes' => array(
-					'min'  => '0',
-					'step' => '1',
-				),
-				'desc_tip'          => true,
-				'description'       => __( 'How many more can be sold with a lead time once the stock quantity is 0.', 'casoware-craftclock' ),
-				'wrapper_class'     => 'form-row form-row-last cwcc-variation-quantity' . ( 'buckets' === $mode ? '' : ' hidden' ),
-			)
-		);
+		woocommerce_wp_text_input( self::quantity_field( "cwcc_made_to_order_quantity{$loop}", "cwcc_made_to_order_quantity[{$loop}]", $quantity, 'form-row form-row-last' ) );
+		self::render_summary( 'p', 'form-row form-row-full' );
 		printf( '<input type="hidden" name="cwcc_original_availability[%d]" value="%s">', (int) $loop, esc_attr( $mode ) );
-		printf( '<input type="hidden" name="cwcc_original_made_to_order_quantity[%d]" value="%s">', (int) $loop, esc_attr( (string) $quantity ) );
+		printf( '<input type="hidden" name="cwcc_original_made_to_order_quantity[%d]" value="%s">', (int) $loop, esc_attr( $quantity ) );
 		echo '</div>';
 	}
 
@@ -465,33 +473,57 @@ final class Admin {
 	}
 
 	/**
-	 * Show both counts in the products list and the stock report.
+	 * Show mode and counts in the products list and the stock report. Items without a mode stay as they are.
 	 *
 	 * @param string      $html    WooCommerce's text, for example "<mark>In stock</mark> (2)".
 	 * @param \WC_Product $product Product or variation.
 	 * @return string
 	 */
-	public static function add_counts_to_stock_html( $html, $product ) {
+	public static function add_badge_to_stock_html( $html, $product ) {
 		if ( ! $product instanceof \WC_Product ) {
 			return $html;
 		}
 
-		if ( Stock::is_bucket( $product ) ) {
-			$counts = self::counts_text( wc_stock_amount( $product->get_stock_quantity() ), Stock::get_made_to_order_quantity( $product ) );
-		} elseif ( $product->is_type( 'variable' ) ) {
-			$counts = self::variations_counts_text( $product );
-		} else {
-			return $html;
+		$badge = $product->is_type( 'variable' ) ? self::variations_badge_html( $product ) : '';
+		if ( '' !== $badge || Stock::is_bucket( $product ) ) {
+			// The badge has the counts. WooCommerce's number is only a part, or product-level stock that is not used.
+			$html = preg_replace( '/ \([^()<>]*\)$/', '', (string) $html );
 		}
-
-		// The counts replace WooCommerce's number, which is only the ready part or an unused product-level stock.
-		return '' === $counts ? $html : preg_replace( '/ \([^()<>]*\)$/', '', (string) $html ) . '<br><small>' . esc_html( $counts ) . '</small>';
+		if ( '' === $badge && '' !== Stock::get_mode( $product ) ) {
+			$badge = self::badge_html( $product );
+		}
+		return '' === $badge ? $html : "$html<br>$badge";
 	}
 
 	/**
-	 * Totals over the bucket variations of a product, or an empty string if it has none.
+	 * Badge with the mode of an item, or its counts.
 	 */
-	private static function variations_counts_text( \WC_Product $product ): string {
+	private static function badge_html( \WC_Product $product ): string {
+		if ( Stock::is_bucket( $product ) ) {
+			return self::badge(
+				'buckets',
+				self::counts_text( wc_stock_amount( $product->get_stock_quantity() ), Stock::get_made_to_order_quantity( $product ) ),
+				self::product_modes()['buckets']
+			);
+		}
+
+		$mode = Stock::get_own_mode( $product );
+		if ( 'follow' !== $mode || ! $product->is_type( 'variation' ) ) {
+			return self::badge( $mode, self::product_modes()[ $mode ] );
+		}
+
+		$followed      = Stock::get_mode( $product );
+		$made_to_order = 'made_to_order' === $followed || ( '' === $followed && Stock::has_tag( $product ) );
+		return self::badge(
+			'follow',
+			$made_to_order ? __( 'Follows product: made to order', 'casoware-craftclock' ) : __( 'Follows product: in stock', 'casoware-craftclock' )
+		);
+	}
+
+	/**
+	 * Badge with the totals over the variations that sell from both counts, or an empty string if there are none.
+	 */
+	private static function variations_badge_html( \WC_Product $product ): string {
 		if ( ! self::is_stock_management_on() ) {
 			return '';
 		}
@@ -511,26 +543,27 @@ final class Admin {
 			}
 		}
 
-		if ( 0 === $buckets ) {
-			return '';
-		}
+		return 0 === $buckets ? '' : self::badge(
+			'buckets',
+			self::counts_text( $ready, $made ),
+			/* translators: 1: number of variations that sell from stock first and are then made to order, 2: number of variations */
+			sprintf( __( 'In stock first, then made to order: %1$d of %2$d variations', 'casoware-craftclock' ), $buckets, count( $children ) )
+		);
+	}
 
-		$counts = self::counts_text( $ready, $made );
-		return count( $children ) === $buckets
-			? $counts
-			/* translators: 1: counts such as "2 ready, 5 made to order", 2: number of variations with stock buckets, 3: number of variations */
-			: sprintf( __( '%1$s in %2$d of %3$d variations', 'casoware-craftclock' ), $counts, $buckets, count( $children ) );
+	private static function badge( string $mode, string $text, string $title = '' ): string {
+		return '<span class="cwcc-badge cwcc-badge-' . esc_attr( $mode ) . '"' . ( '' === $title ? '' : ' title="' . esc_attr( $title ) . '"' ) . '>' . esc_html( $text ) . '</span>';
 	}
 
 	/**
 	 * Both counts as text.
 	 *
-	 * @param int|float $ready Ready to ship.
-	 * @param int       $made  Made to order.
+	 * @param int|float $ready In stock.
+	 * @param int       $made  Can be made to order.
 	 */
 	private static function counts_text( $ready, int $made ): string {
-		/* translators: 1: units ready to ship, 2: units that can be made to order */
-		return sprintf( __( '%1$s ready, %2$s made to order', 'casoware-craftclock' ), $ready, $made );
+		/* translators: 1: units in stock, 2: units that can be made to order */
+		return sprintf( __( '%1$s in stock · %2$s made to order', 'casoware-craftclock' ), $ready, $made );
 	}
 
 	/**
@@ -555,7 +588,7 @@ final class Admin {
 		}
 
 		$parts = array(
-			__( 'Ready to ship:', 'casoware-craftclock' ) => (int) $item->get_meta( '_cwcc_ready_quantity' ),
+			__( 'In stock:', 'casoware-craftclock' ) => (int) $item->get_meta( '_cwcc_ready_quantity' ),
 			__( 'Made to order:', 'casoware-craftclock' ) => (int) $item->get_meta( '_cwcc_made_to_order_quantity' ),
 		);
 		foreach ( array_filter( $parts ) as $label => $quantity ) {
@@ -583,14 +616,66 @@ final class Admin {
 		return absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) );
 	}
 
-	private static function render_stock_management_warning(): void {
-		if ( ! self::is_stock_management_on() ) {
-			self::render_warning( __( 'Stock management is off in WooCommerce > Settings > Products > Inventory. Stock buckets need it.', 'casoware-craftclock' ) );
-		}
+	/**
+	 * Warning that the script shows while a variable product tracks stock on its own and has none.
+	 */
+	private static function render_product_stock_warning(): void {
+		self::render_warning( __( 'Stock is tracked for the whole product and is 0, so the shop lists the product as out of stock, whatever its variations have. Turn off Stock management here.', 'casoware-craftclock' ), 'cwcc-product-stock-warning cwcc-off' );
 	}
 
-	private static function render_warning( string $message ): void {
-		echo '<div class="inline notice notice-warning cwcc-warning"><p>' . esc_html( $message ) . '</p></div>';
+	/**
+	 * Arguments of the made-to-order quantity input.
+	 */
+	private static function quantity_field( string $id, string $name, string $value, string $wrapper_class ): array {
+		return array(
+			'id'                => $id,
+			'name'              => $name,
+			'value'             => $value,
+			'label'             => __( 'Can be made to order', 'casoware-craftclock' ),
+			'type'              => 'number',
+			'custom_attributes' => array(
+				'min'  => '0',
+				'step' => '1',
+			),
+			'desc_tip'          => true,
+			'description'       => __( 'How many more can be sold with the lead time. Counts down with each sale.', 'casoware-craftclock' ),
+			'wrapper_class'     => $wrapper_class . ' cwcc-quantity-field',
+		);
+	}
+
+	/**
+	 * Render the line that the script fills with what shoppers see.
+	 */
+	private static function render_summary( string $tag, string $classes, bool $with_label = true ): void {
+		printf(
+			'<%1$s class="%2$s">%3$s<span class="cwcc-summary" aria-live="polite"></span></%1$s>',
+			tag_escape( $tag ),
+			esc_attr( trim( $classes . ' cwcc-summary-line' ) ),
+			$with_label ? '<strong>' . esc_html__( 'Shoppers see:', 'casoware-craftclock' ) . '</strong> ' : ''
+		);
+	}
+
+	/**
+	 * Texts for the summary, as the shop shows them.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function shopper_texts(): array {
+		$lead_time = trim( (string) Settings::get( 'lead_time', '' ) );
+		return array(
+			'ready_to_ship' => (string) Settings::get( 'in_stock_value' ),
+			'made_to_order' => (string) Settings::get( 'made_to_order_label' ) . ( '' === $lead_time ? '' : ': ' . $lead_time ),
+			'out_of_stock'  => __( 'Out of stock', 'woocommerce' ), // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- WooCommerce's own text.
+			/* translators: 1: text while units are in stock, 2: number of units, 3: text for made-to-order units */
+			'then_one'      => __( '%1$s, after %2$s unit: %3$s', 'casoware-craftclock' ),
+			/* translators: 1: text while units are in stock, 2: number of units, 3: text for made-to-order units */
+			'then'          => __( '%1$s, after %2$s units: %3$s', 'casoware-craftclock' ),
+			'needs_stock'   => __( 'Nothing yet. Turn on stock management in WooCommerce > Settings > Products > Inventory first.', 'casoware-craftclock' ),
+		);
+	}
+
+	private static function render_warning( string $message, string $classes = '' ): void {
+		echo '<div class="cwcc-warning ' . esc_attr( $classes ) . '"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
 	/**
@@ -610,42 +695,20 @@ final class Admin {
 	 * @return array<string, string>
 	 */
 	private static function variation_modes(): array {
-		return array(
-			'follow'        => __( 'Follow product', 'casoware-craftclock' ),
-			'ready'         => __( 'Ready to ship', 'casoware-craftclock' ),
-			'made_to_order' => __( 'Made to order', 'casoware-craftclock' ),
-			'buckets'       => __( 'Stock buckets', 'casoware-craftclock' ),
-		);
+		return array( 'follow' => __( 'Follow product', 'casoware-craftclock' ) ) + self::product_modes();
 	}
 
 	/**
-	 * Modes of a simple product.
-	 *
-	 * @return array<string, string>
-	 */
-	private static function simple_modes(): array {
-		return array( 'follow' => __( 'Follow tag', 'casoware-craftclock' ) ) + self::variation_modes();
-	}
-
-	/**
-	 * Modes of a variable product. Quantities belong to its variations.
+	 * Modes of a product. The script removes the last one for a variable product, whose variations have the counts.
 	 *
 	 * @return array<string, string>
 	 */
 	private static function product_modes(): array {
-		return array_diff_key( self::simple_modes(), array( 'buckets' => '' ) );
-	}
-
-	/**
-	 * Text for each state.
-	 *
-	 * @return array<string, string>
-	 */
-	private static function state_labels(): array {
 		return array(
-			'ready_to_ship' => __( 'Ready to ship', 'casoware-craftclock' ),
-			'made_to_order' => __( 'Made to order', 'casoware-craftclock' ),
-			'out_of_stock'  => __( 'Out of stock', 'casoware-craftclock' ),
+			'follow'        => __( 'Follow the made-to-order tag', 'casoware-craftclock' ),
+			'ready'         => __( 'In stock only', 'casoware-craftclock' ),
+			'made_to_order' => __( 'Made to order only', 'casoware-craftclock' ),
+			'buckets'       => __( 'In stock first, then made to order', 'casoware-craftclock' ),
 		);
 	}
 }
