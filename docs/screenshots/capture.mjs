@@ -183,7 +183,7 @@ await shoot(
 	admin,
 	'variation-fields',
 	[admin.locator('.woocommerce_variation h3').first(), variation.locator('.cwcc-summary-line')],
-	12
+	4
 );
 
 // Wide enough for all columns of the table.
