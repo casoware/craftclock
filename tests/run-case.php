@@ -9,7 +9,8 @@ defined( 'ABSPATH' ) || exit;
 require __DIR__ . '/helpers.php';
 
 // Items have their own availability from a certain WooCommerce version on. These cases are about that, or about its absence.
-if ( str_starts_with( $args[0], 'old-woocommerce' ) ? supports_modes() : preg_match( '/^(bucket|admin|rest)-/', $args[0] ) && ! supports_modes() ) {
+// Older versions also sell the last units of any item twice by themselves, which is why they are too old.
+if ( str_starts_with( $args[0], 'old-woocommerce' ) ? supports_modes() : preg_match( '/^(bucket-|admin-|rest-|last-units$)/', $args[0] ) && ! supports_modes() ) {
 	echo "\n@@ skip\n";
 	return;
 }

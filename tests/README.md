@@ -31,7 +31,7 @@ check( 'one is left', 1, reload_product( $product )->get_stock_quantity() );
 
 `helpers.php` has the assertion and fixtures, `http.php` the shoppers: Store API and classic checkout, and `Shopper::checkout_together()` for simultaneous orders.
 
-Cases named `bucket-*`, `admin-*` and `rest-*` need the WooCommerce version that availability per item needs. With an older one they are skipped, and `old-woocommerce*` cases run instead: `WC_VERSION=11.2.3 tests/run.sh`.
+Cases named `bucket-*`, `admin-*` and `rest-*`, and `last-units`, need the WooCommerce version that availability per item needs. With an older one they are skipped, and `old-woocommerce*` cases run instead: `WC_VERSION=11.2.3 tests/run.sh`.
 
 `tag-same-as-1.0.0` compares a store that only uses the tag with release 1.0.0, which `run.sh` takes from the Git history.
 
