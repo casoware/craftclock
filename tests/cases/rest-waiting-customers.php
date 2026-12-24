@@ -126,3 +126,15 @@ if ( isset( $old['result'] ) ) {
 	$again = rest_api( $key, 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( array( 'id' => (int) strtok( $old['content'], ' ' ), 'stock_quantity' => 2, 'request_id' => "$prefix-out" ) ) ) )['json']['adjustments'][0];
 	check( 'result of an earlier version', array( true, null, 2 ), array( $again['repeated'], $again['waiting_customers'], $again['stock_quantity'] ) );
 }
+
+// Signed in without a WooCommerce API key, for example with a phone app: held back and asked in the admin.
+$user = get_user_by( 'login', 'admin' )->ID;
+$app  = 'admin:' . WP_Application_Passwords::create_new_application_password( $user, array( 'name' => 'Phone ' . wp_rand() ) )[0];
+foreach ( array( 'no answer' => null, 'true' => true, 'false' => false ) as $name => $value ) {
+	$item = $product();
+	told();
+	$change = array( 'id' => $item->get_id(), 'stock_quantity' => 3, 'request_id' => 'app-' . wp_rand() ) + ( null === $value ? array() : array( 'tell_waiting_customers' => $value ) );
+	rest_api( $app, 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( $change ) ) );
+	check( "phone app, adjustment, $name", array( array( 3, 0 ), null === $value ? array( (string) $user ) : array(), $value ? 1 : 0 ), array( buckets( $item ), get_post_meta( $item->get_id(), '_cwcc_waiting_question' ), count( told() ) ) );
+	delete_post_meta( $item->get_id(), '_cwcc_waiting_question' ); // Other cases look at the notice.
+}

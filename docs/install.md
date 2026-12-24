@@ -22,6 +22,8 @@ The plugin checks its GitHub releases through WordPress's own update system. A n
 
 ## Remove
 
+If a plugin that tells waiting customers is [connected to CraftClock](availability.md#connect-another-plugin), activate the connection first and CraftClock last. Turning CraftClock on can make items available again, and it asks before anybody is told. While CraftClock is off, the other plugin decides alone.
+
 Deactivating the plugin removes its labels and notices. Deleting it leaves the settings and the data stored on orders in the database, so a later reinstall picks up where you left off.
 
 If another system sent [stock adjustments](rest-api.md#adjust), their IDs of the last 30 days stay too, in the table `cwcc_adjustments` (with your site's table prefix). In a network each site has its own table, and WordPress removes it with the site.

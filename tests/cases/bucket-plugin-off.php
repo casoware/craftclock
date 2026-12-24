@@ -104,7 +104,9 @@ check( 'nothing left to repair', array(), $saved );
 $break();
 WP_CLI::runcommand( 'plugin deactivate casoware-craftclock --quiet' );
 WP_CLI::runcommand( 'plugin activate casoware-craftclock --quiet' );
-check( 'activation does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
+( new Shopper() )->get( '/' );
+wp_cache_flush();
+check( 'the first request after activation does it', array( 'instock', 'instock', 'instock' ), array( $status( $both['made'] ), $status( $variation ), $status( $parent ) ) );
 
 // And when WooCommerce is new enough again after it was too old. Its own version number does not tell: it stays at the
 // newest version that ever ran.

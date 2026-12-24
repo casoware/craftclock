@@ -103,7 +103,7 @@ A plugin that tells customers when a sold-out item is back can be [connected to 
 | `waiting_customers` | Read only. How many customers wait to hear that they can buy the item. `null` when no plugin counts them. |
 | `tell_waiting_customers` | Only in a request, and it counts for that request only. `true`: tell them, if the item can be bought. `false`: do not tell them; they stay on the list. |
 
-If you leave out `tell_waiting_customers`, they are told when `stock_status` changes from `outofstock` to `instock`, also when you only added made-to-order units, and not otherwise.
+If a request signed with a **WooCommerce API key** leaves out `tell_waiting_customers`, they are told when `stock_status` changes from `outofstock` to `instock`, also when you only added made-to-order units, and not otherwise.
 
 To let a person decide, write with `false` first and ask if `waiting_customers` in the response is above 0. After a yes, send `true` on its own:
 
@@ -114,7 +114,8 @@ To let a person decide, write with `false` first and ask if `waiting_customers` 
 [Adjustments](#adjust) have both fields, too.
 
 - A plugin that is not connected cannot be held back: it acts on every change to `instock`.
-- Requests with the login of a browser instead of an API key count as made by a merchant. Without `tell_waiting_customers` nobody is told, and the admin asks that user afterwards.
+- Every other request of a user who is signed in counts as made by a merchant: from a phone app, with an application password, or with the login of a browser. Without `tell_waiting_customers` nobody is told. The question then waits in the admin for that user. `true` and `false` work the same for all.
+- Requests for orders are never held back.
 
 ## Adjust
 

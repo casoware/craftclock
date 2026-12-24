@@ -45,9 +45,13 @@ final class Waiting_Customers {
 	/** User who gets the questions of a repair, null outside a repair. */
 	private static ?int $repair_user = null;
 
-	/** Whether a background job is running, and whether the REST request is about an order. */
+	/** Whether a background job is running, and what is known about the REST request. */
 	private static bool $is_job         = false;
 	private static bool $is_order_route = false;
+	private static bool $has_api_key    = false;
+
+	/** @var int[] Items that a form names with a yes. */
+	private static array $named = array();
 
 	/**
 	 * Initialize hooks.
@@ -68,11 +72,18 @@ final class Waiting_Customers {
 		add_action( 'shutdown', array( __CLASS__, 'settle' ), 1 );
 		add_action( 'shutdown', array( __CLASS__, 'settle' ), PHP_INT_MAX );
 
+		add_action( 'transition_post_status', array( __CLASS__, 'ask_after_schedule' ), 10, 3 );
+
+		// A yes, and WooCommerce refuses the change. It shows errors of the variation panels at once, others after a shutdown hook.
+		add_action( 'woocommerce_ajax_save_product_variations', array( __CLASS__, 'report_refused' ), PHP_INT_MAX );
+		add_action( 'shutdown', array( __CLASS__, 'report_refused' ), 2 );
+
 		// Jobs can run in a request with the cookies of a merchant.
 		add_action( 'action_scheduler_before_execute', array( __CLASS__, 'start_job' ) );
 		add_action( 'action_scheduler_after_execute', array( __CLASS__, 'end_job' ) );
 		add_action( 'action_scheduler_failed_execution', array( __CLASS__, 'end_job' ) );
 		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'note_route' ), 10, 3 );
+		add_filter( 'woocommerce_disable_rest_api_access_log', array( __CLASS__, 'note_api_key' ) ); // Runs only for requests with a key.
 
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_script' ), 20 );
 		add_action( 'admin_notices', array( __CLASS__, 'render_notices' ) );
@@ -171,8 +182,8 @@ final class Waiting_Customers {
 			return false;
 		}
 		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
-			// WordPress sets this for a browser that is logged in. WooCommerce's own admin pages save products this way.
-			return true === ( $GLOBALS['wp_rest_auth_cookie'] ?? null ) && ! self::$is_order_route;
+			// Without a key somebody signed in: with a phone app, or in the browser, as WooCommerce's own admin pages do.
+			return ! self::$has_api_key && ! self::$is_order_route;
 		}
 		if ( ! is_admin() || self::is_order_request() ) {
 			return false;
@@ -211,6 +222,7 @@ final class Waiting_Customers {
 		// phpcs:enable
 		if ( in_array( $answer, array( 'yes', 'no' ), true ) && is_string( $items ) ) {
 			self::$answers = array_fill_keys( wp_parse_id_list( $items ), 'yes' === $answer );
+			self::$named   = 'yes' === $answer ? wp_parse_id_list( $items ) : array();
 		}
 	}
 
@@ -245,7 +257,7 @@ final class Waiting_Customers {
 	 * What a shopper can get, from the stored values. An item is listed when only its stock or its product can keep it
 	 * from being for sale.
 	 *
-	 * @return array{listed: bool, for_sale: bool, ready: float, made_to_order: int, state: string, name: string}
+	 * @return array{listed: bool, for_sale: bool, backorder: bool, ready: float, made_to_order: int, state: string, name: string}
 	 */
 	private static function read_offer( int $id ): array {
 		Stock::forget_caches( $id );
@@ -258,10 +270,11 @@ final class Waiting_Customers {
 		return array(
 			'listed'        => $is_listed,
 			'for_sale'      => $is_listed && $product->is_in_stock() && ( ! $product->get_parent_id() || 'publish' === get_post_status( $product->get_parent_id() ) ),
+			'backorder'     => 'onbackorder' === $product->get_stock_status(),
 			'ready'         => $product->managing_stock() ? (float) $product->get_stock_quantity() : 0.0,
 			'made_to_order' => Stock::is_bucket( $product ) ? Stock::get_made_to_order_quantity( $product ) : 0,
 			'state'         => $product->is_type( 'variable' ) ? '' : Stock::get_state( $product ),
-			'name'          => html_entity_decode( wp_strip_all_tags( $product->get_name() ), ENT_QUOTES ),
+			'name'          => html_entity_decode( wp_strip_all_tags( $product->get_title() . ( $product->is_type( 'variation' ) ? ' - ' . Admin::variation_name( $product ) : '' ) ), ENT_QUOTES ),
 		);
 	}
 
@@ -269,6 +282,7 @@ final class Waiting_Customers {
 		return array(
 			'listed'        => false,
 			'for_sale'      => false,
+			'backorder'     => false,
 			'ready'         => 0.0,
 			'made_to_order' => 0,
 			'state'         => 'out_of_stock',
@@ -294,7 +308,8 @@ final class Waiting_Customers {
 	public static function settle(): void {
 		foreach ( array_filter( self::$before ) as $id => $before ) {
 			$offer = self::read_offer( $id );
-			if ( ! $offer['for_sale'] || ( $before['for_sale'] && $offer['ready'] <= $before['ready'] && $offer['made_to_order'] <= $before['made_to_order'] ) ) {
+			$is_more = ! $before['for_sale'] || $offer['ready'] > $before['ready'] || $offer['made_to_order'] > $before['made_to_order'] || ( $before['backorder'] && ! $offer['backorder'] );
+			if ( ! $offer['for_sale'] || ! $is_more ) {
 				continue; // Also with a yes: the variation panels were saved and told in a request of their own.
 			}
 			if ( ! empty( self::$answers[ $id ] ) ) {
@@ -302,11 +317,58 @@ final class Waiting_Customers {
 			} elseif ( isset( self::$answers[ $id ] ) ) {
 				delete_post_meta( $id, self::QUESTION_META );
 			} elseif ( self::count( $id ) ) {
-				$user = self::$repair_user ?? get_current_user_id();
-				if ( ! in_array( (string) $user, get_post_meta( $id, self::QUESTION_META ), true ) ) {
-					add_post_meta( $id, self::QUESTION_META, $user );
-				}
+				self::ask_later( $id, self::$repair_user ?? get_current_user_id() );
 			}
+		}
+	}
+
+	/**
+	 * Store the question for a user, 0 for everybody who may edit the item.
+	 */
+	private static function ask_later( int $id, int $user ): void {
+		if ( ! in_array( (string) $user, get_post_meta( $id, self::QUESTION_META ), true ) ) {
+			add_post_meta( $id, self::QUESTION_META, $user );
+		}
+	}
+
+	/**
+	 * A scheduled product goes live, usually without a merchant. Its author is asked.
+	 *
+	 * @param string   $status New status.
+	 * @param string   $former Former status.
+	 * @param \WP_Post $post   Post.
+	 */
+	public static function ask_after_schedule( $status, $former, $post ): void {
+		if ( 'publish' !== $status || 'future' !== $former || 'product' !== $post->post_type || ! has_filter( 'cwcc_waiting_customers' ) || self::has_to_ask() ) {
+			return;
+		}
+		$product = wc_get_product( $post->ID );
+		$ids     = $product && $product->is_type( 'variable' ) ? $product->get_children() : array();
+		foreach ( array( $post->ID, ...$ids ) as $id ) {
+			if ( self::count( $id ) && self::read_offer( $id )['for_sale'] ) {
+				self::ask_later( $id, user_can( (int) $post->post_author, 'edit_post', $id ) ? (int) $post->post_author : 0 );
+			}
+		}
+	}
+
+	/**
+	 * The page was out of date and WooCommerce refused a change: say that the yes was not followed.
+	 */
+	public static function report_refused(): void {
+		if ( ! self::$named || ! class_exists( '\WC_Admin_Meta_Boxes', false ) || ! \WC_Admin_Meta_Boxes::$meta_box_errors ) {
+			return;
+		}
+		self::settle();
+		$names = array();
+		foreach ( self::$named as $id ) {
+			if ( ! isset( self::$told[ $id ] ) && self::count( $id ) ) {
+				$names[] = self::read_offer( $id )['name'];
+			}
+		}
+		self::$named = array();
+		if ( $names ) {
+			/* translators: %s: products or variations */
+			\WC_Admin_Meta_Boxes::add_error( esc_html( sprintf( __( 'The save was not complete, so nobody was told about: %s. The customers keep waiting. Check the quantities and save again.', 'casoware-craftclock' ), implode( '; ', $names ) ) ) );
 		}
 	}
 
@@ -351,8 +413,17 @@ final class Waiting_Customers {
 	 * @return mixed
 	 */
 	public static function note_route( $response, $handler, $request ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed
-		self::$is_order_route = (bool) preg_match( '#^/wc/store/|/orders(/|$)#', $request->get_route() );
+		self::$is_order_route = (bool) preg_match( '#^/wc/store/|/(orders|refunds)(/|$)|/abilities/[^/]+/order#', $request->get_route() );
 		return $response;
+	}
+
+	/**
+	 * @param bool $value Value of the filter, not changed.
+	 * @return bool
+	 */
+	public static function note_api_key( $value ) {
+		self::$has_api_key = true;
+		return $value;
 	}
 
 	/* ---- Question before saving, in the product editor ---- */
@@ -540,7 +611,7 @@ final class Waiting_Customers {
 				<input type="hidden" name="items" value="<?php echo esc_attr( implode( ',', array_keys( $questions ) ) ); ?>">
 				<?php wp_nonce_field( self::ANSWER_ACTION, '_wpnonce', false ); // Not the referer: the form can come from an Ajax request. ?>
 				<p><strong><?php esc_html_e( 'Customers are waiting for items that can be ordered now. Tell them?', 'casoware-craftclock' ); ?></strong>
-				<?php esc_html_e( 'Nobody has been told yet. A message cannot be taken back.', 'casoware-craftclock' ); ?></p>
+				<?php esc_html_e( 'Nobody has been told yet. A message cannot be taken back. With “Not now” they keep waiting, and you are asked again with the next units.', 'casoware-craftclock' ); ?></p>
 				<div class="cwcc-questions">
 					<?php
 					foreach ( $questions as $id => $question ) {

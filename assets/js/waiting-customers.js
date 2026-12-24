@@ -28,13 +28,19 @@
 		}
 
 		/* What an item will offer. The summary "Shoppers see" follows every field that decides about it. */
-		function read($summary, mode, stock, quantity) {
+		function read($summary, mode, stock, quantity, backorder) {
 			var match = /cwcc-state-(\w+)/.exec($summary.attr('class') || '');
 			return match && {
 				state: match[1],
 				ready: number(stock),
-				made: 'buckets' === mode ? number(quantity) : 0
+				made: 'buckets' === mode ? number(quantity) : 0,
+				backorder: backorder
 			};
+		}
+
+		/* Without a count, the merchant sets the stock status. More units on backorder count as units. */
+		function onBackorder(counted, stock, status) {
+			return counted ? number(stock) <= 0 : 'onbackorder' === status;
 		}
 
 		function sharedStock() {
@@ -46,7 +52,8 @@
 				$('#cwcc-product-fields, #inventory_product_data').find('.cwcc-summary'),
 				$('#cwcc_product_availability').val(),
 				$('#_manage_stock').is(':checked') ? $('#_stock').val() : 0,
-				$('#cwcc_product_made_to_order_quantity').val()
+				$('#cwcc_product_made_to_order_quantity').val(),
+				onBackorder($('#_manage_stock').is(':checked'), $('#_stock').val(), $('[name="_stock_status"]').filter('select, :checked').val())
 			);
 		}
 
@@ -58,17 +65,20 @@
 				$panel.find('.cwcc-summary'),
 				value($panel, '.cwcc-variation-mode'),
 				$panel.find('.variable_manage_stock').is(':checked') ? value($panel, '[name^="variable_stock["]') : sharedStock(),
-				value($panel, '[name^="cwcc_made_to_order_quantity["]')
+				value($panel, '[name^="cwcc_made_to_order_quantity["]'),
+				onBackorder($panel.find('.variable_manage_stock').is(':checked'), value($panel, '[name^="variable_stock["]'), value($panel, '[name^="variable_stock_status"]'))
 			);
 		}
 
 		function readRow($row) {
 			var $stock = $row.find('[data-field="stock"]');
-			return data.items[$row.attr('data-id')] && data.items[$row.attr('data-id')].listed && read(
+			var item = data.items[$row.attr('data-id')];
+			return item && item.listed && read(
 				$row.find('.cwcc-summary'),
 				value($row, '[data-field="availability"]'),
 				$stock.is(':enabled') ? $stock.val() : sharedStock(),
-				value($row, '[data-field="quantity"]')
+				value($row, '[data-field="quantity"]'),
+				$stock.is(':enabled') ? onBackorder(true, $stock.val()) : item.backorder
 			);
 		}
 
@@ -102,7 +112,7 @@
 					$.each(data.items, function (id, item) {
 						var stock = item.shared ? number(sharedStock()) : item.ready;
 						if (Number(id) !== data.product && item.listed && ('out_of_stock' !== item.state || stock > item.ready)) {
-							offers[id] = { state: 'out_of_stock' === item.state ? item.sold_as : item.state, ready: stock, made: item.made_to_order };
+							offers[id] = { state: 'out_of_stock' === item.state ? item.sold_as : item.state, ready: stock, made: item.made_to_order, backorder: item.backorder };
 						}
 					});
 					$('.cwcc-row').each(function () {
@@ -122,7 +132,7 @@
 				var item = data.items[id];
 				var available = offer && 'out_of_stock' !== offer.state;
 				anyVariation = anyVariation || (available && Number(id) !== data.product);
-				if (item && available && (!item.for_sale || offer.ready > item.ready || offer.made > item.made_to_order)) {
+				if (item && available && (!item.for_sale || offer.ready > item.ready || offer.made > item.made_to_order || (item.backorder && !offer.backorder))) {
 					found.push({ id: Number(id), name: item.name, waiting: item.waiting, offer: offer });
 				}
 			});

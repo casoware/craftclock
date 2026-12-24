@@ -771,11 +771,18 @@ final class Admin {
 	}
 
 	/**
-	 * Attribute values of a variation, or its ID when it has none.
+	 * Attribute values of a variation, or its ID when it has no attributes. WooCommerce leaves out the values in names of
+	 * variations with three attributes or more, and always those that stand for any value.
 	 */
-	private static function variation_name( \WC_Product $variation ): string {
-		$name = wp_strip_all_tags( wc_get_formatted_variation( $variation, true, false ) );
-		return '' === $name ? '#' . $variation->get_id() : $name;
+	public static function variation_name( \WC_Product $variation ): string {
+		$values = array();
+		foreach ( $variation->get_attributes() as $name => $value ) {
+			$values[] = '' === $value
+				/* translators: %s: name of an attribute, for example "Color" */
+				? sprintf( __( 'Any %s', 'casoware-craftclock' ), wc_attribute_label( $name, $variation ) )
+				: wc_get_formatted_variation( array( "attribute_$name" => $value ), true, false );
+		}
+		return $values ? wp_strip_all_tags( implode( ', ', $values ) ) : '#' . $variation->get_id();
 	}
 
 	private static function is_stock_management_on(): bool {

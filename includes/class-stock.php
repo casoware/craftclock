@@ -527,8 +527,15 @@ final class Stock {
 	}
 
 	/**
-	 * Repair once after WooCommerce was too old. It can go back and forth between two versions, and its own version
-	 * number and update hook only follow the first time.
+	 * Activation: repair with the next request. In this one, plugins that work with this one may not be connected yet.
+	 */
+	public static function repair_later(): void {
+		update_option( self::SUPPORTED_OPTION, '', true );
+	}
+
+	/**
+	 * Repair once after an activation, and after WooCommerce was too old. It can go back and forth between two versions,
+	 * and its own version number and update hook only follow the first time.
 	 */
 	public static function repair_when_supported(): void {
 		$supported = self::is_supported() ? 'yes' : 'no';

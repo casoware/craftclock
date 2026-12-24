@@ -4,6 +4,7 @@
  * requests of a merchant, without the script of the product editor unless "answer" says so.
  */
 defined( 'ABSPATH' ) || exit;
+require_once dirname( __DIR__ ) . '/rest.php';
 
 use Casoware\CraftClock\Stock;
 
@@ -221,6 +222,15 @@ $merchant->post( "/wp-json/wc/v3/products/{$product->get_id()}?_wpnonce=" . $non
 check( 'admin page over REST: asked', array( array( $product->get_id() ), array(), array( 4, 0 ) ), array( $asked()[0], told(), buckets( $product ) ) );
 $click( array( $product->get_id() => 'no' ) );
 
+// So does anybody who signs in without a WooCommerce API key, for example with a phone app.
+$app = WP_Application_Passwords::create_new_application_password( get_user_by( 'login', 'admin' )->ID, array( 'name' => 'Phone ' . wp_rand() ) )[0];
+foreach ( array( 'left out' => null, 'false' => false, 'true' => true ) as $name => $value ) {
+	$product = $sold_out();
+	$done    = rest_api( "admin:$app", 'PUT', "products/{$product->get_id()}", array( 'stock_quantity' => 4 ) + ( null === $value ? array() : array( 'casoware_craftclock' => array( 'tell_waiting_customers' => $value ) ) ) );
+	check( "phone app, $name", array( 200, null === $value ? array( $product->get_id() ) : array(), $value ? array( $product->get_id() . ' status' ) : array() ), array( $done['status'], $asked()[0], told() ) );
+	$click( array( $product->get_id() => 'no' ) );
+}
+
 // A copy of a product does not take the question with it.
 $product = $sold_out();
 $submit( $product, array( '_stock' => '3' ) );
@@ -249,6 +259,76 @@ foreach ( array( 'cancelled in the list', 'cancelled in the editor', 'refunded' 
 $product = $sold_out();
 wc_update_product_stock( $product, 3 );
 check( 'without a merchant: told as always', array( array( $product->get_id() . ' status' ), array() ), array( told(), $asked()[0] ) );
+
+$product = $sold_out( 0 );
+wc_update_product_stock( $product, 2 );
+$order = create_order( array( array( reload_product( $product ), 2 ) ) );
+set_waiting( $product, 6 );
+told();
+rest_api( "admin:$app", 'PUT', "orders/{$order->get_id()}", array( 'status' => 'cancelled' ) );
+check( 'order cancelled with a phone app: told as always', array( array( $product->get_id() . ' status' ), array() ), array( told(), $asked()[0] ) );
+
+/* ---- From backorder to in stock, without counts ---- */
+foreach ( array( '' => array(), 'yes' => array( 'action' ), 'no' => array() ) as $value => $why ) {
+	$product = simple_product( array( 'stock_status' => 'onbackorder' ) );
+	set_waiting( $product, 3 );
+	$submit( $product, array( '_stock_status' => 'instock' ) + ( $value ? $answer( $value, $product ) : array() ) );
+	check( "backorder to in stock, answer '$value'", array( $value ? array() : array( $product->get_id() ), count( $why ) ), array( $asked()[0], count( told() ) ) );
+	$click( array( $product->get_id() => 'no' ) );
+}
+
+/* ---- WooCommerce refuses the change, because the item was sold since the page was opened ---- */
+$product = $sold_out();
+wc_update_product_stock( $product, 3 );
+set_waiting( $product, 6 );
+told();
+$submit( $product, array( '_stock' => '9', '_original_stock' => '5' ) + $answer( 'yes', $product ) );
+$text = visible_text( $merchant->get( "/wp-admin/post.php?post={$product->get_id()}&action=edit" )['body'] );
+check( 'refused: nobody told, and the merchant hears it', array( array( 3, 0 ), array(), true ), array( buckets( $product ), told(), str_contains( html_entity_decode( $text, ENT_QUOTES ), "nobody was told about: " . html_entity_decode( $product->get_name(), ENT_QUOTES ) . '.' ) ) );
+list( $parent, $all ) = $variations( 3 );
+$fields = array_merge( $panel( $all[1], 9 ), array( 'product_id' => $parent->get_id(), 'variable_original_stock' => array( 7 ), 'attribute_length' => array( '2 m' ) ), $answer( 'yes', $all[1] ) );
+$text   = visible_text( $merchant->post( '/wp-admin/admin-ajax.php', $fields )['body'] );
+check( 'refused in a panel', array( 3, array(), true ), array( reload_product( $all[1] )->get_stock_quantity(), told(), str_contains( $text, 'nobody was told about: Rope - 2 m.' ) ) );
+
+/* ---- A scheduled product goes live ---- */
+$author = wp_insert_user( array( 'user_login' => 'gone' . wp_rand(), 'user_pass' => 'secret', 'user_email' => 'gone' . wp_rand() . '@example.com', 'role' => 'subscriber' ) );
+foreach ( array( 'its author' => array( 1, '1' ), 'everybody, if the author may not edit' => array( $author, '0' ) ) as $who => list( $user, $row ) ) {
+	$product = $sold_out();
+	$submit( $product, array( '_stock' => '4', 'aa' => '2030' ) + $answer( 'yes', $product ) );
+	check( 'scheduled: nobody told, nobody asked', array( 'future', array(), array() ), array( reload_product( $product )->get_status(), told(), $asked()[0] ) );
+	wp_update_post( array( 'ID' => $product->get_id(), 'post_author' => $user ) );
+	WP_CLI::runcommand( "eval 'cwcc_test_waiting_customers(); wp_publish_post( {$product->get_id()} );'" );
+	wp_cache_flush();
+	check( "live: asks $who", array( 'publish', array(), array( $row ), array( $product->get_id() ) ), array( get_post_status( $product->get_id() ), told(), get_post_meta( $product->get_id(), '_cwcc_waiting_question' ), $asked()[0] ) );
+	$click( array( $product->get_id() => 'no' ) );
+}
+
+/* ---- Names tell variations apart ---- */
+$attributes = array();
+foreach ( array( 'Length', 'Color', 'Plug' ) as $one ) {
+	$attribute = new WC_Product_Attribute();
+	$attribute->set_name( $one );
+	$attribute->set_options( array( 'A', 'B' ) );
+	$attribute->set_variation( true );
+	$attributes[] = $attribute;
+}
+$cable = save_product( new WC_Product_Variable(), array( 'name' => 'Cable', 'attributes' => $attributes ) );
+$plugs = array();
+foreach ( array( array( 'A', 'A', 'B' ), array( 'A', 'B', '' ) ) as $values ) {
+	$one = new WC_Product_Variation();
+	$one->set_parent_id( $cable->get_id() );
+	$one->set_attributes( array_combine( array( 'length', 'color', 'plug' ), $values ) );
+	$plugs[] = save_product( $one, array( 'regular_price' => '10', 'manage_stock' => true, 'stock_quantity' => 0 ) );
+	set_waiting( $one, 2 );
+}
+$editor = $merchant->get( "/wp-admin/post.php?post={$cable->get_id()}&action=edit" )['body'];
+$rest   = "/wp-json/wc/v3/products/{$cable->get_id()}/variations/batch?_wpnonce=" . $nonce( 'wp_rest' );
+$merchant->post( $rest, array( 'update' => array_map( static fn( $one ) => array( 'id' => $one->get_id(), 'stock_quantity' => 1 ), $plugs ) ) );
+$text = $asked()[1];
+foreach ( array( 'Cable - A, A, B', 'Cable - A, B, Any Plug' ) as $label ) {
+	check( "name: $label", array( true, true ), array( str_contains( $editor, "\"name\":\"$label\"" ), str_contains( $text, "wait for $label (" ) ) );
+}
+$click( array( 'all' => 'no' ), implode( ',', $asked()[0] ) );
 
 /* ---- Many questions ---- */
 $many = array();

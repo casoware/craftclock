@@ -196,15 +196,22 @@ Some stores have a plugin that keeps a list of customers who want to hear when a
 
 ![Question before saving: two variations with the number of customers who wait for each, and the buttons Save and tell them, Save, don't tell them, and Cancel](images/waiting-customers.png)
 
-You are asked when customers wait for an item, it can be bought after the save, and the save made it available or raised one of its two numbers.
+You are asked when customers wait for an item, it can be bought after the save, and the save made it available or raised one of its two numbers. Changing an item without a count from **On backorder** to **In stock** also asks.
 
 - **Save and tell them** tells the customers of all items in the list.
 - **Save, don't tell them** counts for this save only. The customers stay on the list, and the next save that adds units asks again.
 - **Cancel** saves nothing.
 
-Quick edit, bulk edit, the bulk actions for variations and the product import cannot ask before they save. They tell nobody, and a notice in the admin asks you afterwards: **Tell them now** or **Not now**. If the item is sold out again by then, or nobody is waiting any more, nobody is told. The notice is for the user who saved the item. After the plugin was turned on again and made items available, everyone who can edit products sees it.
+Quick edit, bulk edit, the bulk actions for variations, the product import and a **phone app** cannot ask before they save. They tell nobody, and a notice in the admin asks you afterwards:
 
-You are not asked when units come back from a cancelled or refunded order, or when an API client changes the numbers. The customers are then told whenever a sold-out item becomes available, as the other plugin does by itself. API clients can [decide this too](rest-api.md#waiting-customers).
+- **Tell them now** tells them. If the item is sold out again by then, or nobody is waiting any more, nobody is told.
+- **Not now** keeps them on the list, and you are asked again with the next units.
+
+The notice waits until you answer. It belongs to the user who saved the item, and other users do not see it. It appears on the admin pages of WordPress and the products list, but not on **WooCommerce > Home** and in **Analytics**, which hide notices. When a scheduled product goes live, its author is asked. If the author may not edit it, everyone who can edit products is asked. They are also asked when CraftClock is turned on again and that makes items available.
+
+If somebody bought the item while you had the page open, WooCommerce may refuse your new quantity. Nobody is told then, even after **Save and tell them**. A message above the product says so. Check the quantity and save again.
+
+You are not asked when units come back from a cancelled or refunded order, or when a system with a WooCommerce API key changes the numbers. The customers are then told whenever a sold-out item becomes available, as the other plugin does by itself. Such a system can [decide this too](rest-api.md#waiting-customers).
 
 ### Connect another plugin
 

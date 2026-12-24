@@ -80,7 +80,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
-- No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it.
+- No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it. This includes every REST write of a signed-in user without a WooCommerce API key, for example from a phone app.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 
 ## Names that must not change
