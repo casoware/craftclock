@@ -24,6 +24,29 @@ add_filter(
 );
 
 /*
+ * Two requests that meet at a certain point, for cases about races. Headers: "X-Test-Wait: 1" starts a second later,
+ * "X-Test-Pause: _qty" stops for two seconds right before that value of a new order line is written.
+ */
+if ( isset( $_SERVER['HTTP_X_TEST_WAIT'] ) ) {
+	usleep( (int) ( 1000000 * (float) $_SERVER['HTTP_X_TEST_WAIT'] ) );
+}
+if ( isset( $_SERVER['HTTP_X_TEST_PAUSE'] ) ) {
+	add_filter(
+		'add_order_item_metadata',
+		static function ( $check, $id, $key ) {
+			static $is_done = false;
+			if ( ! $is_done && $key === $_SERVER['HTTP_X_TEST_PAUSE'] ) {
+				$is_done = true;
+				sleep( 2 );
+			}
+			return $check;
+		},
+		10,
+		3
+	);
+}
+
+/*
  * A plugin that keeps customers who wait for an item, as documented for Waiting_Customers. Only while a case uses it.
  * It counts in options and writes down whom it told, and why: a change of stock status, or the plugin's action.
  */

@@ -116,7 +116,7 @@ final class Shopper {
 	 * Call routes below /wc/v3/, or whole ones that start with a slash, at the same moment.
 	 *
 	 * @param string $credentials From api_key().
-	 * @param array  $requests    List of array( method, route, data ).
+	 * @param array  $requests    List of array( method, route, data, more headers ).
 	 * @return array Responses in the same order.
 	 */
 	public static function rest_together( string $credentials, array $requests ): array {
@@ -126,7 +126,7 @@ final class Shopper {
 	private static function rest_requests( string $credentials, array $requests ): array {
 		$headers = array( 'Authorization: Basic ' . base64_encode( $credentials ), 'Content-Type: application/json', 'X-Forwarded-Proto: https' );
 		return array_map(
-			static fn( array $request ): array => array( new self(), $request[0], '/wp-json' . ( str_starts_with( $request[1], '/' ) ? $request[1] : "/wc/v3/$request[1]" ), wp_json_encode( $request[2] ), $headers ),
+			static fn( array $request ): array => array( new self(), $request[0], '/wp-json' . ( str_starts_with( $request[1], '/' ) ? $request[1] : "/wc/v3/$request[1]" ), wp_json_encode( $request[2] ), array_merge( $headers, $request[3] ?? array() ) ),
 			$requests
 		);
 	}
