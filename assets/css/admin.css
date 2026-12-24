@@ -87,7 +87,6 @@
 
 #cwcc_bulk_availability th {
 	font-weight: 600;
-	white-space: nowrap;
 }
 
 #cwcc_bulk_availability thead {
@@ -106,6 +105,11 @@
 	border-top: 1px solid #f0f0f1;
 }
 
+/* The other columns wrap, so the choice gives way too when there is little room. */
+#cwcc_bulk_availability th:nth-child(3) {
+	width: 30%;
+}
+
 #cwcc_bulk_availability .cwcc-check {
 	padding-right: 0;
 	width: 1px;
@@ -114,7 +118,7 @@
 #cwcc_bulk_availability .cwcc-name small {
 	color: #646970;
 	display: block;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 #cwcc_bulk_availability input[type="checkbox"] {
@@ -134,11 +138,13 @@
 
 #cwcc_bulk_availability select {
 	font-size: 13px;
-	width: 250px;
+	max-width: 250px;
+	min-width: 130px;
+	width: 100%;
 }
 
 #cwcc_bulk_availability input[type="number"] {
-	width: 70px;
+	width: 64px;
 }
 
 #cwcc_bulk_availability .button {
