@@ -11,7 +11,7 @@ All settings are on one screen: **WooCommerce → Casoware CraftClock**. It is a
 | Line | Meaning |
 |---|---|
 | WooCommerce | Whether WooCommerce is active. |
-| Made-to-order product tag | The tag slug the plugin looks for, and whether a product tag with that slug exists. `not found yet` means no product can be made to order until you create the tag or correct the slug. |
+| Made-to-order product tag | The tag slug the plugin looks for, and whether a product tag with that slug exists. `not found yet` means no product is made to order until you create the tag or correct the slug, unless its [Availability](availability.md) says so. |
 | Current lead time | The saved lead time, or `not set`. |
 
 ## General

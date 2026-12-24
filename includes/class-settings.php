@@ -282,7 +282,7 @@ final class Settings {
 				<li><strong><?php esc_html_e( 'Made-to-order product tag:', 'casoware-craftclock' ); ?></strong> <code><?php echo esc_html( $settings['tag_slug'] ); ?></code> — <?php echo $tag_exists ? esc_html__( 'found', 'casoware-craftclock' ) : esc_html__( 'not found yet', 'casoware-craftclock' ); ?></li>
 				<li><strong><?php esc_html_e( 'Current lead time:', 'casoware-craftclock' ); ?></strong> <?php echo '' !== $settings['lead_time'] ? esc_html( $settings['lead_time'] ) : esc_html__( 'not set', 'casoware-craftclock' ); ?></li>
 			</ul>
-			<p class="description"><?php esc_html_e( 'A product is treated as made to order when the configured product tag is applied to it. Variations inherit the tag from their parent product.', 'casoware-craftclock' ); ?></p>
+			<p class="description"><?php esc_html_e( 'A product is treated as made to order when the configured product tag is applied to it. Variations inherit the tag from their parent product. An Availability set on a product or variation wins over the tag.', 'casoware-craftclock' ); ?></p>
 
 			<form method="post" action="options.php">
 				<?php settings_fields( self::OPTION_GROUP ); ?>
@@ -301,11 +301,11 @@ final class Settings {
 				</table>
 
 				<h2><?php esc_html_e( 'Items with their own availability', 'casoware-craftclock' ); ?></h2>
-				<p><?php esc_html_e( 'Used for products and variations whose Availability is set. It wins over the product tag. Placeholders for the texts: {in_stock_value}, {ready_quantity}, {made_to_order_label}, {lead_time}, and {lead_time_suffix}.', 'casoware-craftclock' ); ?></p>
+				<p><?php esc_html_e( 'Used for products and variations whose Availability is set. It wins over the product tag. Placeholders for the texts: {in_stock_value}, {made_to_order_label}, {lead_time}, and {lead_time_suffix}.', 'casoware-craftclock' ); ?></p>
 				<table class="form-table" role="presentation">
 					<?php self::render_text_row( 'ready_text', __( 'Product page: in stock', 'casoware-craftclock' ), $settings['ready_text'], __( 'Leave empty to show the stock text of WooCommerce.', 'casoware-craftclock' ), true ); ?>
 					<?php self::render_text_row( 'made_to_order_text', __( 'Product page: made to order', 'casoware-craftclock' ), $settings['made_to_order_text'], __( 'Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
-					<?php self::render_text_row( 'limited_text', __( 'Note: more than are in stock', 'casoware-craftclock' ), $settings['limited_text'], __( 'On the product page and on cart lines. Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
+					<?php self::render_text_row( 'limited_text', __( 'Note: more than are in stock', 'casoware-craftclock' ), $settings['limited_text'], __( 'On the product page and on cart lines. {ready_quantity} is the number of units in stock. Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
 					<?php self::render_text_row( 'switched_text', __( 'Note: other items are made to order', 'casoware-craftclock' ), $settings['switched_text'], __( 'On cart lines. Leave empty to show nothing.', 'casoware-craftclock' ), true ); ?>
 					<tr>
 						<th scope="row"><label for="cwcc-mixed-text"><?php esc_html_e( 'Added to the cart and checkout notice', 'casoware-craftclock' ); ?></label></th>
