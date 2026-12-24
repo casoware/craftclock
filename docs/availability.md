@@ -129,6 +129,7 @@ The numbers go down when WooCommerce takes stock for an order: when it is paid, 
 | Refund with **Restock refunded items** | Made-to-order units go back first, to **Can be made to order** ([or to the shelf](settings.md#items-with-their-own-availability)), then shelf units. |
 | You raise a quantity on the order screen | Made-to-order units are used first if the order already has some, otherwise shelf units. |
 | You lower a quantity or remove a line | Made-to-order units go back first. |
+| You change a quantity while the order holds no stock, for example an unpaid order | Neither number changes. What the line says is decided again with the rules above. |
 
 An order added in the admin or through the REST API has no checkout. The same rules apply when WooCommerce takes its stock, and the result is saved on the order then.
 
@@ -155,4 +156,10 @@ WooCommerce's **Hold stock (minutes)** setting covers both numbers: units in an 
 
 WooCommerce knows only the number on the shelf, so only those units can be bought. An item with 0 on the shelf can still be listed as in stock until you save it, but it cannot be bought. Both numbers are kept for when you turn the plugin on again.
 
-While it is off, cancelling or restocking an order adds all of its units to the stock quantity, also those that were made to order. Check the number afterwards.
+While it is off, cancelling or restocking an order adds all of its units to the stock quantity, also those that were made to order. Raising a quantity takes the extra units from the stock quantity.
+
+When you turn it on again:
+
+- Items that were marked out of stock although some can be made are for sale again, and backorders are off again for "in stock first" items.
+- Units that went back to stock in the meantime are not returned a second time. They stay in **Quantity in stock**: move the ones that still have to be made to **Can be made to order**.
+- An order line whose quantity was changed shows no availability until you edit and save the items of the order, or its stock is taken. On an unpaid order, the payment page asks the customer once to confirm if units have to be made.

@@ -42,6 +42,8 @@ spl_autoload_register(
 	}
 );
 
+register_activation_hook( CWCC_FILE, array( Stock::class, 'repair_after_activation' ) );
+
 Settings::init();
 Stock::init();
 Order_Stock::init();

@@ -440,6 +440,37 @@ final class Stock {
 	}
 
 	/**
+	 * While the plugin was off, WooCommerce marked saved items without ready units as out of stock, and backorders
+	 * could be turned on. Save the items this happened to, and no others.
+	 */
+	public static function repair_after_activation(): void {
+		global $wpdb;
+
+		if ( ! function_exists( 'WC' ) ) {
+			return;
+		}
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT DISTINCT mode.post_id FROM {$wpdb->postmeta} mode
+				JOIN {$wpdb->postmeta} managed ON managed.post_id = mode.post_id AND managed.meta_key = '_manage_stock' AND managed.meta_value = 'yes'
+				LEFT JOIN {$wpdb->postmeta} quantity ON quantity.post_id = mode.post_id AND quantity.meta_key = %s
+				LEFT JOIN {$wpdb->postmeta} status ON status.post_id = mode.post_id AND status.meta_key = '_stock_status'
+				LEFT JOIN {$wpdb->postmeta} backorders ON backorders.post_id = mode.post_id AND backorders.meta_key = '_backorders'
+				WHERE mode.meta_key = %s AND mode.meta_value = 'buckets'
+				AND ( backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )",
+				self::QUANTITY_META,
+				self::MODE_META
+			)
+		);
+		foreach ( $ids as $id ) {
+			$product = wc_get_product( $id );
+			if ( $product && self::has_bucket_mode( $product ) ) {
+				$product->save();
+			}
+		}
+	}
+
+	/**
 	 * @param int       $minutes Minutes.
 	 * @param \WC_Order $order   Order.
 	 * @return int
