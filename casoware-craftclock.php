@@ -43,6 +43,9 @@ spl_autoload_register(
 );
 
 Settings::init();
+Stock::init();
+Order_Stock::init();
+Product_Page::init();
 Plugin::init();
 Admin::init();
 Rest::init();

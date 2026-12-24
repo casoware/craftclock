@@ -11,6 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Plugin {
 	private const ORDER_FLAG_META        = '_cwcc_has_made_to_order';
+	private const ORDER_LABEL_META       = '_cwcc_made_to_order_label';
 	private const ITEM_META_AVAILABILITY = 'Availability';
 	private const ITEM_META_LEAD_TIME    = 'Production Lead Time';
 
@@ -26,6 +27,7 @@ final class Plugin {
 		// Classic Cart/Checkout notice fallbacks. Blocks use Store API extension data and SlotFill.
 		add_action( 'woocommerce_before_cart_totals', array( __CLASS__, 'render_classic_cart_notice' ), 20 );
 		add_action( 'woocommerce_review_order_before_payment', array( __CLASS__, 'render_classic_checkout_notice' ), 20 );
+		add_filter( 'woocommerce_update_order_review_fragments', array( __CLASS__, 'refresh_classic_checkout_notice' ), 20 );
 
 		// Customer, admin, and email order presentation.
 		add_action( 'woocommerce_order_details_after_order_table', array( __CLASS__, 'render_order_notice' ), 20, 1 );
@@ -55,6 +57,22 @@ final class Plugin {
 			return $item_data;
 		}
 
+		$split = $info['split'] ?? null;
+		if ( $split ) {
+			self::remember_shown( $cart_item['data']->get_id() );
+		}
+		if ( $split && $split['ready'] > 0 && $split['made_to_order'] > 0 ) {
+			$item_data[] = array(
+				'key'   => self::get_in_stock_value(),
+				'value' => (string) $split['ready'],
+			);
+			$item_data[] = array(
+				'key'   => $info['made_to_order_label'],
+				'value' => $split['made_to_order'] . ( '' !== $info['lead_time'] ? ' (' . $info['lead_time'] . ')' : '' ),
+			);
+			return $item_data;
+		}
+
 		if ( $info['made_to_order'] ) {
 			if ( '' !== $info['lead_time'] ) {
 				$item_data[] = array(
@@ -65,6 +83,13 @@ final class Plugin {
 				$item_data[] = array(
 					'key'   => (string) Settings::get( 'availability_label', __( 'Availability', 'casoware-craftclock' ) ),
 					'value' => $info['made_to_order_label'],
+				);
+			}
+			$note = $split ? self::get_line_note( $cart_item['data'], $split['reason'] ) : '';
+			if ( '' !== $note ) {
+				$item_data[] = array(
+					'key'   => __( 'Note', 'casoware-craftclock' ),
+					'value' => $note,
 				);
 			}
 			return $item_data;
@@ -90,6 +115,11 @@ final class Plugin {
 	 */
 	public static function snapshot_order_line_item( $item, $cart_item_key, $values, $order ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed
 		$info = self::get_product_info_from_cart_item( is_array( $values ) ? $values : array() );
+
+		// Order_Stock decides about items with a mode once their stock is on hold.
+		if ( null !== $info && $info['has_mode'] ) {
+			return;
+		}
 
 		if ( null === $info || ! is_object( $item ) || ! is_callable( array( $item, 'add_meta_data' ) ) ) {
 			return;
@@ -132,7 +162,7 @@ final class Plugin {
 			$product = $item->get_product();
 			$info    = self::get_product_info( $product );
 
-			if ( null === $info ) {
+			if ( null === $info || $info['has_mode'] ) {
 				continue;
 			}
 
@@ -171,11 +201,20 @@ final class Plugin {
 	 * Render classic Checkout order-level notice.
 	 */
 	public static function render_classic_checkout_notice(): void {
-		if ( ! self::cart_has_made_to_order() ) {
-			return;
-		}
+		echo wp_kses_post( self::get_classic_checkout_notice() );
+	}
 
-		echo wp_kses_post( self::get_notice_html( 'checkout', self::get_lead_time() ) );
+	/**
+	 * The notice is outside of what WooCommerce reloads when the checkout page updates.
+	 *
+	 * @param array $fragments HTML by selector.
+	 * @return array
+	 */
+	public static function refresh_classic_checkout_notice( $fragments ) {
+		if ( self::cart_has_mode() ) {
+			$fragments['.cwcc-checkout-notice'] = wp_kses_post( self::get_classic_checkout_notice() );
+		}
+		return $fragments;
 	}
 
 	/**
@@ -217,7 +256,7 @@ final class Plugin {
 
 			$data[ $prefix . 'enabled' ] = (bool) $config['enabled'];
 			$data[ $prefix . 'title' ]   = (string) $config['title'];
-			$data[ $prefix . 'text' ]    = (string) $config['text'];
+			$data[ $prefix . 'text' ]    = self::with_mixed_text( (string) $config['text'] );
 
 			foreach ( $config['style'] as $style_key => $style_value ) {
 				$data[ $prefix . $style_key ] = $style_value;
@@ -288,7 +327,7 @@ final class Plugin {
 			return;
 		}
 
-		echo wp_kses_post( self::get_notice_html( 'order', self::get_order_lead_time( $order ) ) );
+		echo wp_kses_post( self::get_notice_html( 'order', self::get_order_lead_time( $order ), self::get_order_label( $order ) ) );
 	}
 
 	/**
@@ -304,7 +343,7 @@ final class Plugin {
 			return;
 		}
 
-		$text = Settings::get_admin_summary_text( self::get_order_lead_time( $order ) );
+		$text = Settings::get_admin_summary_text( self::get_order_lead_time( $order ), self::get_order_label( $order ) );
 		if ( '' === $text ) {
 			return;
 		}
@@ -321,6 +360,10 @@ final class Plugin {
 	public static function hide_order_item_meta_from_admin( array $hidden_meta ): array {
 		$hidden_meta[] = self::ITEM_META_AVAILABILITY;
 		$hidden_meta[] = self::ITEM_META_LEAD_TIME;
+		$hidden_meta[] = Order_Stock::READY_META;
+		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_META;
+		$hidden_meta[] = Order_Stock::READY_TAKEN_META;
+		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_TAKEN_META;
 		return array_values( array_unique( $hidden_meta ) );
 	}
 
@@ -337,7 +380,7 @@ final class Plugin {
 			return;
 		}
 
-		$config = Settings::get_area_config( 'email', self::get_order_lead_time( $order ) );
+		$config = Settings::get_area_config( 'email', self::get_order_lead_time( $order ), self::get_order_label( $order ) );
 		if ( ! $config['enabled'] ) {
 			return;
 		}
@@ -365,6 +408,82 @@ final class Plugin {
 	}
 
 	/**
+	 * Split as text, such as "2 In Stock, 3 Made to Order".
+	 *
+	 * @param array  $split     Units: ready and made_to_order.
+	 * @param string $lead_time Lead time to add in parentheses.
+	 */
+	public static function describe_split( array $split, string $lead_time = '' ): string {
+		$ready = self::get_in_stock_value();
+		$made  = (string) Settings::get( 'made_to_order_label' );
+
+		if ( $split['made_to_order'] < 1 ) {
+			return $ready;
+		}
+		$text = $split['ready'] < 1
+			? $made
+			/* translators: 1 and 2: units and label for in stock, 3 and 4: units and label for made to order. */
+			: sprintf( __( '%1$d %2$s, %3$d %4$s', 'casoware-craftclock' ), $split['ready'], $ready, $split['made_to_order'], $made );
+		return '' === $lead_time ? $text : "$text ($lead_time)";
+	}
+
+	/**
+	 * Store what the shopper is told on an order line. The caller saves it.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	public static function set_line_text( $item, string $availability, string $lead_time ): void {
+		$item->update_meta_data( self::ITEM_META_AVAILABILITY, $availability );
+		if ( '' !== $lead_time ) {
+			$item->update_meta_data( self::ITEM_META_LEAD_TIME, $lead_time );
+		} else {
+			$item->delete_meta_data( self::ITEM_META_LEAD_TIME );
+		}
+	}
+
+	/**
+	 * Whether an order line has the text of a checkout.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	public static function has_line_text( $item ): bool {
+		return '' !== (string) $item->get_meta( self::ITEM_META_AVAILABILITY );
+	}
+
+	/**
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	public static function get_line_lead_time( $item ): string {
+		return trim( (string) $item->get_meta( self::ITEM_META_LEAD_TIME ) );
+	}
+
+	/**
+	 * Flag an order from the promises of its lines, and keep the label it was placed with.
+	 *
+	 * @param \WC_Order $order Order.
+	 * @param bool      $new   Whether it was just made from the cart. Otherwise the flag is only ever switched on.
+	 */
+	public static function flag_order( \WC_Order $order, bool $new ): void {
+		$promised = false;
+		$tagged   = false;
+		foreach ( $order->get_items() as $item ) {
+			$promise = Order_Stock::get_promise( $item );
+			$product = $new && null === $promise ? $item->get_product() : null;
+
+			$promised = $promised || ( $promise && $promise['made_to_order'] > 0 );
+			$tagged   = $tagged || ( $product && Stock::has_tag( $product ) );
+		}
+
+		if ( $promised && ( $new || '' === $order->get_meta( self::ORDER_LABEL_META ) ) ) {
+			$order->update_meta_data( self::ORDER_LABEL_META, (string) Settings::get( 'made_to_order_label' ) );
+		}
+		if ( $new || $promised ) {
+			$order->update_meta_data( self::ORDER_FLAG_META, $promised || $tagged ? 'yes' : 'no' );
+		}
+		$order->save_meta_data();
+	}
+
+	/**
 	 * Resolve product info from a cart item.
 	 *
 	 * @param array $cart_item Cart item.
@@ -380,8 +499,29 @@ final class Plugin {
 			$product    = $product_id ? wc_get_product( $product_id ) : null;
 		}
 
-		return self::get_product_info( $product );
+		$info = self::get_product_info( $product );
+		if ( null !== $info && $info['has_mode'] ) {
+			$split = Stock::allocate_cart()[ $cart_item['key'] ?? '' ] ?? Stock::allocate(
+				array(
+					array(
+						'product'  => $product,
+						'quantity' => $cart_item['quantity'] ?? 1,
+					),
+				)
+			)[0];
+			$info  = array_merge(
+				$info,
+				array(
+					'split'         => $split,
+					'made_to_order' => $split['made_to_order'] > 0,
+					'availability'  => self::describe_split( $split ),
+					'lead_time'     => $split['made_to_order'] > 0 ? self::get_lead_time() : '',
+				)
+			);
+		}
+		return $info;
 	}
+
 
 	/**
 	 * Resolve availability and lead-time information for a product.
@@ -395,13 +535,12 @@ final class Plugin {
 			return null;
 		}
 
-		$tag_product_id      = self::get_tag_product_id( $product );
-		$tag_slug            = (string) Settings::get( 'tag_slug', 'made-to-order' );
-		$made_to_order       = '' !== $tag_slug && has_term( $tag_slug, 'product_tag', $tag_product_id );
+		$made_to_order       = Stock::has_tag( $product );
 		$made_to_order_label = (string) Settings::get( 'made_to_order_label', __( 'Made to Order', 'casoware-craftclock' ) );
 		$in_stock_value      = (string) Settings::get( 'in_stock_value', __( 'In Stock', 'casoware-craftclock' ) );
 
 		return array(
+			'has_mode'            => '' !== Stock::get_mode( $product ),
 			'made_to_order'       => $made_to_order,
 			'made_to_order_label' => $made_to_order_label,
 			'availability'        => $made_to_order ? $made_to_order_label : $in_stock_value,
@@ -409,15 +548,8 @@ final class Plugin {
 		);
 	}
 
-	/**
-	 * Product ID whose tags should be checked. Variations use their parent.
-	 *
-	 * @param \WC_Product $product Product object.
-	 * @return int
-	 */
-	private static function get_tag_product_id( \WC_Product $product ): int {
-		$parent_id = $product->get_parent_id();
-		return $parent_id > 0 ? $parent_id : $product->get_id();
+	private static function get_in_stock_value(): string {
+		return (string) Settings::get( 'in_stock_value' ) ?: __( 'In Stock', 'casoware-craftclock' );
 	}
 
 	/**
@@ -425,7 +557,7 @@ final class Plugin {
 	 *
 	 * @return string
 	 */
-	private static function get_lead_time(): string {
+	public static function get_lead_time(): string {
 		return trim( (string) Settings::get( 'lead_time', '' ) );
 	}
 
@@ -445,6 +577,66 @@ final class Plugin {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Keep how many made-to-order units of an item the shopper gets to see.
+	 */
+	private static function remember_shown( int $product_id ): void {
+		$total = 0;
+		$cart  = WC()->cart ? WC()->cart->get_cart() : array();
+		foreach ( Stock::allocate_cart() as $key => $split ) {
+			$total += $cart[ $key ]['data']->get_id() === $product_id ? $split['made_to_order'] : 0;
+		}
+		Stock::remember_shown( array( $product_id => $total ) );
+	}
+
+	/**
+	 * Why a line in stock buckets is made to order, as text for the shopper.
+	 */
+	private static function get_line_note( \WC_Product $product, string $reason ): string {
+		if ( 'switched' === $reason ) {
+			return Settings::get_product_text( 'switched_text' );
+		}
+		return 'limited' === $reason ? Settings::get_product_text( 'limited_text', Stock::get_free_quantities( $product, Stock::get_own_order_id() )['ready'] ) : '';
+	}
+
+	/**
+	 * Add that ordering separately is faster, when something in the cart could ship sooner in an order of its own.
+	 */
+	private static function with_mixed_text( string $text ): string {
+		if ( ! self::cart_has_mode() ) {
+			return $text;
+		}
+
+		$made_to_order = false;
+		$in_stock      = false;
+		foreach ( Stock::allocate_cart() as $split ) {
+			$made_to_order = $made_to_order || $split['made_to_order'] > 0;
+			$in_stock      = $in_stock || 0 === $split['made_to_order'] || 'switched' === $split['reason'];
+		}
+		return $made_to_order && $in_stock ? trim( $text . "\n\n" . Settings::get_product_text( 'mixed_text' ) ) : $text;
+	}
+
+	/**
+	 * Whether the cart contains an item with a mode.
+	 */
+	private static function cart_has_mode(): bool {
+		foreach ( WC()->cart ? WC()->cart->get_cart() : array() as $cart_item ) {
+			if ( $cart_item['data'] instanceof \WC_Product && '' !== Stock::get_mode( $cart_item['data'] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Notice for the classic checkout page. Stock can change while the page is open, so with items that depend on it
+	 * the notice has a container that can be filled later.
+	 */
+	private static function get_classic_checkout_notice(): string {
+		$notice = self::cart_has_made_to_order() ? self::get_notice_html( 'checkout', self::get_lead_time() ) : '';
+		return self::cart_has_mode() ? '<div class="cwcc-checkout-notice">' . $notice . '</div>' : $notice;
 	}
 
 	/**
@@ -478,10 +670,20 @@ final class Plugin {
 	}
 
 	/**
+	 * Made-to-order label the order was placed with. Empty for orders without items that have a mode.
+	 */
+	private static function get_order_label( \WC_Order $order ): string {
+		return (string) $order->get_meta( self::ORDER_LABEL_META );
+	}
+
+	/**
 	 * Build notice HTML for an area.
 	 */
-	private static function get_notice_html( string $area, string $lead_time ): string {
-		$config = Settings::get_area_config( $area, $lead_time );
+	private static function get_notice_html( string $area, string $lead_time, string $label = '' ): string {
+		$config = Settings::get_area_config( $area, $lead_time, $label );
+		if ( 'order' !== $area ) {
+			$config['text'] = self::with_mixed_text( $config['text'] );
+		}
 		return $config['enabled'] ? self::notice_html_from_config( $config ) : '';
 	}
 
