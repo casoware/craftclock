@@ -129,13 +129,18 @@ The numbers go down when WooCommerce takes stock for an order: when it is paid, 
 | Refund with **Restock refunded items** | Made-to-order units go back first, to **Can be made to order** ([or to the shelf](settings.md#items-with-their-own-availability)), then shelf units. |
 | You raise a quantity on the order screen | Made-to-order units are used first if the order already has some, otherwise shelf units. |
 | You lower a quantity or remove a line | Made-to-order units go back first. |
-| Payment arrives late and the promised shelf units are gone | They come from **Can be made to order**. If that is used up too, stock goes below zero. An order note says so. |
 
 An order added in the admin or through the REST API has no checkout. The same rules apply when WooCommerce takes its stock, and the result is saved on the order then.
 
 ## Holding stock
 
 WooCommerce's **Hold stock (minutes)** setting covers both numbers: units in an unpaid order are set aside for it. If you empty that field, WooCommerce holds nothing, and two shoppers can both buy the last unit.
+
+## Limits
+
+- Both numbers count whole units.
+- If a payment arrives after the hold has expired and the promised units in stock are gone, the order takes made-to-order units instead, and an order note says so. If those are used up too, stock goes below zero.
+- With WooCommerce's newer add-to-cart block, a simple product with one unit or none in stock has no quantity field on its product page. Shoppers can raise the quantity in the cart.
 
 ## Things to check
 
