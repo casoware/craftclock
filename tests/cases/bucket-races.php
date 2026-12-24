@@ -30,7 +30,7 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 
 		// Whoever is refused tries again, all together, until nobody gets further.
 		$orders = array();
-		for ( $round = 0; $round < 4 && $shoppers; $round++ ) {
+		for ( $round = 0; $round < 9 && $shoppers; $round++ ) {
 			try {
 				$responses = Shopper::checkout_together( array_values( $shoppers ), 'classic' === $path );
 			} catch ( RuntimeException ) {

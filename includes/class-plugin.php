@@ -522,7 +522,6 @@ final class Plugin {
 		return $info;
 	}
 
-
 	/**
 	 * Resolve availability and lead-time information for a product.
 	 * Variations inherit the configured product tag from their parent product.
