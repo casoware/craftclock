@@ -121,7 +121,7 @@ Lines of items that have their own availability carry these in `line_items[].met
 | `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, lower `stock_quantity` and raise `made_to_order_quantity` by that number. |
 | `Availability`, `Production Lead Time` | The text the shopper was shown, for example `1 In Stock, 5 Made to Order` |
 
-- The first two are whole numbers that add up to the quantity of the line. They change only when someone edits that quantity. Refunds do not change them, so subtract refunds yourself.
+- The first two are whole numbers, sent as strings such as `"5"`, that add up to the quantity of the line. They change only when someone edits that quantity. Refunds do not change them, so subtract refunds yourself.
 - Lines without them are ordinary items. There, `Availability` equals the made-to-order label if the product is made to order.
 - The order meta `_cwcc_has_made_to_order` is `yes` or `no`.
 - An order created through the REST API gets these keys when WooCommerce takes its stock (status `processing`, `on-hold` or `completed`), not when it is created.
