@@ -14,9 +14,9 @@ $refund = static fn( WC_Order $order, int $quantity ): array => array( 'POST', "
 $status = static fn( WC_Order $order, string $status ): array => array( 'PUT', "orders/{$order->get_id()}", array( 'status' => $status ) );
 $edit   = static fn( WC_Order $order, int $quantity ): array => array( 'PUT', "orders/{$order->get_id()}", array( 'line_items' => array( array( 'id' => $line( $order )->get_id(), 'quantity' => $quantity ) ) ) );
 /** Send requests together, several times because not every time they meet. Lists what went wrong. */
-$repeat = static function ( string $name, callable $prepare, callable $requests, callable $wrong ) use ( $key ): void {
+$repeat = static function ( string $name, callable $prepare, callable $requests, callable $wrong, int $times = 8 ) use ( $key ): void {
 	$problems = array();
-	for ( $i = 0; $i < 8; $i++ ) {
+	for ( $i = 0; $i < $times; $i++ ) {
 		list( $item, $order ) = $prepare();
 		$responses            = Shopper::rest_together( $key, $requests( $order ) );
 		foreach ( $responses as $response ) {
@@ -58,3 +58,21 @@ $repeat( 'two edits of one line', $order_of( 4, 6, 5 ), static fn( $order ) => a
 $repeat( 'the same edit twice', $order_of( 4, 6, 5 ), static fn( $order ) => array( $edit( $order, 8 ), $edit( $order, 8 ) ), $fits( 10 ) );
 $repeat( 'paid while edited', $order_of( 4, 6, 1, 'pending' ), static fn( $order ) => array( $status( $order, 'processing' ), $edit( $order, 6 ) ), $fits( 10 ) );
 $repeat( 'paid twice', $order_of( 4, 6, 5, 'pending' ), static fn( $order ) => array( $status( $order, 'processing' ), $status( $order, 'processing' ) ), $fits( 10 ) );
+
+// An order that gave its units back holds nothing, whatever was edited at the same moment.
+$released = static fn( string $status ): callable => static function ( WC_Product $item, WC_Order $order ) use ( $status ): string {
+	$order = reload_order( $order );
+	$wrong = array( $order->get_status(), buckets( $item ) ) !== array( $status, array( 3, 3 ) );
+	$lines = array();
+	foreach ( $order->get_items() as $line ) {
+		$promise = Casoware\CraftClock\Order_Stock::get_promise( $line );
+		$wrong   = $wrong || $line->get_meta( '_reduced_stock' ) || ( null === $promise && $line->get_meta( '_cwcc_ready_quantity' ) !== '' );
+		$lines[] = array( $line->get_quantity(), $promise, $line->get_meta( '_reduced_stock' ) );
+	}
+	return $wrong ? wp_json_encode( array( $order->get_status(), buckets( $item ), $lines ) ) : '';
+};
+$add = static fn( WC_Order $order ): array => array( 'PUT', "orders/{$order->get_id()}", array( 'line_items' => array( array( 'product_id' => $line( $order )->get_product_id(), 'quantity' => 2 ) ) ) );
+$repeat( 'raised and cancelled', $order_of( 3, 3, 4 ), static fn( $order ) => array( $edit( $order, 5 ), $status( $order, 'cancelled' ) ), $released( 'cancelled' ), 50 );
+$repeat( 'lowered and cancelled', $order_of( 3, 3, 4 ), static fn( $order ) => array( $edit( $order, 2 ), $status( $order, 'cancelled' ) ), $released( 'cancelled' ), 15 );
+$repeat( 'line added and cancelled', $order_of( 3, 3, 4 ), static fn( $order ) => array( $add( $order ), $status( $order, 'cancelled' ) ), $released( 'cancelled' ), 25 );
+$repeat( 'raised and set to pending', $order_of( 3, 3, 4 ), static fn( $order ) => array( $edit( $order, 5 ), $status( $order, 'pending' ) ), $released( 'pending' ), 15 );

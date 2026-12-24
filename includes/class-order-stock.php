@@ -287,8 +287,17 @@ final class Order_Stock {
 			return $can;
 		}
 
+		// Another request may be adding a line. Wait for it, then read which lines there are.
+		$items = Stock::locked(
+			array( $order->get_id() ),
+			static function () use ( $order ): array {
+				wp_cache_delete( 'order-items-' . $order->get_id(), 'orders' );
+				return $order->get_items() + $order->get_data_store()->read_items( $order, 'line_item' );
+			}
+		);
+
 		$changes = array();
-		foreach ( $order->get_items() as $item ) {
+		foreach ( $items as $item ) {
 			$product = $item->get_product();
 			if ( ! $product || ! self::handles( $item, $product ) ) {
 				continue;
@@ -396,7 +405,7 @@ final class Order_Stock {
 
 		$order = $item->get_order();
 		$note  = Stock::locked(
-			array( $product->get_id(), ...self::get_bucket_ids( self::get_lines( $order ) ) ),
+			array( $order->get_id(), $product->get_id(), ...self::get_bucket_ids( self::get_lines( $order ) ) ),
 			static fn(): string => self::adjust( $order, $item, $product, $quantity >= 0 ? (int) $quantity : null )
 		);
 		if ( '' !== $note ) {
@@ -407,7 +416,7 @@ final class Order_Stock {
 
 	/**
 	 * Take or return the difference between what a line needs and what it has taken. Runs under the lock of the order's
-	 * items.
+	 * items and of the order itself.
 	 *
 	 * @param int|null $quantity New quantity, null to read it from the line.
 	 * @return string Note about the counts, '' when they did not change.
@@ -426,6 +435,16 @@ final class Order_Stock {
 		if ( 0 === $change ) {
 			if ( $item->get_meta( '_reduced_stock' ) && self::is_outdated( $item ) ) {
 				self::fit_promise( $order, $item, $quantity, max( 0, $taken['ready'] - self::get_stored_promise( $item )['ready'] ) );
+			} else {
+				self::follow_quantity( $item );
+			}
+			return '';
+		}
+
+		if ( $change > 0 && in_array( self::read_status( $order ), array( 'cancelled', 'pending', 'failed' ), true ) ) {
+			// Cancelled since this request loaded the order. The units are returned already, or about to be.
+			if ( $item->get_meta( '_reduced_stock' ) ) {
+				self::fit_promise( $order, $item, $quantity, 0 );
 			} else {
 				self::follow_quantity( $item );
 			}
@@ -748,6 +767,20 @@ final class Order_Stock {
 		}
 		$item->read_meta_data( true );
 		return true;
+	}
+
+	/**
+	 * Status of an order in the database, past every cache, because another request may have changed it. WooCommerce
+	 * returns the units of an order after it has saved the new status.
+	 */
+	private static function read_status( \WC_Order $order ): string {
+		$store = $order->get_data_store();
+		if ( $store->has_callable( 'clear_cached_data' ) ) {
+			$store->clear_cached_data( array( $order->get_id() ) );
+		} else {
+			clean_post_cache( $order->get_id() );
+		}
+		return ( new \WC_Order( $order->get_id() ) )->get_status();
 	}
 
 	/**
