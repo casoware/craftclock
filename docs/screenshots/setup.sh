@@ -43,4 +43,54 @@ wc product create --name='Oak Side Table' --slug=oak-side-table --regular_price=
 wc product create --name='Ceramic Mug' --slug=ceramic-mug --regular_price=18
 wc product create --name='Linen Tea Towel' --slug=linen-tea-towel --regular_price=14
 
+# Items with their own availability. The counts are what the pictures show: stock first, then made to order.
+cat > /tmp/availability.php <<'PHP'
+<?php
+use Casoware\CraftClock\Stock;
+
+$counts = static function ( WC_Product $product, int $stock, int $made_to_order ): void {
+	Stock::set_availability( $product, 'buckets', $made_to_order );
+	$product->set_stock_quantity( $stock );
+	$product->save();
+};
+
+$length = new WC_Product_Attribute();
+$length->set_name( 'Length' );
+$length->set_options( array( '1 m', '2 m', '3 m' ) );
+$length->set_visible( true );
+$length->set_variation( true );
+$cable = new WC_Product_Variable();
+$cable->set_name( 'Patch Cable' );
+$cable->set_slug( 'patch-cable' );
+$cable->set_attributes( array( $length ) );
+$cable->set_default_attributes( array( 'length' => '2 m' ) );
+$cable->save();
+foreach ( array( '1 m' => array( 12, 10, 8 ), '2 m' => array( 2, 5, 11 ), '3 m' => array( 0, 4, 14 ) ) as $option => list( $stock, $made_to_order, $price ) ) {
+	$variation = new WC_Product_Variation();
+	$variation->set_parent_id( $cable->get_id() );
+	$variation->set_attributes( array( 'length' => $option ) );
+	$variation->set_sku( 'CABLE-' . str_replace( ' ', '', $option ) );
+	$variation->set_regular_price( (string) $price );
+	$counts( $variation, $stock, $made_to_order );
+}
+WC_Product_Variable::sync( $cable->get_id() );
+
+$product = static function ( string $name, string $price ): WC_Product_Simple {
+	$product = new WC_Product_Simple();
+	$product->set_name( $name );
+	$product->set_regular_price( $price );
+	return $product;
+};
+$counts( $product( 'Walnut Serving Board', '36' ), 4, 6 );
+
+$hook = $product( 'Brass Wall Hook', '22' );
+Stock::set_availability( $hook, 'made_to_order', null );
+$hook->save();
+
+$towel = wc_get_product( wc_get_products( array( 'name' => 'Linen Tea Towel', 'return' => 'ids' ) )[0] );
+Stock::set_availability( $towel, 'ready', null );
+$towel->save();
+PHP
+wp eval-file /tmp/availability.php --user=demo
+
 wp plugin is-active casoware-craftclock
