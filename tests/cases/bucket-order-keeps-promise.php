@@ -7,6 +7,10 @@ defined( 'ABSPATH' ) || exit;
 
 use Casoware\CraftClock\Stock;
 
+// WooCommerce 11.3 prints the country in addresses from the second mail of a request on: the filter it adds for the store
+// address is never removed. Get that over with, so that all mails below are alike.
+WC()->mailer()->get_store_address();
+
 foreach ( array( 'classic', 'blocks' ) as $path ) {
 	reset_store();
 	$item    = bucket_product( 1, 2 );
