@@ -38,6 +38,8 @@ pip install -r docs/requirements.txt && mkdocs build --strict
 tests/run.sh                                          # needs Docker; PHP_VERSION and WC_VERSION pick the versions
 ```
 
+CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, where the plugin must fall back to the product tag.
+
 `tests/run.sh` starts a throwaway store with the working tree as the plugin, places orders through the classic checkout and the Store API, and removes the store. [tests/README.md](tests/README.md) shows how to keep the store up and add a case. The tests do not run a browser, so also look at storefront and checkout changes in one.
 
 ## Code rules
@@ -69,7 +71,8 @@ tests/run.sh                                          # needs Docker; PHP_VERSIO
 - Orders are snapshots. Order pages, emails and the admin summary read the lead time from the order, never from current settings.
 - Variations use their parent product's tags. A variation set to Follow product uses the product's availability.
 - The plugin never changes prices, taxes, shipping or totals. It changes stock only for items set to In stock first, then made to order.
-- Never sell more than both counts together hold.
+- Never sell more than both counts together hold. Items set to In stock first, then made to order always track their stock and never allow backorders. While nothing can be counted, they are not for sale.
+- Everything about the availability of an item depends on `Stock::is_supported()`. With an older WooCommerce only the product tag counts.
 - A made-to-order unit is never shown as ready to ship.
 - An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.

@@ -1,6 +1,6 @@
 # REST API
 
-To read and write availability from another system, use the WooCommerce REST API (`wc/v3`). CraftClock adds one field, `casoware_craftclock`, to products and variations. There are no new endpoints.
+To read and write availability from another system, use the WooCommerce REST API (`wc/v3`). CraftClock adds one field, `casoware_craftclock`, to products and variations. There are no new endpoints. It needs WooCommerce 11.3.1 or newer.
 
 ## The two numbers
 
@@ -29,7 +29,8 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
   "casoware_craftclock": {
     "availability": "buckets",
     "made_to_order_quantity": 5,
-    "state": "ready_to_ship"
+    "state": "ready_to_ship",
+    "warning": null
   }
 }
 ```
@@ -45,7 +46,12 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 
 `state` is read only: `ready_to_ship`, `made_to_order` or `out_of_stock`. It says what a shopper who buys the item on its own gets now, after following the product and its tag. It has no useful meaning on a variable product itself.
 
+`warning` is read only: a text, or `null`. A variation set to `buckets` has a text when its product tracks stock for the whole product and that stock is used up. The shop then lists the whole product as out of stock (or on backorder), whatever its variations have. A write still succeeds. To fix it, send `manage_stock: false` for the product.
+
 `stock_status` is `instock` while either count is above 0, so do not read it as "on the shelf".
+
+!!! note "Units held by unpaid orders"
+    `stock_quantity`, `made_to_order_quantity` and `state` do not subtract units that unpaid orders [hold](availability.md#holding-stock). With one unit on the shelf that is held, `state` is still `ready_to_ship`, although the next shopper gets a made-to-order unit or none. Read `state` as what the counts say, not as a promise to the next shopper.
 
 ## Write
 
@@ -66,13 +72,16 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 ```
 
 - Send only what changes. Values you leave out stay as they are.
-- `state` is ignored on write, so you can send back a value you read.
+- `state` and `warning` are ignored on write, so you can send back a value you read.
 - Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
 - An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
 - Changing away from `buckets` keeps `manage_stock` on and keeps both counts.
-- Do not send `manage_stock: false` for a `buckets` item: nothing is counted then, although `availability` still says `buckets`.
+- `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request.
 - On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
 - Counts are absolute values. A sale between your read and your write is overwritten, so write when something happens (units built, a stock count), right after a fresh read, and not on a timer.
+
+!!! warning "Back-in-stock mails"
+    Raising either count of a sold-out item changes its `stock_status` to `instock`, also when you only added made-to-order units. Other plugins act on that change, for example with back-in-stock mails to customers. [More about this](availability.md#things-to-check).
 
 ## Errors
 
@@ -81,7 +90,9 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 - `casoware_craftclock` that is not an object, or a key in it that does not exist;
 - an `availability` other than the four values;
 - a `made_to_order_quantity` that is negative, a fraction or `null`;
-- `buckets`, or a quantity above 0, on a variable product itself. Set them on its variations.
+- `buckets`, or a quantity above 0, on a variable product itself. Set them on its variations;
+- `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;
+- any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `state` follows the tag, because [only that is used](availability.md#with-an-older-woocommerce).
 
 A single request answers with HTTP 400. A batch answers with HTTP 200 even when items fail, so check every item for an `error` object:
 
@@ -102,7 +113,7 @@ A single request answers with HTTP 400. A batch answers with HTTP 200 even when 
 
 ## Permission
 
-WooCommerce's usual rules apply. To write, you need a REST API key with **Read/Write** access that belongs to a user who can edit products, for example a shop manager. A read-only key gets 401 on a write, a customer's key gets 403.
+WooCommerce's usual rules apply. To write, you need a REST API key with **Read/Write** access that belongs to a user who can edit products, for example a shop manager. A read-only key or no key gets 401 on a write, a customer's key gets 403.
 
 ## Webhooks
 
