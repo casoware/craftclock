@@ -20,11 +20,14 @@ For stores that make some products to order. Tag a product `made-to-order`, set 
 * A line under each cart and checkout item: the lead time for made-to-order products and, optionally, an in-stock label for the others.
 * A notice with your own title and message in the cart, checkout, order details and order emails, shown only when the order contains a made-to-order item. Each place can have its own text and colors, or be switched off.
 * A summary line on the admin order screen.
+* An availability setting for each product and variation: in stock only, made to order only, or in stock first and then made to order, with a count for each.
+* Product page text and cart notes for items with that setting.
+* The setting and the made-to-order count in the WooCommerce REST API.
 * The shortcode `[cwcc_lead_time]`, which prints the current lead time anywhere.
 
-Works with the Cart and Checkout blocks, the classic cart and checkout, High-Performance Order Storage and variable products. Variations follow the tag on their parent product.
+Works with the Cart and Checkout blocks, the classic cart and checkout, High-Performance Order Storage and variable products. Variations follow the tag on their parent product unless they have their own setting.
 
-It does not change prices, taxes, shipping rates, stock quantities or order totals.
+It does not change prices, taxes, shipping rates or order totals. It changes stock only for items you set to "In stock first, then made to order".
 
 Every setting is documented with screenshots at https://casoware.github.io/craftclock/.
 
@@ -49,7 +52,17 @@ No. The lead time is saved on the order as text at checkout. Order pages, emails
 
 = Do variations need the tag? =
 
-No. Tag the parent product.
+No. Tag the parent product. A variation can also have its own availability, set in the variation or on the "Bulk availability" tab of the product.
+
+= Can I sell from stock first and make more to order? =
+
+Yes. Set the item to "In stock first, then made to order" and enter the quantity in stock and how many more can be made to order. WooCommerce stock management must be on. Backorders are not used.
+
+An order with only in-stock items takes units from stock. Once the order needs anything made to order, these items are made to order too, as far as the count allows, so the units in stock stay for other shoppers.
+
+= What happens to those items if the plugin is turned off? =
+
+Only the units in stock can be bought, because WooCommerce does not know the made-to-order count.
 
 = Can shop managers change the settings? =
 

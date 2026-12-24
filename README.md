@@ -2,9 +2,11 @@
 
 Made-to-order lead times for WooCommerce. Tag a product `made-to-order`, set a lead time, and shoppers see it in the cart, checkout, order confirmation and order emails. Every order keeps the lead time it was placed with.
 
+A product or variation can also be set to in stock only, made to order only, or in stock first and then made to order, with a count of units on the shelf and a count that can still be made.
+
 ![Block cart with a made-to-order item, an in-stock item and the made-to-order notice](docs/images/cart.png)
 
-**[Documentation](https://casoware.github.io/craftclock/)**: [install and update](https://casoware.github.io/craftclock/install/), [every setting](https://casoware.github.io/craftclock/settings/), [what shoppers see](https://casoware.github.io/craftclock/storefront/), [stored order data](https://casoware.github.io/craftclock/orders/).
+**[Documentation](https://casoware.github.io/craftclock/)**: [install and update](https://casoware.github.io/craftclock/install/), [availability per product](https://casoware.github.io/craftclock/availability/), [every setting](https://casoware.github.io/craftclock/settings/), [what shoppers see](https://casoware.github.io/craftclock/storefront/), [stored order data](https://casoware.github.io/craftclock/orders/), [REST API](https://casoware.github.io/craftclock/rest-api/).
 
 ## Install
 

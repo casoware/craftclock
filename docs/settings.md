@@ -20,14 +20,14 @@ All settings are on one screen: **WooCommerce → Casoware CraftClock**. It is a
 
 | Setting | Default | What it does |
 |---|---|---|
-| Made-to-order tag slug | `made-to-order` | The slug (not the name) of the product tag that marks a product as made to order. Left empty, no product is made to order. |
+| Made-to-order tag slug | `made-to-order` | The slug (not the name) of the product tag that marks a product as made to order. Left empty, no product is made to order by tag. |
 | Production lead time | empty | Plain text shown to shoppers, for example `2-3 Weeks`. Left empty, products are still marked as made to order, without a time. |
 | Made-to-order label | `Made to Order` | The wording shown on items. Also fills the `{made_to_order_label}` placeholder. |
-| In-stock line items | on | Shows an availability line under items without the tag, in the cart and checkout. |
+| In-stock line items | on | Shows an availability line under items that are not made to order, in the cart and checkout. |
 | Availability field label | `Availability` | The left-hand side of `Availability: In Stock`. |
 | In-stock field value | `In Stock` | The right-hand side of `Availability: In Stock`. |
 
-What an item shows in the cart and checkout:
+What an item that follows the tag shows in the cart and checkout:
 
 | Product | Lead time set | Line under the item |
 |---|---|---|
@@ -35,9 +35,28 @@ What an item shows in the cart and checkout:
 | Has the tag | no | `Availability: Made to Order` |
 | No tag | either | `Availability: In Stock`, or nothing when **In-stock line items** is off |
 
+For items with their own availability, see [what shoppers see](availability.md#what-shoppers-see).
+
 ### Lead time shortcode
 
 `[cwcc_lead_time]` prints the current lead time as plain text. Use it in pages, product descriptions or any block that runs shortcodes, for example: `Made in our workshop in [cwcc_lead_time].` It prints nothing when no lead time is set.
+
+## Items with their own availability
+
+These apply only to products and variations whose [Availability](availability.md) is set, on the item or on its product. The plugin's other texts stay as they are.
+
+![Settings for items with their own availability: the product page texts, the two notes, the added notice paragraph and refunded made-to-order units](images/settings-availability.png)
+
+| Setting | Default | What it does |
+|---|---|---|
+| Product page: in stock | `{in_stock_value}` | Text on the product page while units are in stock, and for In stock only items. It replaces WooCommerce's stock text, such as "2 in stock". Left empty, WooCommerce's text is shown. Items on backorder keep WooCommerce's text. |
+| Product page: made to order | `{made_to_order_label}{lead_time_suffix}` | Text on the product page when the item is made to order. Left empty, nothing is shown. |
+| Note: more than are in stock | `Only {ready_quantity} available to ship immediately` | Shown on the product page as soon as the chosen quantity is more than the units in stock, and as a note on the cart and checkout line. Left empty, no note. |
+| Note: other items are made to order | `Made to order because this order contains other made-to-order items` | Note on a cart or checkout line that would have come from stock on its own. Left empty, no note. |
+| Added to the cart and checkout notice | `In-stock items on this order ship together with the made-to-order items once those are finished. To get them sooner, please place a separate order for them.` | Extra paragraph under the notice message when something in the cart could ship sooner in its own order. Not on order pages or in emails. Left empty, nothing is added. |
+| Refunded made-to-order units | Can be made to order again | Where made-to-order units go on a refund with **Restock refunded items**: back to **Can be made to order**, or **Are ready to ship** (added to the stock quantity). Cancelled orders always return units to where they came from. |
+
+The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and `{lead_time_suffix}` work in these texts. `{ready_quantity}` works only in **Note: more than are in stock**; elsewhere it shows 0.
 
 ## Global notice
 

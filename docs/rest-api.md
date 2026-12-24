@@ -1,0 +1,128 @@
+# REST API
+
+To read and write availability from another system, use the WooCommerce REST API (`wc/v3`). CraftClock adds one field, `casoware_craftclock`, to products and variations. There are no new endpoints.
+
+## The two numbers
+
+An item set to [In stock first, then made to order](availability.md) has the API value `buckets` and two counts:
+
+| Count | Field | Meaning |
+|---|---|---|
+| Ready to ship | `stock_quantity` (WooCommerce) | Units on the shelf |
+| Made to order | `casoware_craftclock.made_to_order_quantity` | Units that can still be sold with the lead time |
+
+Both at 0 means out of stock. The store lowers the counts when WooCommerce takes stock for an order, and returns units on cancellation or a restocked refund. [How an order is allocated](availability.md#how-an-order-is-allocated) decides which count they come from. Backorders are not used.
+
+## Read
+
+```text
+GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
+```
+
+```json
+{
+  "id": 123,
+  "sku": "CABLE-2M",
+  "manage_stock": true,
+  "stock_quantity": 2,
+  "stock_status": "instock",
+  "casoware_craftclock": {
+    "availability": "buckets",
+    "made_to_order_quantity": 5,
+    "state": "ready_to_ship"
+  }
+}
+```
+
+`availability` is the item's own setting:
+
+| Value | In the admin |
+|---|---|
+| `follow` | Follow product, or Follow the made-to-order tag |
+| `ready` | In stock only |
+| `made_to_order` | Made to order only |
+| `buckets` | In stock first, then made to order |
+
+`state` is read only: `ready_to_ship`, `made_to_order` or `out_of_stock`. It says what a shopper who buys the item on its own gets now, after following the product and its tag. It has no useful meaning on a variable product itself.
+
+`stock_status` is `instock` while either count is above 0, so do not read it as "on the shelf".
+
+## Write
+
+| What | Request |
+|---|---|
+| One variation | `PUT /wp-json/wc/v3/products/{product_id}/variations/{id}` |
+| Several variations | `POST /wp-json/wc/v3/products/{product_id}/variations/batch` |
+| One or several simple products | `PUT /wp-json/wc/v3/products/{id}`, `POST /wp-json/wc/v3/products/batch` |
+
+```json
+{
+  "update": [
+    { "id": 123, "stock_quantity": 4, "casoware_craftclock": { "availability": "buckets", "made_to_order_quantity": 10 } },
+    { "id": 124, "casoware_craftclock": { "made_to_order_quantity": 0 } },
+    { "id": 125, "casoware_craftclock": { "availability": "follow" } }
+  ]
+}
+```
+
+- Send only what changes. Values you leave out stay as they are.
+- `state` is ignored on write, so you can send back a value you read.
+- Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
+- An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
+- Changing away from `buckets` keeps `manage_stock` on and keeps both counts.
+- Do not send `manage_stock: false` for a `buckets` item: nothing is counted then, although `availability` still says `buckets`.
+- On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
+- Counts are absolute values. A sale between your read and your write is overwritten, so write when something happens (units built, a stock count), right after a fresh read, and not on a timer.
+
+## Errors
+
+A value that is not allowed gives the error code `casoware_craftclock_invalid` and leaves the item unchanged. These are not allowed:
+
+- `casoware_craftclock` that is not an object, or a key in it that does not exist;
+- an `availability` other than the four values;
+- a `made_to_order_quantity` that is negative, a fraction or `null`;
+- `buckets`, or a quantity above 0, on a variable product itself. Set them on its variations.
+
+A single request answers with HTTP 400. A batch answers with HTTP 200 even when items fail, so check every item for an `error` object:
+
+```json
+{
+  "update": [
+    {
+      "id": 124,
+      "error": {
+        "code": "casoware_craftclock_invalid",
+        "message": "made_to_order_quantity must be a whole number, 0 or more.",
+        "data": { "status": 400 }
+      }
+    }
+  ]
+}
+```
+
+## Permission
+
+WooCommerce's usual rules apply. To write, you need a REST API key with **Read/Write** access that belongs to a user who can edit products, for example a shop manager. A read-only key gets 401 on a write, a customer's key gets 403.
+
+## Webhooks
+
+The WooCommerce **Product updated** webhook fires for REST writes, admin edits and stock that orders take or return, and its payload has `casoware_craftclock`. For a variation, the payload `id` is the variation and `parent_id` the product.
+
+- Your own writes fire it too. Compare values before you write back, or two systems will keep answering each other.
+- Deliveries are queued and can arrive late or out of order. Treat the payload as the current state, not as one change.
+
+## Order lines
+
+Lines of items that have their own availability carry these in `line_items[].meta_data`:
+
+| Key | Meaning |
+|---|---|
+| `_cwcc_ready_quantity` | Units promised from the shelf |
+| `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, lower `stock_quantity` and raise `made_to_order_quantity` by that number. |
+| `Availability`, `Production Lead Time` | The text the shopper was shown, for example `1 In Stock, 5 Made to Order` |
+
+- The first two are whole numbers that add up to the quantity of the line. They change only when someone edits that quantity. Refunds do not change them, so subtract refunds yourself.
+- Lines without them are ordinary items. There, `Availability` equals the made-to-order label if the product is made to order.
+- The order meta `_cwcc_has_made_to_order` is `yes` or `no`.
+- An order created through the REST API gets these keys when WooCommerce takes its stock (status `processing`, `on-hold` or `completed`), not when it is created.
+- `_cwcc_ready_taken` and `_cwcc_made_to_order_taken` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.

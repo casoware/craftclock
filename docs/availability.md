@@ -1,0 +1,153 @@
+# Availability per product
+
+Every product and variation has an **Availability** setting. You can leave it alone: an item then follows the made-to-order tag, as described in [Overview](index.md#set-it-up). Set it when variations of one product differ, or when you have some units on the shelf and can make more.
+
+## The four choices
+
+| Choice | What it means |
+|---|---|
+| **Follow product** (variations) or **Follow the made-to-order tag** (products) | The default. A variation uses its product's choice. A product uses the tag. |
+| **In stock only** | Never made to order, also when the product has the tag. |
+| **Made to order only** | Always made to order, also without the tag. |
+| **In stock first, then made to order** | You give two numbers: how many are on the shelf, and how many more you can make. For simple products and variations. A variable product itself does not offer it, because each variation has its own numbers. |
+
+With **In stock only** and **Made to order only**, WooCommerce's own stock settings decide whether the item can be bought, and the plugin does not change its stock.
+
+## In stock first, then made to order
+
+| Field | Meaning |
+|---|---|
+| **Quantity in stock (ready to ship)** | WooCommerce's stock quantity: the units on your shelf. |
+| **Can be made to order** | How many more you can sell with the lead time. It counts down with each sale. Empty means 0. |
+
+The item is out of stock when both numbers are 0. Backorders are never used: the plugin turns them off for the item.
+
+**WooCommerce's stock management must be on**, under **WooCommerce → Settings → Products → Inventory**. Choosing this setting also turns on stock management for the item. An item that did not count its own stock before starts with 0 in stock. With the store's stock management off, nothing is counted: the item is shown as made to order while **Can be made to order** is above 0, and neither number limits sales.
+
+## How an order is allocated
+
+The store looks at the whole cart:
+
+1. If nothing in it has to be made, units come from the shelf.
+2. An order has to be made if it holds a made-to-order item, or asks for more units of an item than are on the shelf. Then every "in stock first" item is made to order too, as far as its **Can be made to order** number allows. The shelf units stay for the next shopper who wants only items in stock.
+3. If that number is too small, the rest comes from the shelf.
+
+A Patch Cable with 2 in stock and 5 that can be made:
+
+| Cart | The cable is | Left in stock / can be made |
+|---|---|---|
+| 1 cable | 1 from the shelf | 1 / 5 |
+| 1 cable and a made-to-order table | 1 made to order | 2 / 4 |
+| 3 cables | 3 made to order | 2 / 2 |
+| 6 cables | 5 made to order, 1 from the shelf | 1 / 0 |
+| 8 cables | Cannot be added. 7 is the most. | 2 / 5 |
+
+When the table is removed from the cart, the cable comes from the shelf again. An order ships as a whole, so **In stock only** items are never switched; they ship with the rest.
+
+If you ship a made-to-order unit from the shelf after all, lower **Quantity in stock** and raise **Can be made to order** by hand.
+
+## What shoppers see
+
+The examples use a lead time of `2-3 Weeks`. All wording [can be changed](settings.md#items-with-their-own-availability).
+
+### Product page
+
+Only items with their own availability get a text here. It shows no count of the units on the shelf.
+
+![Product page of a Patch Cable, 2 m, quantity 1, with the text In Stock](images/product-in-stock.png){ width="600" }
+
+When the chosen quantity is more than the shelf holds, the text changes at once:
+
+![The same product page with quantity 3: Made to Order 2-3 Weeks, Only 2 available to ship immediately](images/product-more-than-stock.png){ width="600" }
+
+The product page does not know what else is in the cart.
+
+### Cart and checkout
+
+| The line is | Under the item |
+|---|---|
+| From the shelf | `Availability: In Stock`, unless [In-stock line items](settings.md#general) is off |
+| Made to order | `Made to Order: 2-3 Weeks` |
+| More than the shelf holds | `Made to Order: 2-3 Weeks` and `Note: Only 2 available to ship immediately` |
+| Switched because of another item | `Made to Order: 2-3 Weeks` and `Note: Made to order because this order contains other made-to-order items` |
+| Some of each | `In Stock: 1` and `Made to Order: 5 (2-3 Weeks)` |
+
+When something in the cart could ship sooner in an order of its own, the made-to-order notice gets one more paragraph saying so.
+
+![Cart with a made-to-order table and a Patch Cable that was switched to made to order, with its note and the extra paragraph in the notice](images/cart-switched.png)
+
+If stock changes before the shopper places the order, and more of it would now be made than the shopper saw, checkout stops with "Availability has changed", names the items and asks to place the order again.
+
+While more can be made, WooCommerce's "left in stock" badge is not shown for the item.
+
+## Edit the numbers
+
+Under the fields, **Shoppers see** tells you what a shopper gets with what you have entered.
+
+### Simple product
+
+Open the product and go to **Product data → Inventory**.
+
+![Inventory tab with Availability, Quantity in stock (ready to ship), Can be made to order and the Shoppers see line](images/product-inventory.png)
+
+On a variable product, the Availability on this tab applies to every variation set to **Follow product**.
+
+### One variation
+
+Go to **Product data → Variations** and open the variation.
+
+![Open variation with Availability, the two quantities and the Shoppers see line](images/variation-fields.png)
+
+### Many variations
+
+The **Bulk availability** tab of a variable product lists every variation with its choice and both numbers.
+
+![Bulk availability table with three variations of the Patch Cable](images/bulk-availability.png)
+
+- Edit single rows, or enter values in the top row and press **Apply** to fill all rows.
+- Tick rows to fill only those. Shift-click ticks a range.
+- Press **Update** on the product to save. Only what you changed is saved.
+- If a sale or another person changed a value since the table was loaded, it is not overwritten. A message names it.
+
+In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf.
+
+## Badges
+
+The **Products** list shows the choice and the numbers in the Stock column, so you can see them without opening anything. A variable product shows the totals of its "in stock first" variations. Each variation row in the editor has a badge too.
+
+![Products list with badges such as 2 in stock, 5 can be made and Made to order only](images/products-list.png)
+
+## Orders
+
+The numbers go down when WooCommerce takes stock for an order: when it is paid, or set to processing, on hold or completed. The order screen shows how many units of each line were promised from the shelf and made to order, and an order note lists both numbers before and after.
+
+![Order screen of 6 Patch Cables: In stock 1, Made to order 5](images/admin-order-split.png)
+
+| What happens | Effect on the numbers |
+|---|---|
+| The order is cancelled, fails or is set back to pending | Each unit goes back to the number it came from. |
+| Refund with **Restock refunded items** | Made-to-order units go back first, to **Can be made to order** ([or to the shelf](settings.md#items-with-their-own-availability)), then shelf units. |
+| You raise a quantity on the order screen | Made-to-order units are used first if the order already has some, otherwise shelf units. |
+| You lower a quantity or remove a line | Made-to-order units go back first. |
+| Payment arrives late and the promised shelf units are gone | They come from **Can be made to order**. If that is used up too, stock goes below zero. An order note says so. |
+
+An order added in the admin or through the REST API has no checkout. The same rules apply when WooCommerce takes its stock, and the result is saved on the order then.
+
+## Holding stock
+
+WooCommerce's **Hold stock (minutes)** setting covers both numbers: units in an unpaid order are set aside for it. If you empty that field, WooCommerce holds nothing, and two shoppers can both buy the last unit.
+
+## Things to check
+
+!!! warning "Stock managed on a variable product"
+    If a variable product tracks stock for the whole product and that quantity is 0, the shop lists the product as out of stock, or on backorder if backorders are allowed there, whatever its variations have. Turn off **Stock management** on the product. The Inventory tab warns about this.
+
+- WooCommerce's **Out of stock threshold** applies to an "in stock first" item only when **Can be made to order** is 0.
+- WooCommerce's "out of stock" email is sent when both numbers are used up. The "low stock" email still follows the number on the shelf.
+- If another plugin replaces WooCommerce's product type for an item, the classic **Add to cart** button may offer only the shelf units.
+
+## If you turn the plugin off
+
+WooCommerce knows only the number on the shelf, so only those units can be bought. An item with 0 on the shelf can still be listed as in stock until you save it, but it cannot be bought. Both numbers are kept for when you turn the plugin on again.
+
+While it is off, cancelling or restocking an order adds all of its units to the stock quantity, also those that were made to order. Check the number afterwards.

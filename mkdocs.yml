@@ -52,6 +52,8 @@ exclude_docs: |
 nav:
   - Overview: index.md
   - Install and update: install.md
+  - Availability per product: availability.md
   - Settings: settings.md
   - What shoppers see: storefront.md
   - Orders and stored data: orders.md
+  - REST API: rest-api.md

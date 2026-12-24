@@ -8,19 +8,29 @@ Orders with made-to-order items show one summary line in the order details. [Its
 
 The `Availability` and `Production Lead Time` item fields are hidden from the items table on this screen to keep it readable. They are still stored on the order.
 
+Lines of items with their own [availability](availability.md) show how many units were promised from stock and how many made to order:
+
+![Order screen of 6 Patch Cables with In stock 1 and Made to order 5 under the item name](images/admin-order-split.png)
+
+For items set to In stock first, then made to order, order notes also list both counts whenever units are taken or returned.
+
 ## What is saved at checkout
 
 | Where | Field | Value |
 |---|---|---|
-| Each order item | `Availability` | The made-to-order label or the in-stock value |
+| Each order item | `Availability` | The made-to-order label, the in-stock value, or both with counts, such as `1 In Stock, 5 Made to Order` |
 | Made-to-order items, when a lead time is set | `Production Lead Time` | The lead time as text |
+| Items with their own availability | `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity` | Units promised from stock and made to order |
+| Items set to In stock first, then made to order, once stock is taken | `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` | Units the line holds from each count. Bookkeeping: do not edit. |
 | The order | `_cwcc_has_made_to_order` | `yes` or `no` |
+| Orders with made-to-order units of items with their own availability | `_cwcc_made_to_order_label` | The made-to-order label at that time |
 
 These are copies. After the order is placed:
 
-- changing the lead time, the labels or a product's tags does not change them;
+- changing the lead time, the labels, a product's tags or its availability does not change them;
 - order pages, emails and the admin summary keep quoting the saved lead time;
-- the wording, colors and on/off switches of the notices always come from the current settings, also for old orders.
+- editing the quantity of a line with its own availability on the order screen updates that line's counts and text;
+- the wording, colors and on/off switches of the notices always come from the current settings, also for old orders. Only the made-to-order label is kept, for orders that have `_cwcc_made_to_order_label`.
 
 ## REST API and webhooks
 
@@ -33,6 +43,10 @@ The item fields are normal WooCommerce order item meta, so they are included in 
 ]
 ```
 
+See [REST API](rest-api.md#order-lines) for the counts and for reading and writing product availability.
+
 ## Orders without saved data
 
-Orders placed before the plugin was installed, and orders created in the admin or through the REST API, have none of these fields and show no notice.
+Orders placed before the plugin was installed have none of these fields and show no notice.
+
+The same is true for items that only follow the tag in orders created in the admin or through the REST API. Items with their own availability get the fields when WooCommerce takes stock for such an order (processing, on hold or completed, with stock management on), and the order shows the notice if any unit is made to order.
