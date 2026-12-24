@@ -43,6 +43,7 @@ final class Order_Stock {
 		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'confirm_pay_page' ) );
 
 		// Order screen, REST API and everything else that edits orders.
+		add_action( 'woocommerce_before_order_item_object_save', array( __CLASS__, 'complete_line' ) );
 		add_action( 'woocommerce_after_order_item_object_save', array( __CLASS__, 'follow_quantity' ) );
 		add_filter( 'woocommerce_order_item_get_formatted_meta_data', array( __CLASS__, 'hide_outdated_text' ), 20, 2 );
 
@@ -164,6 +165,29 @@ final class Order_Stock {
 		if ( '' !== $message ) {
 			wc_add_notice( esc_html( $message ), 'error' );
 		}
+	}
+
+	/**
+	 * WooCommerce writes the values of a new line one by one. Another request that reads the line in between, and then
+	 * saves the order, would write zeros for the product and quantity it did not see. The units that the line took could
+	 * never be returned. Wait for the request that adds the line, and read it again.
+	 *
+	 * @param \WC_Order_Item $item Order line about to be saved.
+	 */
+	public static function complete_line( $item ): void {
+		$last_value = '_line_tax_data';
+		if ( ! $item instanceof \WC_Order_Item_Product || ! $item->get_id() || metadata_exists( 'order_item', $item->get_id(), $last_value ) ) {
+			return;
+		}
+		Stock::locked(
+			array( $item->get_order_id() ),
+			static function () use ( $item, $last_value ): void {
+				wp_cache_delete( $item->get_id(), 'order_item_meta' );
+				if ( metadata_exists( 'order_item', $item->get_id(), $last_value ) ) { // A line without it is from another program, and stays as it is.
+					self::refresh( $item );
+				}
+			}
+		);
 	}
 
 	/**
@@ -293,7 +317,14 @@ final class Order_Stock {
 			array( $order->get_id() ),
 			static function () use ( $order ): array {
 				wp_cache_delete( 'order-items-' . $order->get_id(), 'orders' );
-				return $order->get_items() + $order->get_data_store()->read_items( $order, 'line_item' );
+				$items = $order->get_items() + $order->get_data_store()->read_items( $order, 'line_item' );
+				foreach ( $items as $item ) {
+					// This request may have read the line before all of it was written.
+					if ( ! $item->get_product() ) {
+						self::refresh( $item );
+					}
+				}
+				return $items;
 			}
 		);
 
