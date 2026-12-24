@@ -174,6 +174,9 @@ const productData = admin.locator('#woocommerce-product-data');
 await edit('Walnut Serving Board', 'inventory_options');
 await shoot(admin, 'product-inventory', [productData], 8);
 
+await edit('Brass Wall Hook', 'inventory_options');
+await shoot(admin, 'product-made-to-order', [productData], 8);
+
 await edit('Patch Cable', 'variations_options');
 const variation = admin.locator('.woocommerce_variation').filter({ has: admin.locator('select option[selected][value="2 m"]') });
 await variation.locator('h3').click({ position: { x: 5, y: 5 } });
