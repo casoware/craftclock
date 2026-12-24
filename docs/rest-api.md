@@ -89,7 +89,7 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 - Send `made_to_order_quantity` as a number only for an item that is `buckets`, or becomes so in the same request. `null` changes nothing, so you can send back what you read.
 - Changing away from `buckets` keeps `manage_stock` on and keeps `stock_quantity`. When you change to `made_to_order`, that number starts to count units that can be made, so send the right one in the same request.
 - The made-to-order count reads as `null` after such a change, but it is kept. If you set `buckets` again without a number, it is back, and the response shows it.
-- `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request.
+- `manage_stock` must stay `true` for a `buckets` item. To turn it off, set another `availability` in the same request. While the store's stock management is off, WooCommerce reads it as `false`, and sending that back is accepted.
 - On an item that does not manage stock, WooCommerce ignores `stock_quantity`. A variation can show `manage_stock` as `"parent"`.
 - Counts are absolute values. A sale between your read and your write is overwritten, so write when something happens (units built, a stock count), right after a fresh read, and not on a timer.
 

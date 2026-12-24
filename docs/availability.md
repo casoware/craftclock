@@ -106,7 +106,9 @@ When something in the cart could ship sooner in an order of its own, the made-to
 
 ![Cart with a made-to-order table and a Patch Cable that was switched to made to order, with its note and the extra paragraph in the notice](images/cart-switched.png)
 
-If stock changes before the shopper places the order, and more of it would now be made than the shopper saw, checkout stops with "Availability has changed", names the items and asks to place the order again.
+If stock changes before the shopper places the order, and more of it would now be made than the shopper saw, checkout stops with "Availability has changed", names the items and asks to place the order again. What counts is what that checkout page showed, so other open tabs and devices do not matter.
+
+Two cases are not stopped: wallet buttons and apps that order without the checkout page, and a classic theme whose own `review-order.php` leaves out the hook `woocommerce_review_order_after_cart_contents`. The order, its confirmation and its emails still say what is made to order.
 
 While more can be made, WooCommerce's "left in stock" badge is not shown for the item.
 

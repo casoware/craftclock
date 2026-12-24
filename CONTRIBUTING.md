@@ -86,7 +86,7 @@ Existing sites store or depend on these:
 | What | Name |
 |---|---|
 | Plugin folder and slug | `casoware-craftclock` |
-| Option | `cwcc_settings`, including its keys |
+| Option | `cwcc_settings`, including its keys; `cwcc_supported` |
 | Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
 | Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` |
