@@ -28,9 +28,6 @@ final class Order_Stock {
 	/** Taken stock that may need mail: product ID => ready units taken. */
 	private static array $to_announce = array();
 
-	/** Notes for refunded lines, per product ID in line order. */
-	private static array $restock_notes = array();
-
 	/**
 	 * Initialize hooks.
 	 */
@@ -48,9 +45,8 @@ final class Order_Stock {
 		// Last, so that a plugin that keeps WooCommerce from changing stock is respected.
 		add_filter( 'woocommerce_can_reduce_order_stock', array( __CLASS__, 'take_order' ), PHP_INT_MAX, 2 );
 		add_filter( 'woocommerce_can_restore_order_stock', array( __CLASS__, 'return_order' ), PHP_INT_MAX, 2 );
-		add_filter( 'woocommerce_can_restock_refunded_items', array( __CLASS__, 'prepare_refund' ), PHP_INT_MAX, 3 );
+		add_filter( 'woocommerce_can_restock_refunded_items', array( __CLASS__, 'restock_refund' ), PHP_INT_MAX, 3 );
 		add_filter( 'woocommerce_prevent_adjust_line_item_product_stock', array( __CLASS__, 'adjust_line' ), PHP_INT_MAX, 3 );
-		add_filter( 'woocommerce_refund_restock_note', array( __CLASS__, 'restock_note' ), 20, 5 );
 		add_action( 'woocommerce_reduce_order_stock', array( __CLASS__, 'announce' ) );
 		foreach ( array( 'processing', 'on-hold', 'completed' ) as $status ) {
 			add_action( "woocommerce_order_status_$status", array( __CLASS__, 'refresh_order' ), 11, 2 );
@@ -159,7 +155,7 @@ final class Order_Stock {
 		if ( ! $item->get_meta( '_reduced_stock' ) ) {
 			self::decide_line( $order, $item );
 		} elseif ( ! $order->has_status( array( 'processing', 'completed', 'on-hold' ) ) ) {
-			// WooCommerce does not adjust the stock now. In the other statuses it does, see adjust_line().
+			// WooCommerce does not adjust the stock now. In the other statuses it calls adjust_line().
 			self::fit_promise( $order, $item, self::get_quantity( $order, $item ), 0 );
 		}
 	}
@@ -200,16 +196,14 @@ final class Order_Stock {
 		$changes = Stock::locked(
 			self::get_bucket_ids( $lines ),
 			static function () use ( $order, $lines ): array {
+				// Another request may have confirmed the same payment, or edited the order.
+				$lines   = array_filter( $lines, static fn( array $line ): bool => self::refresh( $line['item'] ) );
+				$lines   = array_filter( array_map( static fn( array $line ): array => self::get_line( $order, $line['item'] ), $lines ) );
 				$plan    = Stock::allocate( $lines, $order->get_id() );
 				$changes = array();
 				foreach ( $lines as $key => $line ) {
 					$item = $line['item'];
 					if ( ! $line['has_mode'] || $item->get_meta( '_reduced_stock' ) ) {
-						continue;
-					}
-					// Two requests can confirm the same payment.
-					if ( self::is_taken_in_database( $item ) ) {
-						$item->read_meta_data( true );
 						continue;
 					}
 					// Without a checkout nothing was promised yet. A text without a promise is from before the item had a mode.
@@ -270,16 +264,15 @@ final class Order_Stock {
 		$changes = array();
 		foreach ( $order->get_items() as $item ) {
 			$product = $item->get_product();
-			if ( ! $product || ! $product->managing_stock() || ! $item->get_meta( '_reduced_stock' ) || ! $item->meta_exists( self::READY_TAKEN_META ) ) {
+			if ( ! $product || ! $product->managing_stock() || ! $item->meta_exists( self::READY_TAKEN_META ) ) {
 				continue;
 			}
 
 			$change = Stock::locked(
 				array( $product->get_id() ),
 				static function () use ( $item, $product ): ?array {
-					// Two requests can cancel the same order.
-					if ( ! self::is_taken_in_database( $item ) ) {
-						$item->read_meta_data( true );
+					// Another request may have cancelled the same order, or refunded a part of it.
+					if ( ! self::refresh( $item ) || ! $item->get_meta( '_reduced_stock' ) ) {
 						return null;
 					}
 					$change = self::return_units( $product, self::get_taken( $item ) );
@@ -304,68 +297,57 @@ final class Order_Stock {
 	}
 
 	/**
-	 * WooCommerce adds every refunded unit to the stock quantity right after this. Move the made-to-order ones out of
-	 * it before that, so the two counts are never too high together.
+	 * Return refunded units to the counts they came from. WooCommerce would add all of them to its stock quantity, and
+	 * by what the lines had when this request started, so it only gets the other lines.
 	 *
 	 * @param bool      $can   Whether refunded items are restocked.
 	 * @param \WC_Order $order Order.
 	 * @param array     $lines Refunded lines: item ID => array with "qty".
 	 * @return bool
 	 */
-	public static function prepare_refund( $can, $order, $lines ) {
-		self::$restock_notes = array();
+	public static function restock_refund( $can, $order, $lines ) {
 		if ( ! $can ) {
 			return $can;
 		}
 
+		$own = array();
 		foreach ( $order->get_items() as $item_id => $item ) {
 			$quantity = (int) ( $lines[ $item_id ]['qty'] ?? 0 );
-			$product  = $item->get_product();
-			// The same conditions as in wc_restock_refunded_items().
-			if ( ! $quantity || ! $item->get_meta( '_reduced_stock' ) || ! $product || ! $product->managing_stock() || ! $item->meta_exists( self::READY_TAKEN_META ) ) {
+			$product  = $quantity > 0 ? $item->get_product() : null;
+			if ( ! $product || ! $product->managing_stock() || ! $item->meta_exists( self::READY_TAKEN_META ) ) {
 				continue;
 			}
 
-			// Made-to-order units first: they are the ones that may not have been made yet.
-			$taken  = self::get_taken( $item );
-			$made   = min( $quantity, $taken['made_to_order'] );
-			$ready  = min( $quantity - $made, $taken['ready'] );
-			$origin = 'ready' === Settings::get( 'restock_made_to_order_to' ) ? 0 : $made;
-			self::set_taken( $item, self::pair( $taken['ready'] - $ready, $taken['made_to_order'] - $made ) );
-			$item->save();
-
-			$before = Stock::locked(
+			$own[ $item_id ] = true;
+			$change          = Stock::locked(
 				array( $product->get_id() ),
-				static function () use ( $product, $origin ): array {
-					$before = Stock::read_quantities( $product );
-					if ( $origin ) {
-						// Without saving the product: WooCommerce saves it once the units are back.
-						wc_update_product_stock( $product, $origin, 'decrease', true );
-						Stock::change_made_to_order_quantity( $product->get_id(), $origin );
+				static function () use ( $item, $product, $quantity ): ?array {
+					// Another request may have refunded or cancelled the same units.
+					if ( ! self::refresh( $item ) || ! $item->get_meta( '_reduced_stock' ) ) {
+						return null;
 					}
-					return $before;
+					// Made-to-order units first: they are the ones that may not have been made yet.
+					$taken = self::get_taken( $item );
+					$made  = min( $quantity, $taken['made_to_order'] );
+					$ready = min( $quantity - $made, $taken['ready'] );
+					self::set_taken( $item, self::pair( $taken['ready'] - $ready, $taken['made_to_order'] - $made ) );
+					$item->update_meta_data( '_restock_refunded_items', (int) $item->get_meta( '_restock_refunded_items' ) + $ready + $made );
+					$item->save();
+					return self::return_units( $product, 'ready' === Settings::get( 'restock_made_to_order_to' ) ? self::pair( $ready + $made, 0 ) : self::pair( $ready, $made ) );
 				}
 			);
-			self::$restock_notes[ $product->get_id() ][] = self::describe_change( $product, $before, self::pair( $before['ready'] + $quantity - $origin, $before['made_to_order'] + $origin ) );
+			if ( $change ) {
+				self::add_note( $order, __( 'Stock returned:', 'casoware-craftclock' ), array( $change['note'] ) );
+				/** This action is documented in WooCommerce: includes/wc-order-functions.php */
+				do_action( 'woocommerce_restock_refunded_item', $product->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $product );
+			}
 		}
-		return $can;
-	}
+		if ( ! $own ) {
+			return $can;
+		}
 
-	/**
-	 * @param string           $note      WooCommerce's note, which only knows its own count.
-	 * @param mixed            $old_stock Unused.
-	 * @param mixed            $new_stock Unused.
-	 * @param \WC_Order        $order     Unused.
-	 * @param \WC_Product|bool $product   Restocked product.
-	 * @return string
-	 */
-	public static function restock_note( $note, $old_stock, $new_stock, $order, $product ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed
-		$notes = $product ? ( self::$restock_notes[ $product->get_id() ] ?? array() ) : array();
-		if ( ! $notes ) {
-			return $note;
-		}
-		self::$restock_notes[ $product->get_id() ] = array_slice( $notes, 1 );
-		return __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $notes[0];
+		wc_restock_refunded_items( $order, array_diff_key( $lines, $own ) );
+		return false;
 	}
 
 	/**
@@ -382,9 +364,32 @@ final class Order_Stock {
 			return $prevent;
 		}
 
-		$order    = $item->get_order();
-		$quantity = (int) ( $quantity >= 0 ? $quantity : $item->get_quantity() );
-		$taken    = self::get_taken( $item );
+		$order = $item->get_order();
+		$note  = Stock::locked(
+			array( $product->get_id(), ...self::get_bucket_ids( self::get_lines( $order ) ) ),
+			static fn(): string => self::adjust( $order, $item, $product, $quantity >= 0 ? (int) $quantity : null )
+		);
+		if ( '' !== $note ) {
+			self::add_note( $order, __( 'Stock adjusted:', 'casoware-craftclock' ), array( $note ) );
+		}
+		return true;
+	}
+
+	/**
+	 * Take or return the difference between what a line needs and what it has taken. Runs under the lock of the order's
+	 * items.
+	 *
+	 * @param int|null $quantity New quantity, null to read it from the line.
+	 * @return string Note about the counts, '' when they did not change.
+	 */
+	private static function adjust( \WC_Order $order, \WC_Order_Item_Product $item, \WC_Product $product, ?int $quantity ): string {
+		// Another request may have edited, refunded or cancelled the same units. The last one leaves them right.
+		if ( ! self::refresh( $item ) ) {
+			return '';
+		}
+
+		$quantity ??= (int) $item->get_quantity();
+		$taken      = self::get_taken( $item );
 		// Units that were refunded with restock are back already.
 		$target = max( 0, $quantity - (int) $item->get_meta( '_restock_refunded_items' ) );
 		$change = $target - $taken['ready'] - $taken['made_to_order'];
@@ -394,28 +399,21 @@ final class Order_Stock {
 			} else {
 				self::follow_quantity( $item );
 			}
-			return true;
+			return '';
 		}
 
 		if ( $change > 0 ) {
 			$promise = self::get_stored_promise( $item ) ?? $taken;
 			$open    = self::pair( max( 0, $promise['ready'] - $taken['ready'] ), max( 0, $promise['made_to_order'] - $taken['made_to_order'] ) );
-			$first   = self::has_made_to_order_units( $order ) ? 'made_to_order' : 'ready';
-			$note    = Stock::locked(
-				array( $product->get_id() ),
-				static function () use ( $order, $item, $product, $quantity, $change, $open, $first ): string {
-					$result = self::take( $order, $item, $product, $change, $open, $first );
-					self::fit_promise( $order, $item, $quantity, max( 0, $result['taken']['ready'] - $open['ready'] ) );
-					return $result['note'];
-				}
-			);
+			$result  = self::take( $order, $item, $product, $change, $open, self::has_made_to_order_units( $order ) ? 'made_to_order' : 'ready' );
+			self::fit_promise( $order, $item, $quantity, max( 0, $result['taken']['ready'] - $open['ready'] ) );
+			$note = $result['note'];
 		} else {
 			$made = min( -$change, $taken['made_to_order'] );
 			$back = self::pair( -$change - $made, $made );
-			$note = self::return_units( $product, $back )['note'];
 			self::set_taken( $item, self::pair( $taken['ready'] - $back['ready'], $taken['made_to_order'] - $back['made_to_order'] ) );
-			$item->update_meta_data( '_reduced_stock', $target );
 			$item->save();
+			$note = self::return_units( $product, $back )['note'];
 			if ( $quantity > 0 ) {
 				self::fit_promise( $order, $item, $quantity, 0 );
 			}
@@ -424,8 +422,7 @@ final class Order_Stock {
 		if ( $quantity > 0 && ! $order->get_data_store()->get_stock_reduced( $order->get_id() ) ) {
 			$order->get_data_store()->set_stock_reduced( $order->get_id(), true );
 		}
-		self::add_note( $order, __( 'Stock adjusted:', 'casoware-craftclock' ), array( $note ) );
-		return true;
+		return $note;
 	}
 
 	/**
@@ -535,24 +532,28 @@ final class Order_Stock {
 	 * @return array{ready:int,made_to_order:int}
 	 */
 	private static function decide_line( \WC_Order $order, \WC_Order_Item_Product $item ): array {
-		$lines                    = self::get_lines( $order );
-		$lines[ $item->get_id() ] = self::get_line( $order, $item );
-		if ( ! $lines[ $item->get_id() ] ) {
-			return self::pair( 0, 0 ); // The product is gone.
-		}
-
-		$lines = array_filter( $lines );
-		$split = Stock::locked(
-			self::get_bucket_ids( $lines ),
-			static function () use ( $order, $item, $lines ): array {
-				$split = Stock::allocate( $lines, $order->get_id() )[ $item->get_id() ];
-				self::set_promise( $item, $split, Plugin::get_line_lead_time( $item ) ?: Plugin::get_lead_time() );
-				$item->save();
-				return $split;
+		$product = $item->get_product();
+		$ids     = self::get_bucket_ids( self::get_lines( $order ) );
+		return Stock::locked(
+			$product ? array( $product->get_id(), ...$ids ) : $ids,
+			static function () use ( $order, $item, $product ): array {
+				// Another request may have edited the line again, or confirmed the payment.
+				if ( ! $product || ! self::refresh( $item ) ) {
+					return self::pair( 0, 0 );
+				}
+				if ( $item->get_meta( '_reduced_stock' ) ) {
+					self::adjust_line( false, $item, -1 );
+				}
+				if ( self::is_outdated( $item ) ) {
+					$lines                    = self::get_lines( $order );
+					$lines[ $item->get_id() ] = self::get_line( $order, $item );
+					self::set_promise( $item, Stock::allocate( $lines, $order->get_id() )[ $item->get_id() ], Plugin::get_line_lead_time( $item ) ?: Plugin::get_lead_time() );
+					$item->save();
+					Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
+				}
+				return self::get_promise( $item ) ?? self::pair( 0, 0 );
 			}
 		);
-		Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
-		return self::pair( $split['ready'], $split['made_to_order'] );
 	}
 
 	/**
@@ -652,7 +653,6 @@ final class Order_Stock {
 		$had   = self::get_taken( $item );
 		$taken = self::pair( $ready + $missing, $made );
 		self::set_taken( $item, self::pair( $had['ready'] + $taken['ready'], $had['made_to_order'] + $taken['made_to_order'] ) );
-		$item->update_meta_data( '_reduced_stock', $had['ready'] + $had['made_to_order'] + $quantity );
 		$item->save();
 
 		$after = self::pair( $before['ready'] - $taken['ready'], $before['made_to_order'] - $taken['made_to_order'] );
@@ -690,12 +690,23 @@ final class Order_Stock {
 	}
 
 	/**
-	 * Whether a line has taken stock, past every cache.
+	 * Read a line again, past every cache, because another request may have changed it. Use it under the lock.
+	 *
+	 * @return bool False when the line does not exist any more.
 	 */
-	private static function is_taken_in_database( \WC_Order_Item_Product $item ): bool {
-		$stored = new \WC_Order_Item_Product( $item->get_id() );
-		$stored->read_meta_data( true );
-		return (bool) $stored->get_meta( '_reduced_stock' );
+	private static function refresh( \WC_Order_Item_Product $item ): bool {
+		if ( ! $item->get_id() ) {
+			return true; // Not saved yet, so only this request knows it.
+		}
+		wp_cache_delete( 'item-' . $item->get_id(), 'order-items' );
+		wp_cache_delete( $item->get_id(), 'order_item_meta' );
+		try {
+			$item->get_data_store()->read( $item );
+		} catch ( \Exception ) {
+			return false;
+		}
+		$item->read_meta_data( true );
+		return true;
 	}
 
 	/**
@@ -860,6 +871,7 @@ final class Order_Stock {
 	private static function set_taken( \WC_Order_Item_Product $item, array $taken ): void {
 		$item->update_meta_data( self::READY_TAKEN_META, $taken['ready'] );
 		$item->update_meta_data( self::MADE_TO_ORDER_TAKEN_META, $taken['made_to_order'] );
+		$item->update_meta_data( '_reduced_stock', $taken['ready'] + $taken['made_to_order'] );
 	}
 
 	/**

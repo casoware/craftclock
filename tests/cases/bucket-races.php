@@ -1,6 +1,6 @@
 <?php
 /**
- * Simultaneous checkouts for the last units.
+ * Simultaneous checkouts for the last units, of a simple product or a variation.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -8,7 +8,7 @@ defined( 'ABSPATH' ) || exit;
 /** Sum of a line meta over orders. */
 $sum = static fn( array $orders, string $key ): int => array_sum( array_map( static fn( WC_Order $order ): int => (int) current( $order->get_items() )->get_meta( $key ), $orders ) );
 
-foreach ( array( 'classic', 'blocks' ) as $path ) {
+foreach ( array( array( 'classic', false ), array( 'blocks', false ), array( 'classic', true ), array( 'blocks', true ) ) as list( $path, $is_variation ) ) {
 	foreach ( array(
 		// ready, made to order, shoppers, quantity each, units sold in the end.
 		'last ready unit'         => array( 1, 5, 4, 1, 4 ),
@@ -17,13 +17,20 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 		'two each'                => array( 1, 4, 4, 2, 'classic' === $path ? 4 : 5 ), // The Store API lowers the quantity for the last one.
 		'half mixed'              => array( 2, 3, 6, 1, 5 ), // Every other cart has an item that makes the order made to order.
 	) as $name => list( $ready, $made, $count, $quantity, $possible ) ) {
-		$item     = bucket_product( $ready, $made );
+		if ( $is_variation ) {
+			$name                    = "variation, $name";
+			list( , list( $item ) )  = variable_product( array(), array( '1 m', '2 m' ), array( 'manage_stock' => true ) );
+			set_buckets( $item, $ready, $made );
+			$item = reload_product( $item );
+		} else {
+			$item = bucket_product( $ready, $made );
+		}
 		$tagged   = simple_product( array( 'tagged' => true ) );
 		$shoppers = array();
 		for ( $i = 0; $i < $count; $i++ ) {
 			$shoppers[ $i ] = new Shopper();
 			'classic' === $path ? $shoppers[ $i ]->classic_add( $item, $quantity ) : $shoppers[ $i ]->add( $item, $quantity );
-			if ( 'half mixed' === $name && $i % 2 ) {
+			if ( str_ends_with( $name, 'half mixed' ) && $i % 2 ) {
 				'classic' === $path ? $shoppers[ $i ]->classic_add( $tagged ) : $shoppers[ $i ]->add( $tagged );
 			}
 		}

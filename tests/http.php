@@ -107,6 +107,18 @@ final class Shopper {
 		);
 	}
 
+	/**
+	 * Call routes below /wc/v3/ at the same moment.
+	 *
+	 * @param string $credentials From api_key().
+	 * @param array  $requests    List of array( method, route, data ).
+	 * @return array Responses in the same order.
+	 */
+	public static function rest_together( string $credentials, array $requests ): array {
+		$headers = array( 'Authorization: Basic ' . base64_encode( $credentials ), 'Content-Type: application/json', 'X-Forwarded-Proto: https' );
+		return self::send( array_map( static fn( array $request ): array => array( new self(), $request[0], "/wp-json/wc/v3/$request[1]", wp_json_encode( $request[2] ), $headers ), $requests ) );
+	}
+
 	/** The order a checkout response created, or null when checkout refused. */
 	public static function order_from( array $response ): ?WC_Order {
 		$json = $response['json'] ?? array();
