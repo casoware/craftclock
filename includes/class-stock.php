@@ -17,6 +17,9 @@ final class Stock {
 	const QUANTITY_META = '_cwcc_made_to_order_quantity';
 	const MODES         = array( 'ready', 'made_to_order', 'buckets' );
 
+	/** The first WooCommerce version with everything this class needs to keep items from being oversold. */
+	const MINIMUM_WOOCOMMERCE = '11.3.1';
+
 	/** Session key: made-to-order units per product ID the shopper was last shown. */
 	private const SHOWN = 'cwcc_shown_made_to_order';
 
@@ -49,7 +52,17 @@ final class Stock {
 	}
 
 	/**
-	 * The item's own setting: follow, ready, made_to_order or buckets.
+	 * Whether items can have an availability of their own. With an older WooCommerce only the product tag counts, and
+	 * items in stock buckets sell like any other item: what is on the shelf.
+	 *
+	 * Ask when it matters and never while plugins load: WooCommerce loads after this plugin.
+	 */
+	public static function is_supported(): bool {
+		return defined( 'WC_VERSION' ) && version_compare( WC_VERSION, self::MINIMUM_WOOCOMMERCE, '>=' );
+	}
+
+	/**
+	 * The item's own setting: follow, ready, made_to_order or buckets. It is stored whether or not it is supported.
 	 */
 	public static function get_own_mode( \WC_Product $product ): string {
 		$mode = $product->get_meta( self::MODE_META );
@@ -61,6 +74,9 @@ final class Stock {
 	 * Variations that follow use their product's mode.
 	 */
 	public static function get_mode( \WC_Product $product ): string {
+		if ( ! self::is_supported() ) {
+			return '';
+		}
 		$mode = self::get_own_mode( $product );
 
 		if ( 'follow' === $mode && $product->is_type( 'variation' ) ) {
@@ -584,14 +600,14 @@ final class Stock {
 	}
 
 	private static function has_bucket_mode( \WC_Product $product ): bool {
-		return 'buckets' === self::get_own_mode( $product ) && self::supports_buckets( $product );
+		return self::is_supported() && 'buckets' === self::get_own_mode( $product ) && self::supports_buckets( $product );
 	}
 
 	/**
 	 * Quick check without loading the product.
 	 */
 	public static function has_bucket_meta( int $product_id ): bool {
-		return $product_id > 0 && 'buckets' === get_post_meta( $product_id, self::MODE_META, true );
+		return $product_id > 0 && self::is_supported() && 'buckets' === get_post_meta( $product_id, self::MODE_META, true );
 	}
 
 	/**
