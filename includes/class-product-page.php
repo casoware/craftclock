@@ -19,7 +19,7 @@ final class Product_Page {
 	}
 
 	/**
-	 * Load the script when the product, or one of its variations, has ready units and can be made to order as well.
+	 * Load the script when the product, or one of its variations or grouped products, has ready units and can be made to order as well.
 	 */
 	public static function enqueue_script(): void {
 		global $product;
