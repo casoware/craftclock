@@ -1,0 +1,131 @@
+<?php
+/**
+ * The store puts another item on an order line: the units go back to the item they came from, the new item gives its own,
+ * and the line says what is true for the new one.
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use Casoware\CraftClock\Stock;
+
+require_once dirname( __DIR__ ) . '/rest.php';
+require_once WC_ABSPATH . 'includes/admin/wc-admin-functions.php';
+
+$key  = api_key( 'administrator' );
+$line = static fn( WC_Order $order ): WC_Order_Item_Product => current( reload_order( $order )->get_items() );
+$data = static fn( WC_Product $item ): array => $item->is_type( 'variation' ) ? array( 'product_id' => $item->get_parent_id(), 'variation_id' => $item->get_id() ) : array( 'product_id' => $item->get_id(), 'variation_id' => 0 );
+$body = static fn( WC_Order $order, WC_Product $item, int $quantity ): array => array( 'line_items' => array( $data( $item ) + array( 'id' => $line( $order )->get_id(), 'quantity' => $quantity ) ) );
+$rest = static function ( WC_Order $order, WC_Product $item, int $quantity = 1 ) use ( $key, $body ): void {
+	check( 'REST accepts the edit', 200, rest_api( $key, 'PUT', 'orders/' . $order->get_id(), $body( $order, $item, $quantity ) )['status'] );
+};
+$php  = static function ( WC_Order $order, WC_Product $item, int $quantity = 1 ) use ( $line ): void {
+	$edited = $line( $order );
+	$edited->set_product( reload_product( $item ) );
+	$edited->set_quantity( $quantity );
+	$edited->save();
+};
+/** Text, lead time, units taken from each count, and the order's flag. */
+$told  = static function ( WC_Order $order ): array {
+	$meta = line_meta( $order = reload_order( $order ) )[0];
+	return array( $meta['Availability'] ?? '', $meta['Production Lead Time'] ?? '', (int) ( $meta['_cwcc_ready_taken'] ?? 0 ), (int) ( $meta['_cwcc_made_to_order_taken'] ?? 0 ), (int) ( $meta['_reduced_stock'] ?? 0 ), $order->get_meta( '_cwcc_has_made_to_order' ) );
+};
+$stock = static fn( WC_Product ...$items ): array => array_map( 'buckets', $items );
+$make  = static function ( bool $variations ): array {
+	if ( ! $variations ) {
+		return array( bucket_product( 1, 0 ), bucket_product( 0, 3 ) );
+	}
+	list( , $items ) = variable_product( array(), array( '1 m', '2 m' ), array( 'manage_stock' => true, 'stock_quantity' => 0 ) );
+	set_buckets( $items[0], 1, 0 );
+	set_buckets( $items[1], 0, 3 );
+	return array_map( 'reload_product', $items );
+};
+
+foreach ( array( 'REST' => $rest, 'PHP' => $php ) as $where => $edit ) {
+	foreach ( array( 'items' => false, 'variations' => true ) as $kind => $variations ) {
+		list( $ready, $made ) = $make( $variations );
+		$order                = create_order( array( array( $ready, 1 ) ) );
+		check( "$where, $kind: placed", array( array( 'In Stock', '', 1, 0, 1, '' ), array( array( 0, 0 ), array( 0, 3 ) ) ), array( $told( $order ), $stock( $ready, $made ) ) );
+		$edit( $order, $made );
+		check( "$where, $kind: changed", array( array( 'Made to Order', '2-3 Weeks', 0, 1, 1, 'yes' ), array( array( 1, 0 ), array( 0, 2 ) ) ), array( $told( $order ), $stock( $ready, $made ) ) );
+		$edit( $order, $made );
+		check( "$where, $kind: the same again", array( array( 1, 0 ), array( 0, 2 ) ), $stock( $ready, $made ) );
+		$edit( $order, $ready );
+		check( "$where, $kind: back", array( array( 'In Stock', '', 1, 0, 1, 'no' ), array( array( 0, 0 ), array( 0, 3 ) ) ), array( $told( $order ), $stock( $ready, $made ) ) );
+		$edit( $order, $made, 2 );
+		check( "$where, $kind: with another quantity", array( array( 'Made to Order', '2-3 Weeks', 0, 2, 2, 'yes' ), array( array( 1, 0 ), array( 0, 1 ) ) ), array( $told( $order ), $stock( $ready, $made ) ) );
+		reload_order( $order )->update_status( 'cancelled' );
+		check( "$where, $kind: cancelled", array( array( 1, 0 ), array( 0, 3 ) ), $stock( $ready, $made ) );
+	}
+
+	// An item that WooCommerce counts by itself, in both directions.
+	$item  = bucket_product( 1, 2 );
+	$other = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
+	$order = create_order( array( array( $other, 2 ) ) );
+	$edit( $order, $item, 2 );
+	check( "$where: from another item", array( array( 'Made to Order', '2-3 Weeks', 0, 2, 2, 'yes' ), array( 5, 0 ), array( 1, 0 ) ), array( $told( $order ), ...$stock( $other, $item ) ) );
+	$edit( $order, $other, 2 );
+	check( "$where: to another item", array( array( 'In Stock', '', 0, 0, 2, 'no' ), array( 3, 0 ), array( 1, 2 ) ), array( $told( $order ), ...$stock( $other, $item ) ) );
+	reload_order( $order )->update_status( 'cancelled' );
+	check( "$where: and cancelled", array( array( 5, 0 ), array( 1, 2 ) ), $stock( $other, $item ) );
+
+	// Nothing taken yet: what the unpaid order says is about its new item.
+	list( $ready, $made ) = $make( false );
+	$shopper              = new Shopper();
+	$shopper->add( $ready );
+	$order = Shopper::order_from( $shopper->checkout() );
+	$order->update_status( 'pending' );
+	$edit( $order, $made );
+	check( "$where: unpaid", array( array( 'Made to Order', '2-3 Weeks', 0, 0, 0, 'yes' ), array( array( 1, 0 ), array( 0, 3 ) ) ), array( $told( $order ), $stock( $ready, $made ) ) );
+}
+
+// Edited while the plugin was off. The units are still the ones of the old item.
+foreach ( array( 'cancelled', 'deleted', 'refunded' ) as $end ) {
+	list( $ready, $made ) = $make( false );
+	$order                = create_order( array( array( $ready, 1 ) ) );
+	without_plugin( '$i = new WC_Order_Item_Product( ' . $line( $order )->get_id() . ' ); $i->set_product( wc_get_product( ' . $made->get_id() . ' ) ); $i->save();' );
+	check( "$end: nothing is claimed about the new item", false, str_contains( visible_text( wc_display_item_meta( $line( $order ), array( 'echo' => false ) ) ), 'In Stock' ) );
+	if ( 'cancelled' === $end ) {
+		reload_order( $order )->update_status( 'cancelled' );
+	} elseif ( 'deleted' === $end ) {
+		wc_maybe_adjust_line_item_product_stock( $line( $order ), 0 );
+	} else {
+		wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => 0, 'line_items' => array( $line( $order )->get_id() => array( 'qty' => 1, 'refund_total' => 0 ) ), 'restock_items' => true ) );
+	}
+	check( "$end: returned to the item they came from", array( array( 1, 0 ), array( 0, 3 ) ), $stock( $ready, $made ) );
+}
+
+// Several requests at once, and a cancellation among them.
+for ( $round = 1; $round <= 4; $round++ ) {
+	list( $ready, $made ) = $make( false );
+	$other                = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
+	$order                = create_order( array( array( $other, 1 ) ) );
+	$route                = 'orders/' . $order->get_id();
+	$requests             = array( array( 'PUT', $route, $body( $order, $made, 2 ) ), array( 'PUT', $route, $body( $order, $ready, 1 ) ), array( 'PUT', $route, $body( $order, $made, 2 ) ) );
+	$responses            = Shopper::rest_together( $key, $round % 2 ? $requests : array( ...$requests, array( 'PUT', $route, array( 'status' => 'cancelled' ) ) ) );
+	check( "together, round $round: accepted", array( 200 ), array_values( array_unique( array_column( $responses, 'status' ) ) ) );
+	reload_order( $order )->update_status( 'cancelled' );
+	check( "together, round $round: every unit is back where it came from", array( array( 5, 0 ), array( 1, 0 ), array( 0, 3 ) ), $stock( $other, $ready, $made ) );
+}
+
+// The order's warning goes with its only made-to-order line.
+$ready = bucket_product( 2, 0 );
+$made  = bucket_product( 0, 3 );
+foreach ( array( 'REST', 'order screen' ) as $where ) {
+	$order = create_order( array( array( $ready, 1 ), array( $made, 1 ) ) );
+	$id    = array_values( $order->get_items() )[1]->get_id();
+	check( "$where: flagged", 'yes', $order->get_meta( '_cwcc_has_made_to_order' ) );
+	if ( 'REST' === $where ) {
+		rest_api( $key, 'PUT', 'orders/' . $order->get_id(), array( 'line_items' => array( array( 'id' => $id, 'product_id' => null ) ) ) );
+	} else {
+		wc_save_order_items( $order->get_id(), array( 'order_item_id' => array( $id ), 'order_item_qty' => array( $id => '0' ) ) );
+	}
+	check( "$where: line deleted", array( 1, 'no' ), array( count( reload_order( $order )->get_items() ), reload_order( $order )->get_meta( '_cwcc_has_made_to_order' ) ) );
+}
+
+// An item that is always made, with WooCommerce's own count: the promise follows the quantity.
+$item = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
+Stock::set_availability( $item, 'made_to_order', null );
+$item->save();
+$order = create_order( array( array( $item, 1 ) ) );
+$rest( $order, $item, 2 );
+check( 'always made: raised', array( 'Made to Order', '2', 3, true ), array( line_meta( reload_order( $order ) )[0]['Availability'], line_meta( reload_order( $order ) )[0]['_cwcc_made_to_order_quantity'], reload_product( $item )->get_stock_quantity(), str_contains( visible_text( wc_display_item_meta( $line( $order ), array( 'echo' => false ) ) ), 'Made to Order' ) ) );

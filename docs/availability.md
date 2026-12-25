@@ -274,4 +274,4 @@ When you turn it on again:
 
 - Items that were marked out of stock although some can be made are for sale again, and backorders are off again for "in stock first" items.
 - Units that went back to stock in the meantime are not returned a second time. They stay in **Quantity in stock**: move the ones that still have to be made to **Can be made to order**.
-- An order line whose quantity was changed shows no availability until you edit and save the items of the order, or its stock is taken. On an unpaid order, the payment page asks the customer once to confirm if units have to be made.
+- An order line whose item or quantity was changed shows no availability until you edit and save the items of the order, or its stock is taken. On an unpaid order, the payment page asks the customer once to confirm if units have to be made.

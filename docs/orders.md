@@ -22,6 +22,7 @@ For items set to In stock first, then made to order, order notes also list both 
 | Made-to-order items, when a lead time is set | `Production Lead Time` | The lead time as text |
 | Items with their own availability | `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity` | Units promised from stock and made to order |
 | Items set to In stock first, then made to order, once stock is taken | `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` | Units the line holds from each count. Bookkeeping: do not edit. |
+| Items with their own availability | `_cwcc_product_id` | The product or variation that these values are about. Bookkeeping: do not edit. |
 | The order | `_cwcc_has_made_to_order` | `yes` or `no` |
 | Orders with made-to-order units of items with their own availability | `_cwcc_made_to_order_label` | The made-to-order label at that time |
 
@@ -30,6 +31,7 @@ These are copies. After the order is placed:
 - changing the lead time, the labels, a product's tags or its availability does not change them;
 - order pages, emails and the admin summary keep quoting the saved lead time;
 - editing the quantity of a line with its own availability on the order screen updates that line's counts and text;
+- putting another product or variation on a line, for example through the REST API, returns the units to the old item, takes new ones, and updates the line's counts and text;
 - the wording, colors and on/off switches of the notices always come from the current settings, also for old orders. Only the made-to-order label is kept, for orders that have `_cwcc_made_to_order_label`.
 
 ## REST API and webhooks

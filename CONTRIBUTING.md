@@ -93,7 +93,7 @@ Existing sites store or depend on these:
 | Option | `cwcc_settings`, including its keys; `cwcc_supported`; `cwcc_repair` while items are repaired |
 | Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
-| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` |
+| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id` |
 | Meta for an open question | `_cwcc_waiting_question` |
 | Hooks for other plugins | `cwcc_waiting_customers`, `cwcc_may_tell_waiting_customers`, `cwcc_tell_waiting_customers`, including their arguments |
 | REST field | `casoware_craftclock`, including its fields |

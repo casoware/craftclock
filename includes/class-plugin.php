@@ -374,7 +374,7 @@ final class Plugin {
 	 * @param \WC_Order $order Order object.
 	 */
 	public static function render_order_notice( $order ): void {
-		if ( ! self::order_has_made_to_order( $order ) ) {
+		if ( ! self::is_flagged( $order ) ) {
 			return;
 		}
 
@@ -388,7 +388,7 @@ final class Plugin {
 	 */
 	public static function render_admin_order_notice( $order ): void {
 		if (
-			! self::order_has_made_to_order( $order ) ||
+			! self::is_flagged( $order ) ||
 			! (bool) Settings::get( 'admin_summary_enabled', true )
 		) {
 			return;
@@ -415,6 +415,7 @@ final class Plugin {
 		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_META;
 		$hidden_meta[] = Order_Stock::READY_TAKEN_META;
 		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_TAKEN_META;
+		$hidden_meta[] = Order_Stock::PRODUCT_META;
 		return array_values( array_unique( $hidden_meta ) );
 	}
 
@@ -427,7 +428,7 @@ final class Plugin {
 	 * @param object   $email Email object.
 	 */
 	public static function render_email_notice( $order, $sent_to_admin, $plain_text, $email ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed
-		if ( ! self::order_has_made_to_order( $order ) ) {
+		if ( ! self::is_flagged( $order ) ) {
 			return;
 		}
 
@@ -490,6 +491,15 @@ final class Plugin {
 		} else {
 			$item->delete_meta_data( self::ITEM_META_LEAD_TIME );
 		}
+	}
+
+	/**
+	 * Say nothing about an order line any more. The caller saves it.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	public static function clear_line_text( $item ): void {
+		array_map( array( $item, 'delete_meta_data' ), self::LINE_TEXT_META );
 	}
 
 	/**
@@ -704,7 +714,7 @@ final class Plugin {
 	 *
 	 * @param \WC_Order|mixed $order Order object.
 	 */
-	private static function order_has_made_to_order( $order ): bool {
+	public static function is_flagged( $order ): bool {
 		return $order instanceof \WC_Order && 'yes' === $order->get_meta( self::ORDER_FLAG_META, true );
 	}
 
