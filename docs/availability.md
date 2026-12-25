@@ -86,7 +86,7 @@ Only items with their own availability get a text here. It shows no count of the
 
 ![Product page of a Patch Cable, 2 m, quantity 1, with the text In Stock](images/product-in-stock.png){ width="600" }
 
-When the chosen quantity is more than the shelf holds, the text changes at once:
+When the chosen quantity is more than the shelf holds, the text changes at once. In a grouped product, each row follows its own quantity.
 
 ![The same product page with quantity 3: Made to Order 2-3 Weeks, Only 2 available to ship immediately](images/product-more-than-stock.png){ width="600" }
 

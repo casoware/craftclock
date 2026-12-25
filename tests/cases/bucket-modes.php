@@ -59,6 +59,7 @@ $parent->update_meta_data( Stock::MODE_META, 'buckets' );
 $parent->save();
 check( 'buckets forced onto a variable product mean follow', '', Stock::get_mode( reload_product( $parent ) ) );
 check( 'and its variations use the tag', 'made_to_order', Stock::get_state( reload_product( $variations[0] ) ) );
+$parent->delete( true ); // The repair of other cases would come to it first.
 
 // Status in the product, the lookup table and the parent.
 foreach ( array( array( 2, 5, 'ready_to_ship', 'instock' ), array( 0, 5, 'made_to_order', 'instock' ), array( 2, 0, 'ready_to_ship', 'instock' ), array( 0, 0, 'out_of_stock', 'outofstock' ) ) as list( $ready, $made, $state, $status ) ) {

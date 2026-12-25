@@ -67,6 +67,22 @@ check( 'a client may send back what it read', array( 200, 12 ), array( $done['st
 $done = rest_api( $key, 'POST', 'products', array( 'name' => 'New', 'regular_price' => '5', 'casoware_craftclock' => array( 'tell_waiting_customers' => true ) ) );
 check( 'a new product', array( 201, 0, array() ), array( $done['status'], $field( $done )['waiting_customers'], told() ) );
 
+// A yes for a variable product is for the variations with its stock, not for those with their own.
+list( $parent, $own ) = variable_product( array(), array( '1 m', '2 m' ), array( 'manage_stock' => true, 'stock_quantity' => 0 ) );
+foreach ( $own as $one ) {
+	set_waiting( $one, 2 );
+	$put( $one, array( 'stock_quantity' => 3 ) + $tell( false ) );
+}
+$put( $parent, $tell( true ) );
+check( 'yes for the product: variations with their own stock are not told', array(), told() );
+list( $parent, $all ) = variable_product( array(), array( '1 m', '2 m', '3 m' ) );
+$all[2]->set_manage_stock( true );
+$all[2]->set_stock_quantity( 4 );
+$all[2]->save();
+array_map( static fn( $one ) => set_waiting( $one, 2 ), $all );
+$put( $parent, array( 'manage_stock' => true, 'stock_quantity' => 5 ) + $tell( true ) );
+check( 'but those with its stock are, also when that begins now', array( "{$all[0]->get_id()} action", "{$all[1]->get_id()} action" ), told() );
+
 // Batch: one answer for each item, none for the last.
 $items = array( $product(), $product(), $product() );
 rest_api( $key, 'POST', 'products/batch', array( 'update' => array( array( 'id' => $items[0]->get_id(), 'stock_quantity' => 1 ) + $tell( true ), array( 'id' => $items[1]->get_id(), 'stock_quantity' => 1 ) + $tell( false ), array( 'id' => $items[2]->get_id(), 'stock_quantity' => 1 ) ) ) );
@@ -113,6 +129,21 @@ $again = $adjust( $item, $yes );
 check( 'a repeat never tells again', array( array(), 0, true, array( 1, 4 ) ), array( told(), $again['waiting_customers'] ?? $again, $again['repeated'] ?? null, buckets( $item ) ) );
 Shopper::rest_together( $key, array_fill( 0, 10, array( 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( array( 'id' => $item->get_id(), 'stock_quantity' => 1, 'request_id' => "$prefix-race", 'tell_waiting_customers' => true ) ) ) ) ) );
 check( 'ten times at once: told once', array( array( $item->get_id() . ' action' ), array( 2, 4 ) ), array( told(), buckets( $item ) ) );
+// The request ended after telling had started, and its answer was not stored. As many are told as there are units, so some still wait.
+$item  = $new();
+$lost  = array( 'stock_quantity' => 1, 'request_id' => "$prefix-lost", 'tell_waiting_customers' => true );
+$table = $GLOBALS['wpdb']->prefix . 'cwcc_adjustments';
+$adjust( $item, $lost );
+$GLOBALS['wpdb']->update( $table, array( 'result' => null ), array( 'request_id' => "$prefix-lost" ) );
+set_waiting( $item, 3 );
+$first = told();
+$again = $adjust( $item, $lost );
+check( 'repeat without a stored answer: nobody told again, a person is asked', array( 1, array(), array( 1, 0 ), array( true, 3 ), array( '0' ) ), array( count( $first ), told(), buckets( $item ), array( $again['repeated'] ?? null, $again['waiting_customers'] ?? $again ), get_post_meta( $item->get_id(), '_cwcc_waiting_question' ) ) );
+// It ended before telling started.
+$GLOBALS['wpdb']->update( $table, array( 'result' => null, 'applied' => 1 ), array( 'request_id' => "$prefix-lost" ) );
+$adjust( $item, $lost );
+wp_cache_flush();
+check( 'ended before telling started: told by the repeat', array( array( $item->get_id() . ' action' ), array() ), array( told(), get_post_meta( $item->get_id(), '_cwcc_waiting_question' ) ) );
 $item = $new();
 $adjust( $item, array( 'stock_quantity' => 2, 'tell_waiting_customers' => true ) );
 check( 'adjustment, true: told once with the stock status', array( $item->get_id() . ' status' ), told() );

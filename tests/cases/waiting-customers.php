@@ -389,6 +389,9 @@ check( 'and to the second one', array( array( $product->get_id() ), array( $prod
 $click( array( $product->get_id() => 'no' ) );
 check( 'a no answers for one merchant', array( array(), array( $product->get_id() ), array() ), array( $asked()[0], $asked( $other )[0], told() ) );
 $submit( $product, array( '_stock' => '5', '_original_stock' => '4' ) );
+$submit( $product, array( '_stock' => '6', '_original_stock' => '5' ) + $answer( 'no', $product ) );
+check( 'so does a no before saving', array( array(), array( $product->get_id() ), array() ), array( $asked()[0], $asked( $other )[0], told() ) );
+$submit( $product, array( '_stock' => '7', '_original_stock' => '6' ) );
 $forms = array_map(
 	static fn( Shopper $who ): array => array( $who, 'POST', '/wp-admin/admin-post.php', http_build_query( array( 'action' => 'cwcc_answer_waiting_customers', '_wpnonce' => preg_match( '/name="_wpnonce" value="(\w+)"/', $asked( $who )[2], $match ) ? $match[1] : '', 'answer' => array( $product->get_id() => 'yes' ) ) ), array() ),
 	array( $merchant, $other )

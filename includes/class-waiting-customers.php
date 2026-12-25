@@ -119,8 +119,8 @@ final class Waiting_Customers {
 	}
 
 	/**
-	 * Set the answer of an API client for an item. An item cannot be separated from its product: one that is sold through
-	 * its product's stock changes with it, and a product becomes available with its first variation.
+	 * Set the answer of an API client for an item, saved or about to be. A product becomes available with its first
+	 * variation. A yes for a product is also for the variations that are sold through its stock, never for the others.
 	 *
 	 * @param bool|null $answer Null for no answer.
 	 */
@@ -133,7 +133,12 @@ final class Waiting_Customers {
 		if ( $product->is_type( 'variation' ) ) {
 			self::$answers[ $product->get_parent_id() ] = $answer || ! empty( self::$answers[ $product->get_parent_id() ] );
 		} elseif ( $product->is_type( 'variable' ) ) {
-			self::$answers += array_fill_keys( $product->get_children(), $answer );
+			foreach ( $product->get_children() as $id ) {
+				$variation = $answer ? wc_get_product( $id ) : null;
+				if ( ! $answer || ( $variation && true === $product->managing_stock() && ! $variation->get_manage_stock( 'edit' ) ) ) {
+					self::$answers += array( $id => $answer );
+				}
+			}
 		}
 	}
 
@@ -149,8 +154,8 @@ final class Waiting_Customers {
 	}
 
 	/**
-	 * Save an item that this plugin repairs. Nobody is told, and everybody who may edit the item is asked: it is chance
-	 * whose request repairs it.
+	 * Save an item that this plugin repairs, or whose customers may have been told already. Nobody is told, and everybody
+	 * who may edit the item is asked: it is chance whose request repairs it.
 	 *
 	 * @param int      $id     Product or variation.
 	 * @param bool     $again  Whether a request before this one did not finish. The item can be available since then.
@@ -347,7 +352,7 @@ final class Waiting_Customers {
 			} elseif ( ! empty( self::$answers[ $id ] ) ) {
 				self::tell( $id );
 			} elseif ( isset( self::$answers[ $id ] ) ) {
-				delete_post_meta( $id, self::QUESTION_META );
+				self::close_question( $id );
 			} elseif ( self::count( $id ) ) {
 				self::ask_later( $id, get_current_user_id() );
 			}
@@ -360,6 +365,15 @@ final class Waiting_Customers {
 	private static function ask_later( int $id, int $user ): void {
 		if ( ! in_array( (string) $user, get_post_meta( $id, self::QUESTION_META ), true ) ) {
 			add_post_meta( $id, self::QUESTION_META, $user );
+		}
+	}
+
+	/**
+	 * After a no: this user is not asked any more. The questions to other users stay.
+	 */
+	private static function close_question( int $id ): void {
+		foreach ( array( '0', (string) get_current_user_id() ) as $user ) {
+			delete_post_meta( $id, self::QUESTION_META, $user );
 		}
 	}
 
@@ -700,16 +714,13 @@ final class Waiting_Customers {
 		$told   = 0;
 		$missed = 0;
 		foreach ( $answers as $id => $answer ) {
-			$id    = absint( $id );
-			$users = get_post_meta( $id, self::QUESTION_META );
-			$mine  = array_intersect( array( '0', (string) get_current_user_id() ), $users );
+			$id   = absint( $id );
+			$mine = array_intersect( array( '0', (string) get_current_user_id() ), get_post_meta( $id, self::QUESTION_META ) );
 			if ( ! current_user_can( 'edit_post', $id ) || ! in_array( $answer, array( 'yes', 'no' ), true ) ) {
 				continue;
 			}
 			if ( 'no' === $answer ) {
-				foreach ( $mine as $user ) {
-					delete_post_meta( $id, self::QUESTION_META, $user );
-				}
+				self::close_question( $id );
 				continue;
 			}
 			// Of two people who answer at the same moment, only one removes the question.

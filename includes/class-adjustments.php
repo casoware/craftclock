@@ -401,14 +401,19 @@ final class Adjustments {
 			$product->read_meta_data( true );
 			$units = Stock::read_exact_quantities( $product );
 		}
+		$may_tell = ! self::has_missed_answer() && ( false === $change['tell'] || self::start_telling( $change ) );
 		if ( self::has_missed_answer() ) {
 			return self::not_saved( $change ); // The client sends it again, and gets the answer then.
 		}
 		if ( $product ) {
 			try {
-				Waiting_Customers::set_answer( $product, $change['tell'] );
-				self::announce( $change, $product );
-				Waiting_Customers::follow_answer( $change['id'] );
+				if ( $may_tell ) {
+					Waiting_Customers::set_answer( $product, $change['tell'] );
+					self::announce( $change, $product );
+					Waiting_Customers::follow_answer( $change['id'] );
+				} else {
+					Waiting_Customers::repair( $change['id'], true, static fn() => self::announce( $change, $product ) );
+				}
 			} catch ( \Throwable $error ) {
 				// Another plugin failed. The units are counted, and the client has to know that.
 				wc_get_logger()->error( $error->getMessage(), array( 'source' => 'casoware-craftclock' ) );
@@ -425,8 +430,19 @@ final class Adjustments {
 			);
 		}
 
-		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET result = %s WHERE request_id = %s AND applied = 1', self::get_table(), wp_json_encode( $result ), $change['request_id'] ) );
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET result = %s WHERE request_id = %s AND applied > 0', self::get_table(), wp_json_encode( $result ), $change['request_id'] ) );
 		return $result;
+	}
+
+	/**
+	 * Write down that waiting customers are told from now on, before anybody is. Only one call can do that: if it ends
+	 * early, a repeat cannot know how many were told, and a second mail cannot be taken back.
+	 *
+	 * @return bool Whether this call may tell them.
+	 */
+	private static function start_telling( array $change ): bool {
+		global $wpdb;
+		return (bool) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET applied = 2 WHERE request_id = %s AND applied = 1', self::get_table(), $change['request_id'] ) );
 	}
 
 	/**
@@ -496,6 +512,7 @@ final class Adjustments {
 
 	/**
 	 * Only stores that use adjustments have the table. An update of the plugin does not run its activation.
+	 * applied is 0 before the counts change, 1 after, and 2 once waiting customers may have been told.
 	 */
 	private static function create_table(): bool {
 		global $wpdb;
