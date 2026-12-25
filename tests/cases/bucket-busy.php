@@ -199,6 +199,27 @@ $while_kept( $item, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), a
 $finish( $order );
 check( 'the other line was never counted: stays so', array( array( 3, 3 ), array( 0, 4 ) ), array( buckets( $late ), buckets( $item ) ) );
 
+// The order screen. The first line comes with a new quantity, which is not saved either.
+$other_item = bucket_product( 5, 0 );
+$item  = bucket_product( 1, 2 );
+$order = create_order( array( array( $other_item, 1 ), array( $item, 2 ) ) );
+$lines = array_keys( $order->get_items() );
+$admin = Shopper::admin();
+preg_match( '/"order_item_nonce":"([^"]+)"/', $admin->get( $order->get_edit_order_url() )['body'], $match );
+$save  = static fn(): array => $admin->post(
+	'/wp-admin/admin-ajax.php',
+	array(
+		'action'   => 'woocommerce_save_order_items',
+		'order_id' => $order->get_id(),
+		'security' => $match[1] ?? '',
+		'items'    => http_build_query( array( 'order_item_id' => $lines, 'order_item_qty' => array_combine( $lines, array( '3', '0' ) ), 'line_total' => array_combine( $lines, array( '30', '0' ) ), 'line_subtotal' => array_combine( $lines, array( '30', '0' ) ) ) ),
+	)
+);
+$response = $while_kept( $item, $save );
+check( 'order screen: a message, and nothing is saved', array( 200, true, 2, array( 4, 0 ), array( 1, 0 ) ), array( $response['status'], str_contains( $response['json']['data']['error'] ?? '', 'being changed right now' ), count( reload_order( $order )->get_items() ), buckets( $other_item ), buckets( $item ) ) );
+$save();
+check( 'order screen: works later', array( 1, array( 2, 0 ), array( 1, 2 ) ), array( count( reload_order( $order )->get_items() ), buckets( $other_item ), buckets( $item ) ) );
+
 // Deleted for good before the units are returned.
 foreach ( array( 'the order' => static fn( WC_Order $order ) => $order->delete( true ), 'the post' => static fn( WC_Order $order ) => wp_delete_post( $order->get_id(), true ) ) as $what => $delete ) {
 	if ( 'the post' === $what && 'shop_order' !== get_post_type( $order->get_id() ) ) {

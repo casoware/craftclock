@@ -49,6 +49,9 @@ final class Order_Stock {
 	/** Whether this is the scheduled action. The order has a note already then. */
 	private static bool $is_finishing = false;
 
+	/** Whether the order screen is saving lines. */
+	private static bool $is_order_screen = false;
+
 	/** Lines that get another item in this request, by line ID. */
 	private static array $replaced = array();
 
@@ -94,6 +97,8 @@ final class Order_Stock {
 		add_action( self::FINISH_ACTION, array( __CLASS__, 'finish' ) );
 		add_filter( 'woocommerce_pre_delete_order', array( __CLASS__, 'finish_before_deletion' ), 10, 3 );
 		add_filter( 'pre_delete_post', array( __CLASS__, 'finish_before_post_deletion' ), 10, 2 );
+		add_action( 'woocommerce_before_save_order_items', array( __CLASS__, 'check_order_screen' ), 10, 2 );
+		add_action( 'woocommerce_saved_order_items', array( __CLASS__, 'leave_order_screen' ) );
 	}
 
 	/**
@@ -643,6 +648,7 @@ final class Order_Stock {
 			$note = Stock::locked( self::get_lock_ids( $order, $item ), static fn(): string => self::settle( $order, $item, $quantity )['note'] );
 		} catch ( Busy $error ) {
 			if ( 0 === $quantity ) {
+				self::answer_order_screen( $error );
 				throw $error;
 			}
 			$note = '';
@@ -652,6 +658,48 @@ final class Order_Stock {
 			self::add_note( $order, __( 'Stock adjusted:', 'casoware-craftclock' ) . ' ' . $note );
 		}
 		return true;
+	}
+
+	/**
+	 * WooCommerce's order screen deletes lines with quantity 0 and does not catch exceptions. When their units cannot be
+	 * returned now, say so before anything is saved.
+	 *
+	 * @param int   $order_id Order ID.
+	 * @param array $posted   Values of the form.
+	 */
+	public static function check_order_screen( $order_id, $posted ): void {
+		$order = wc_get_order( $order_id );
+		$zero  = array_filter( (array) ( $posted['order_item_qty'] ?? array() ), static fn( $quantity ): bool => '0' === $quantity );
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+		self::$is_order_screen = true;
+		if ( array_filter( array_intersect_key( $order->get_items(), $zero ), array( __CLASS__, 'handles' ) ) ) {
+			try {
+				Stock::locked( self::get_lock_ids( $order ), static fn() => null );
+			} catch ( Busy $error ) {
+				self::answer_order_screen( $error );
+			}
+		}
+	}
+
+	/**
+	 * The lines are saved.
+	 */
+	public static function leave_order_screen(): void {
+		self::$is_order_screen = false;
+	}
+
+	/**
+	 * Show the merchant a message instead of a fatal error. Does nothing for other programs, which get the exception.
+	 */
+	private static function answer_order_screen( Busy $error ): void {
+		if ( self::$is_order_screen && wp_doing_ajax() ) {
+			wp_send_json_error( array( 'error' => $error->getMessage() ) );
+		}
+		if ( self::$is_order_screen ) {
+			wp_die( esc_html( $error->getMessage() ), '', array( 'back_link' => true ) );
+		}
 	}
 
 	/**
