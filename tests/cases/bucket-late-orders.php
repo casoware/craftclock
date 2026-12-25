@@ -171,7 +171,7 @@ add_filter( 'query', $watch = static function ( $sql ) use ( &$holds, $locking )
 } );
 wc_reserve_stock_for_order( $order );
 remove_filter( 'query', $watch );
-check( 'the hold locks both counts, the other holds and the units that are due', array( 4 ), $holds );
+check( 'the hold locks both counts and the other holds', array( 3 ), $holds );
 $reads = array();
 add_filter( 'query', $watch = static function ( $sql ) use ( &$reads, $locking ) {
 	if ( str_contains( $sql, 'wc_reserved_stock' ) ) {

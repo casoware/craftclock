@@ -91,7 +91,7 @@ foreach ( array( 'kept' => $while_kept, 'not saved' => $while_failing ) as $why 
 	// Cancelled, and active again before the units were returned: it still has them.
 	$order = create_order( array( array( $item, 3 ) ) );
 	$while( $item, static fn() => $order->update_status( 'cancelled' ) );
-	reload_order( $order )->update_status( 'processing' );
+	$while( $item, static fn() => reload_order( $order )->update_status( 'processing' ) );
 	$finish( $order );
 	check( "$why, active again", array( array( 0, 0 ), array( 1, 2, 3 ) ), array( buckets( $item ), $taken( $order ) ) );
 	reload_order( $order )->update_status( 'cancelled' );
@@ -132,6 +132,21 @@ $delete   = array( 'line_items' => array( array( 'id' => $line, 'product_id' => 
 $response = $while_kept( $new, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), $delete ) );
 check( 'deleted: refused', array( 503, 'casoware_craftclock_busy', 1, array( 0, 0 ) ), array( $response['status'], $response['json']['code'] ?? null, count( reload_order( $order )->get_items() ), buckets( $new ) ) );
 check( 'deleted: works later', array( 200, 0, array( 0, 3 ) ), array( $rest( 'PUT', 'orders/' . $order->get_id(), $delete )['status'], count( reload_order( $order )->get_items() ), buckets( $new ) ) );
+
+// An ordinary item instead, and the order is paid before the line knows about it. Its units come and go as its own.
+foreach ( array( 'kept then too' => true, 'free by then' => false ) as $when => $is_kept ) {
+	$from  = bucket_product( 1, 2 );
+	$plain = simple_product( array( 'name' => 'Patch Cable', 'manage_stock' => true, 'stock_quantity' => 5 ) );
+	$order = create_order( array( array( $from, 2 ) ), 'pending' );
+	$edit  = array( 'line_items' => array( array( 'id' => current( $order->get_items() )->get_id(), 'product_id' => $plain->get_id() ) ) );
+	$while_kept( $from, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), $edit ) );
+	$pay = static fn() => reload_order( $order )->payment_complete();
+	$is_kept ? $while_kept( $from, $pay ) : $pay();
+	$finish( $order );
+	check( "ordinary item, $when: taken", array( array( 1, 2 ), 3 ), array( buckets( $from ), buckets( $plain )[0] ) );
+	reload_order( $order )->update_status( 'cancelled' );
+	check( "ordinary item, $when: returned", array( array( 1, 2 ), 5 ), array( buckets( $from ), buckets( $plain )[0] ) );
+}
 
 // What happens to an order before its units are taken. The result is the same as if they had been taken at once.
 $paid = static function ( array $lines, WC_Product $kept, ?callable $while = null ) use ( $while_kept ): WC_Order {

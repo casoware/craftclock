@@ -733,8 +733,9 @@ final class Stock {
 		// When it places a hold, WooCommerce ends the whole query with this clause so that it reads what other
 		// checkouts just wrote. The clause does not reach nested queries.
 		$lock = self::$holding_order_id && self::$holding_order_id === (int) $exclude_order_id ? ' LOCK IN SHARE MODE' : '';
-		$due  = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
-		return "SELECT ( $query$lock ) + ( $due$lock ) - ( " . self::made_to_order_query( $product_id ) . "$lock )";
+		// Without the clause: it would make every checkout wait for orders that are being written.
+		$due = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
+		return "SELECT ( $query$lock ) + ( $due ) - ( " . self::made_to_order_query( $product_id ) . "$lock )";
 	}
 
 	/**

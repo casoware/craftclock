@@ -367,7 +367,9 @@ final class Order_Stock {
 		}
 
 		$lines = self::get_lines( $order );
-		if ( ! array_filter( array_column( $lines, 'has_mode' ) ) ) {
+		// Also an ordinary line can be ours: what is stored about it is still about the item it had before.
+		$is_own = static fn( array $line ): bool => Stock::is_bucket( $line['product'] ) || self::get_due( $line['item'] ) || self::is_replaced( $line['item'] );
+		if ( ! array_filter( array_column( $lines, 'has_mode' ) ) && ! array_filter( $lines, $is_own ) ) {
 			return $can;
 		}
 		foreach ( $lines as $line ) {
@@ -380,7 +382,7 @@ final class Order_Stock {
 		try {
 			Stock::locked(
 				self::get_lock_ids( $order ),
-				static function () use ( $order, $lines, &$changes ): void {
+				static function () use ( $order, $lines, $is_own, &$changes ): void {
 					// Another request may have confirmed the same payment, or edited the order.
 					$lines = array_filter( $lines, static fn( array $line ): bool => self::refresh( $line['item'] ) );
 					$lines = array_filter( array_map( static fn( array $line ): array => self::get_line( $order, $line['item'] ), $lines ) );
@@ -389,11 +391,12 @@ final class Order_Stock {
 					foreach ( $lines as $key => $line ) {
 						$item = $line['item'];
 						$due  = self::get_due( $item );
-						if ( $due && ( $due['quantity'] || $item->get_meta( '_reduced_stock' ) ) ) {
-							$changes[ $key ] = self::settle( $order, $item, $line['quantity'] );
+						$has  = $item->get_meta( '_reduced_stock' );
+						if ( ! $is_own( $line ) || ( $has && ! $due ) ) {
 							continue;
 						}
-						if ( ! Stock::is_bucket( $line['product'] ) || $item->get_meta( '_reduced_stock' ) ) {
+						if ( $has || ! empty( $due['quantity'] ) || ! Stock::is_bucket( $line['product'] ) ) {
+							$changes[ $key ] = self::settle( $order, $item, $line['quantity'] );
 							continue;
 						}
 
@@ -415,21 +418,21 @@ final class Order_Stock {
 			);
 		} catch ( Busy ) {
 			// The one who kept the items can have been a second request for the same order.
-			$missing = array_filter( $lines, static fn( array $line ): bool => Stock::is_bucket( $line['product'] ) && self::refresh( $line['item'] ) && ! $line['item']->get_meta( '_reduced_stock' ) );
+			$missing = array_filter( $lines, static fn( array $line ): bool => self::refresh( $line['item'] ) && $is_own( $line ) && $line['product']->managing_stock() && ( ! $line['item']->get_meta( '_reduced_stock' ) || self::get_due( $line['item'] ) ) );
 			foreach ( $missing as $line ) {
-				if ( (int) $line['item']->get_meta( '_restock_refunded_items' ) >= $line['quantity'] && ! self::get_due( $line['item'] ) ) {
+				if ( (int) $line['item']->get_meta( '_restock_refunded_items' ) >= $line['quantity'] && empty( self::get_due( $line['item'] )['quantity'] ) ) {
 					update_metadata( 'order_item', $line['item']->get_id(), '_restock_refunded_items', 0 ); // Active again, see above.
 				}
 			}
 			$can     = ! $missing || self::finish_later( $order, 'take', array_column( $missing, 'item' ), static fn( $item ): int => self::get_quantity( $order, $item ), array(), ! $changes );
-			$plain   = array_filter( $lines, static fn( array $line ): bool => ! Stock::is_bucket( $line['product'] ) );
+			$plain   = array_diff_key( $lines, $missing );
 			self::promise_missing( $plain, Stock::allocate( $plain ) );
 		}
 		Plugin::flag_order( $order, false );
 		self::report( $order, $changes );
 
 		// WooCommerce takes the units of the other lines. For these it would take ready ones only.
-		$own = array_filter( $lines, static fn( array $line ): bool => ! $line['item']->get_meta( '_reduced_stock' ) && ( Stock::is_bucket( $line['product'] ) || self::get_due( $line['item'] ) ) );
+		$own = array_filter( $lines, static fn( array $line ): bool => $is_own( $line ) && ! $line['item']->get_meta( '_reduced_stock' ) );
 		if ( $can && $own ) {
 			self::hide_from_woocommerce( array_map( static fn( array $line ): int => $line['item']->get_id(), $own ), 'woocommerce_reduce_order_stock' );
 		}
@@ -861,8 +864,8 @@ final class Order_Stock {
 
 	/**
 	 * Units that are due and not taken yet, as SQL for their number. They are not for sale. Whether the order still holds
-	 * them does not matter then: WooCommerce ends the hold of a paid order in any case. The few lines with something due
-	 * come first, because a checkout locks what it reads.
+	 * them does not matter then: WooCommerce ends the hold of a paid order in any case. Starts
+	 * with the few lines that something is due for.
 	 */
 	public static function get_due_query( int $product_id, int $exclude_order_id ): string {
 		global $wpdb;
