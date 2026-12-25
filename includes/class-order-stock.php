@@ -469,38 +469,23 @@ final class Order_Stock {
 			$items   = array();
 			$missing = array_map( static fn( $item ): string => $item->get_name(), $order->get_items() );
 		}
+		$items = array_filter( $items, array( __CLASS__, 'handles' ) );
 
-		foreach ( $items as $item ) {
-			if ( ! self::handles( $item ) ) {
-				continue;
-			}
-
-			try {
-				$change = Stock::locked(
-					array( $order->get_id(), ...self::get_item_ids( $item ) ),
-					static function () use ( $item ): ?array {
-						// Another request may have cancelled the same order, or refunded a part of it.
-						if ( ! self::refresh( $item ) || ! $item->get_meta( '_reduced_stock' ) ) {
-							return null;
-						}
-						return self::return_all( $item );
-					}
-				);
-			} catch ( Busy ) {
-				$missing[] = $item->get_name();
-				continue;
-			}
-			if ( null === $change ) {
-				continue;
-			}
-
-			$changes[] = $change['note'];
+		self::change_lines(
+			$order,
+			$items,
+			// Another request may have cancelled the same order, or refunded a part of it.
+			static fn( \WC_Order_Item_Product $item ): ?array => $item->get_meta( '_reduced_stock' ) ? self::return_all( $item ) : null,
+			$changes,
+			$missing
+		);
+		foreach ( $changes as $key => $change ) {
 			/** This action is documented in WooCommerce: includes/wc-stock-functions.php */
-			do_action( 'woocommerce_restore_order_item_stock', $item, $change['after']['ready'], $change['before']['ready'], $order );
+			do_action( 'woocommerce_restore_order_item_stock', $items[ $key ], $change['after']['ready'], $change['before']['ready'], $order );
 		}
 
 		if ( $changes ) {
-			self::add_note( $order, __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . implode( ' ', $changes ) );
+			self::add_note( $order, __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . implode( ' ', array_column( $changes, 'note' ) ) );
 		}
 		if ( $missing ) {
 			self::finish_later( $order, 'return', $missing );
@@ -538,41 +523,71 @@ final class Order_Stock {
 	 * @param int[]                    $quantities Units to return, by line ID.
 	 */
 	private static function restock_lines( \WC_Order $order, array $items, array $quantities ): void {
+		$changes = array();
 		$missing = array();
-		foreach ( $items as $item_id => $item ) {
-			$quantity = $quantities[ $item_id ];
-			try {
-				$change = Stock::locked(
-					array( $order->get_id(), ...self::get_item_ids( $item ) ),
-					static function () use ( $item, $quantity ): ?array {
-						// Another request may have refunded or cancelled the same units.
-						$product = self::refresh( $item ) && $item->get_meta( '_reduced_stock' ) ? self::get_source( $item ) : null;
-						if ( ! $product ) {
-							return null;
-						}
-						// Made-to-order units first: they are the ones that may not have been made yet.
-						$taken    = self::get_taken( $item );
-						$made     = min( $quantity, $taken['made_to_order'] );
-						$ready    = min( $quantity - $made, $taken['ready'] );
-						$units    = 'ready' === Settings::get( 'restock_made_to_order_to' ) ? self::pair( $ready + $made, 0 ) : self::pair( $ready, $made );
-						$returned = array( '_restock_refunded_items' => (int) $item->get_meta( '_restock_refunded_items' ) + $ready + $made );
-						return self::return_units( $item, $product, $units, self::pair( $taken['ready'] - $ready, $taken['made_to_order'] - $made ), $returned );
-					}
-				);
-			} catch ( Busy ) {
-				$missing[ $item_id ] = $quantity;
-				continue;
-			}
-			if ( $change ) {
-				/** This filter is documented in WooCommerce: includes/wc-order-functions.php */
-				$note = apply_filters( 'woocommerce_refund_restock_note', __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $change['note'], $change['before']['ready'], $change['after']['ready'], $order, $change['product'] );
-				self::add_note( $order, $note );
-				/** This action is documented in WooCommerce: includes/wc-order-functions.php */
-				do_action( 'woocommerce_restock_refunded_item', $change['product']->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $change['product'] );
-			}
+		self::change_lines(
+			$order,
+			$items,
+			static function ( \WC_Order_Item_Product $item ) use ( $quantities ): ?array {
+				// Another request may have refunded or cancelled the same units.
+				$product = $item->get_meta( '_reduced_stock' ) ? self::get_source( $item ) : null;
+				if ( ! $product ) {
+					return null;
+				}
+				// Made-to-order units first: they are the ones that may not have been made yet.
+				$quantity = $quantities[ $item->get_id() ];
+				$taken    = self::get_taken( $item );
+				$made     = min( $quantity, $taken['made_to_order'] );
+				$ready    = min( $quantity - $made, $taken['ready'] );
+				$units    = 'ready' === Settings::get( 'restock_made_to_order_to' ) ? self::pair( $ready + $made, 0 ) : self::pair( $ready, $made );
+				$returned = array( '_restock_refunded_items' => (int) $item->get_meta( '_restock_refunded_items' ) + $ready + $made );
+				return self::return_units( $item, $product, $units, self::pair( $taken['ready'] - $ready, $taken['made_to_order'] - $made ), $returned );
+			},
+			$changes,
+			$missing
+		);
+		foreach ( $changes as $change ) {
+			/** This filter is documented in WooCommerce: includes/wc-order-functions.php */
+			$note = apply_filters( 'woocommerce_refund_restock_note', __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $change['note'], $change['before']['ready'], $change['after']['ready'], $order, $change['product'] );
+			self::add_note( $order, $note );
+			/** This action is documented in WooCommerce: includes/wc-order-functions.php */
+			do_action( 'woocommerce_restock_refunded_item', $change['product']->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $change['product'] );
 		}
 		if ( $missing ) {
-			self::finish_later( $order, 'restock', array_map( static fn( $item ): string => $item->get_name(), array_intersect_key( $items, $missing ) ), $missing );
+			self::finish_later( $order, 'restock', $missing, array_intersect_key( $quantities, $missing ) );
+		}
+	}
+
+	/**
+	 * Return units of several lines. One lock for all of them, so that an item that somebody else keeps is waited for once.
+	 *
+	 * @param \WC_Order_Item_Product[] $items   Lines by key.
+	 * @param callable                 $return  Returns the units of a line that was read again, and the change, or null.
+	 * @param array[]                  $changes Gets the changes, by the key of the line.
+	 * @param string[]                 $missing Gets the names of the lines whose units could not be returned now.
+	 */
+	private static function change_lines( \WC_Order $order, array $items, callable $return, array &$changes, array &$missing ): void {
+		if ( ! $items ) {
+			return;
+		}
+		try {
+			Stock::locked(
+				array_merge( array( $order->get_id() ), ...array_values( array_map( array( __CLASS__, 'get_item_ids' ), $items ) ) ),
+				static function () use ( $items, $return, &$changes, &$missing ): void {
+					foreach ( $items as $key => $item ) {
+						try {
+							$change = self::refresh( $item ) ? $return( $item ) : null;
+							if ( $change ) {
+								$changes[ $key ] = $change;
+							}
+						} catch ( Busy ) { // The database did not save this one.
+							$missing[ $key ] = $item->get_name();
+						}
+					}
+				}
+			);
+		} catch ( Busy ) {
+			$missing = array_map( static fn( $item ): string => $item->get_name(), $items );
 		}
 	}
 

@@ -35,6 +35,9 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 	);
 	foreach ( line_meta( $order ) as $i => $meta ) {
 		unset( $meta['length'] );
+		if ( isset( $want[ $i ]['_cwcc_ready_quantity'] ) ) {
+			$want[ $i ]['_cwcc_product_id'] = (string) array_values( $order->get_items() )[ $i ]->get_product()->get_id();
+		}
 		ksort( $meta );
 		ksort( $want[ $i ] );
 		check( "$path: line $i", $want[ $i ], array_map( 'strval', $meta ) );
@@ -63,4 +66,4 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 
 // The admin order screen does not list the bookkeeping as custom fields.
 $hidden = apply_filters( 'woocommerce_hidden_order_itemmeta', array() );
-check( 'hidden meta', array(), array_diff( array( '_cwcc_ready_quantity', '_cwcc_made_to_order_quantity', '_cwcc_ready_taken', '_cwcc_made_to_order_taken' ), $hidden ) );
+check( 'hidden meta', array(), array_diff( array( '_cwcc_ready_quantity', '_cwcc_made_to_order_quantity', '_cwcc_ready_taken', '_cwcc_made_to_order_taken', '_cwcc_product_id' ), $hidden ) );
