@@ -414,7 +414,7 @@ final class Stock {
 	 * @param int|float                   $ready         Units to add to WooCommerce's stock, or to remove when negative.
 	 * @param int                         $made_to_order The same for units that can be made to order.
 	 * @param \WC_Order_Item_Product|null $item          Saved order line, without changes that still have to be saved.
-	 * @param array<string,int|float>     $values        New numbers in the meta of the line, by key.
+	 * @param array<string,int|float|string> $values     New values in the meta of the line, by key.
 	 * @return \WC_Product|null The product with its new counts. Null when there were fewer made-to-order units than asked
 	 *                          for, or the line does not have the numbers any more that $item has. Nothing changed then.
 	 * @throws Busy When the database reported an error. Nothing changed then either.
@@ -714,7 +714,8 @@ final class Stock {
 
 	/**
 	 * WooCommerce sells while "stock - held >= wanted". Subtracting the made-to-order units from "held" makes
-	 * that "stock + made to order - held >= wanted" in the cart, the Store API, on the pay page and for holds.
+	 * that "stock + made to order - held >= wanted" in the cart, the Store API, on the pay page and for holds. Units that
+	 * a paid order could not take yet are held too.
 	 *
 	 * @param string $query            Query for the units held by orders.
 	 * @param int    $product_id       Product ID.
@@ -732,7 +733,8 @@ final class Stock {
 		// When it places a hold, WooCommerce ends the whole query with this clause so that it reads what other
 		// checkouts just wrote. The clause does not reach nested queries.
 		$lock = self::$holding_order_id && self::$holding_order_id === (int) $exclude_order_id ? ' LOCK IN SHARE MODE' : '';
-		return "SELECT ( $query$lock ) - ( " . self::made_to_order_query( $product_id ) . "$lock )";
+		$due  = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
+		return "SELECT ( $query$lock ) + ( $due$lock ) - ( " . self::made_to_order_query( $product_id ) . "$lock )";
 	}
 
 	/**

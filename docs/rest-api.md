@@ -268,4 +268,4 @@ Lines of items that have their own availability carry these in `line_items[].met
 - Lines without them are ordinary items. There, `Availability` equals the made-to-order label if the product is made to order.
 - The order meta `_cwcc_has_made_to_order` is `yes` or `no`.
 - An order created through the REST API gets these keys when WooCommerce takes its stock (status `processing`, `on-hold` or `completed`), not when it is created.
-- `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` and `_cwcc_product_id` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.
+- `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id` and `_cwcc_units_due` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.

@@ -14,7 +14,9 @@ Lines of items with their own [availability](availability.md) show how many unit
 
 For items set to In stock first, then made to order, order notes also list both counts whenever units are taken or returned.
 
-If the units cannot be taken or returned at that moment, for example because the database is too busy, the order gets a note such as `Stock not taken yet: Oak Side Table.` The plugin tries again every minute. When it has worked, the usual note with both counts follows. An order line whose units cannot be returned at that moment cannot be deleted: try again a little later.
+If the units cannot be taken or returned at that moment, for example because the database is too busy, the order gets a note such as `Stock not taken yet: Oak Side Table.` The plugin tries again every minute, whatever happens to the order in the meantime: units that you refund and restock before that, or cancel, are not taken. Nobody else can buy the units until then. When it has worked, the usual note with both counts follows. If the note says that this could not be stored for later either, check the stock of the items yourself.
+
+An order line or an order whose units cannot be returned at that moment cannot be deleted. You get a message: try again a little later.
 
 ## What is saved at checkout
 
@@ -25,6 +27,7 @@ If the units cannot be taken or returned at that moment, for example because the
 | Items with their own availability | `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity` | Units promised from stock and made to order |
 | Items set to In stock first, then made to order, once stock is taken | `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` | Units the line holds from each count. Bookkeeping: do not edit. |
 | Items with their own availability | `_cwcc_product_id` | The product or variation that these values are about. Bookkeeping: do not edit. |
+| Items whose units could not be taken or returned at once | `_cwcc_units_due` | What still has to be done, `-` when it is done. Bookkeeping: do not edit. |
 | The order | `_cwcc_has_made_to_order` | `yes` or `no` |
 | Orders with made-to-order units of items with their own availability | `_cwcc_made_to_order_label` | The made-to-order label at that time |
 

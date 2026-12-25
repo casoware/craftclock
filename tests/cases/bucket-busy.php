@@ -44,7 +44,7 @@ $taken = static function ( WC_Order $order ): array {
 	$meta = line_meta( reload_order( $order ) )[0] + array( '_cwcc_ready_taken' => 0, '_cwcc_made_to_order_taken' => 0, '_reduced_stock' => 0 );
 	return array( (int) $meta['_cwcc_ready_taken'], (int) $meta['_cwcc_made_to_order_taken'], (int) $meta['_reduced_stock'] );
 };
-/** Run the actions that are planned for an order now. Returns how many there were. */
+/** Run the actions that are planned for an order now. Returns how many there were. Each plans the next one, and the last one finds nothing to do. */
 $finish = static function ( WC_Order $order ): int {
 	$actions = array_filter( as_get_scheduled_actions( array( 'hook' => Order_Stock::FINISH_ACTION, 'status' => 'pending', 'per_page' => -1 ) ), static fn( $action ): bool => $action->get_args()[0] === $order->get_id() );
 	foreach ( array_keys( $actions ) as $id ) {
@@ -72,19 +72,19 @@ foreach ( array( 'kept' => $while_kept, 'not saved' => $while_failing ) as $why 
 	check( "$why, paid: nobody else can buy the units", array( 'ready' => 0, 'made_to_order' => 0 ), Stock::get_free_quantities( reload_product( $item ) ) );
 	$while( $item, static fn() => $finish( $order ) );
 	check( "$why, paid: tried again without success", array( array( 1, 2 ), array( 'Stock not taken yet' ) ), array( buckets( $item ), $notes( $order ) ) );
-	check( "$why, paid: and once more", array( 1, array( 0, 0 ), array( 1, 2, 3 ), array( 'Stock not taken yet', 'Stock taken' ), 0 ), array( $finish( $order ), buckets( $item ), $taken( $order ), $notes( $order ), $finish( $order ) ) );
+	check( "$why, paid: and once more", array( 1, array( 0, 0 ), array( 1, 2, 3 ), array( 'Stock not taken yet', 'Stock taken' ), 1, 0 ), array( $finish( $order ), buckets( $item ), $taken( $order ), $notes( $order ), $finish( $order ), $finish( $order ) ) );
 	check( "$why, paid: the hold is over", '0', $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $wpdb->wc_reserved_stock WHERE order_id = %d", $order->get_id() ) ) );
 
 	// A part refunded with restock.
 	$line = current( reload_order( $order )->get_items() )->get_id();
 	$while( $item, static fn() => wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => 0, 'line_items' => array( $line => array( 'qty' => 1, 'refund_total' => 0 ) ), 'restock_items' => true ) ) );
 	check( "$why, refunded: nothing returned", array( array( 0, 0 ), array( 1, 2, 3 ), 'Stock not returned yet' ), array( buckets( $item ), $taken( $order ), $notes( $order )[2] ) );
-	check( "$why, refunded: returned once", array( 1, array( 0, 1 ), array( 1, 1, 2 ), 0 ), array( $finish( $order ), buckets( $item ), $taken( $order ), $finish( $order ) ) );
+	check( "$why, refunded: returned once", array( 1, array( 0, 1 ), array( 1, 1, 2 ), 1 ), array( $finish( $order ), buckets( $item ), $taken( $order ), $finish( $order ) ) );
 
 	// Cancelled.
 	$while( $item, static fn() => reload_order( $order )->update_status( 'cancelled' ) );
 	check( "$why, cancelled: nothing returned", array( array( 0, 1 ), array( 1, 1, 2 ), 'Stock not returned yet' ), array( buckets( $item ), $taken( $order ), $notes( $order )[4] ) );
-	check( "$why, cancelled: returned once", array( 1, array( 1, 2 ), array( 0, 0, 0 ), 'Stock returned', 0 ), array( $finish( $order ), buckets( $item ), $taken( $order ), $notes( $order )[5], $finish( $order ) ) );
+	check( "$why, cancelled: returned once", array( 1, array( 1, 2 ), array( 0, 0, 0 ), 'Stock returned', 1 ), array( $finish( $order ), buckets( $item ), $taken( $order ), $notes( $order )[5], $finish( $order ) ) );
 	wc_increase_stock_levels( $order->get_id() );
 	check( "$why, cancelled: not a second time", array( 1, 2 ), buckets( $item ) );
 
@@ -119,7 +119,7 @@ $order = create_order( array( array( $item, 1 ) ) );
 $line  = current( $order->get_items() )->get_id();
 $edit  = array( 'line_items' => array( array( 'id' => $line, 'quantity' => 3 ) ) );
 check( 'edited', array( 200, array( 0, 5 ), array( 1, 0, 1 ) ), array( $while_kept( $item, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), $edit ) )['status'], buckets( $item ), $taken( $order ) ) );
-check( 'edited: taken later', array( 1, array( 0, 3 ), array( 1, 2, 3 ), array( 'Stock taken', 'Stock not adjusted yet', 'Stock adjusted' ) ), array( $finish( $order ), buckets( $item ), $taken( $order ), $notes( $order ) ) );
+check( 'edited: taken later', array( 1, array( 0, 3 ), array( 1, 2, 3 ), array( 'Stock taken', 'Stock not adjusted yet', 'Stock taken' ) ), array( $finish( $order ), buckets( $item ), $taken( $order ), $notes( $order ) ) );
 
 // Another item on the line: the units stay with the old one until both can be changed.
 $new  = bucket_product( 0, 3 );
@@ -132,6 +132,102 @@ $delete   = array( 'line_items' => array( array( 'id' => $line, 'product_id' => 
 $response = $while_kept( $new, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), $delete ) );
 check( 'deleted: refused', array( 503, 'casoware_craftclock_busy', 1, array( 0, 0 ) ), array( $response['status'], $response['json']['code'] ?? null, count( reload_order( $order )->get_items() ), buckets( $new ) ) );
 check( 'deleted: works later', array( 200, 0, array( 0, 3 ) ), array( $rest( 'PUT', 'orders/' . $order->get_id(), $delete )['status'], count( reload_order( $order )->get_items() ), buckets( $new ) ) );
+
+// What happens to an order before its units are taken. The result is the same as if they had been taken at once.
+$paid = static function ( array $lines, WC_Product $kept, ?callable $while = null ) use ( $while_kept ): WC_Order {
+	$order = create_order( $lines, 'pending' );
+	wc_reserve_stock_for_order( $order );
+	( $while ?? $while_kept )( $kept, static fn() => $order->payment_complete() );
+	return reload_order( $order );
+};
+$refund = static function ( WC_Order $order, array $quantities ): void {
+	$lines = array_map( static fn( int $quantity ): array => array( 'qty' => $quantity, 'refund_total' => 0 ), array_combine( array_slice( array_keys( $order->get_items() ), 0, count( $quantities ) ), $quantities ) );
+	wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => 0, 'line_items' => $lines, 'restock_items' => true ) );
+};
+register_post_status( 'wc-in-production', array( 'label' => 'In production', 'public' => true ) );
+add_filter( 'wc_order_statuses', static fn( array $statuses ): array => $statuses + array( 'wc-in-production' => 'In production' ) );
+
+$item  = bucket_product( 1, 2 );
+$order = $paid( array( array( $item, 3 ) ), $item );
+$order->update_status( 'in-production' );
+check( 'custom status: nobody else can buy the units', array( 0, 1 ), array( array_sum( Stock::get_free_quantities( reload_product( $item ) ) ), (int) wc_get_held_stock_quantity( reload_product( $item ) ) ) );
+$finish( $order );
+check( 'custom status: taken, and the order says that it has to be made', array( array( 0, 0 ), 'yes', '1 In Stock, 2 Made to Order' ), array( buckets( $item ), reload_order( $order )->get_meta( '_cwcc_has_made_to_order' ), line_meta( reload_order( $order ) )[0]['Availability'] ?? null ) );
+
+$item  = bucket_product( 1, 2 );
+$order = $paid( array( array( $item, 3 ) ), $item );
+reload_order( $order )->delete();
+$finish( $order );
+wc_get_order( $order->get_id() )->untrash();
+check( 'trashed and restored: taken', array( 'processing', array( 0, 0 ) ), array( reload_order( $order )->get_status(), buckets( $item ) ) );
+
+$item    = bucket_product( 1, 2 );
+$order   = $paid( array( array( $item, 3 ) ), $item );
+$process = proc_open( array( 'wp', 'eval', "add_filter( 'query', static fn( \$query ) => preg_match( '/^\\s*UPDATE .* m0/', \$query ) ? posix_kill( getmypid(), 9 ) : \$query ); do_action( '" . Order_Stock::FINISH_ACTION . "', {$order->get_id()} );" ), array( 2 => array( 'file', '/dev/null', 'a' ) ), $pipes );
+proc_close( $process );
+wp_cache_flush();
+check( 'the scheduled action was killed: nothing taken yet', array( 1, 2 ), buckets( $item ) );
+$finish( $order );
+check( 'the scheduled action was killed: taken by the next one', array( 0, 0 ), buckets( $item ) );
+
+$item  = bucket_product( 1, 2 );
+$plain = simple_product( array( 'name' => 'Patch Cable', 'manage_stock' => true, 'stock_quantity' => 5 ) );
+$order = $paid( array( array( $item, 3 ), array( $plain, 2 ) ), $item );
+$refund( $order, array( 1, 1 ) );
+$finish( $order );
+check( 'refunded before: only the rest is taken', array( array( 0, 1 ), 4 ), array( buckets( $item ), buckets( $plain )[0] ) );
+reload_order( $order )->update_status( 'cancelled' );
+check( 'refunded before, and cancelled', array( array( 1, 2 ), 5 ), array( buckets( $item ), buckets( $plain )[0] ) );
+$order = $paid( array( array( $item, 3 ) ), $item );
+$while_kept( $item, static fn() => $refund( $order, array( 3 ) ) );
+$finish( $order );
+check( 'all refunded before: nothing is taken', array( 1, 2 ), buckets( $item ) );
+
+// Only the lines that something is due for.
+$item  = bucket_product( 1, 1 );
+$other_item = bucket_product( 1, 1 );
+$order = $paid( array( array( $item, 2 ), array( $other_item, 2 ) ), $other_item, $while_failing );
+$refund( $order, array( 2 ) );
+$finish( $order );
+check( 'the other line was taken and refunded: stays so', array( array( 1, 1 ), array( 0, 0 ) ), array( buckets( $item ), buckets( $other_item ) ) );
+$late  = simple_product();
+$item  = bucket_product( 1, 5 );
+$order = create_order( array( array( $late, 2 ), array( $item, 1 ) ) );
+set_buckets( $late, 3, 3 );
+$line = array_keys( $order->get_items() )[1];
+$while_kept( $item, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), array( 'line_items' => array( array( 'id' => $line, 'quantity' => 2 ) ) ) ) );
+$finish( $order );
+check( 'the other line was never counted: stays so', array( array( 3, 3 ), array( 0, 4 ) ), array( buckets( $late ), buckets( $item ) ) );
+
+// Deleted for good before the units are returned.
+foreach ( array( 'the order' => static fn( WC_Order $order ) => $order->delete( true ), 'the post' => static fn( WC_Order $order ) => wp_delete_post( $order->get_id(), true ) ) as $what => $delete ) {
+	if ( 'the post' === $what && 'shop_order' !== get_post_type( $order->get_id() ) ) {
+		continue; // Orders have their own tables.
+	}
+	$item  = bucket_product( 1, 2 );
+	$order = create_order( array( array( $item, 3 ) ) );
+	$while_kept( $item, static fn() => $order->update_status( 'cancelled' ) );
+	$while_kept( $item, static fn() => $delete( reload_order( $order ) ) );
+	check( "$what deleted: refused", array( true, array( 0, 0 ) ), array( (bool) wc_get_order( $order->get_id() ), buckets( $item ) ) );
+	$delete( reload_order( $order ) );
+	check( "$what deleted: units returned first", array( false, array( 1, 2 ) ), array( (bool) wc_get_order( $order->get_id() ), buckets( $item ) ) );
+}
+
+// The database does not even store what is due: the next change of the status does it.
+$store_nothing = static fn( $query ) => str_contains( $query, Order_Stock::DUE_META ) && ! preg_match( '/^\s*SELECT/i', $query ) ? '' : $query;
+$item  = bucket_product( 1, 2 );
+$order = create_order( array( array( $item, 3 ), array( $plain, 1 ) ), 'pending' );
+add_filter( 'query', $store_nothing );
+$while_kept( $item, static fn() => $order->payment_complete() );
+remove_filter( 'query', $store_nothing );
+check( 'not stored: nothing taken, and a note', array( array( 1, 2 ), 5, true ), array( buckets( $item ), buckets( $plain )[0], str_contains( implode( wp_list_pluck( wc_get_order_notes( array( 'order_id' => $order->get_id() ) ), 'content' ) ), 'could not be stored for later' ) ) );
+reload_order( $order )->update_status( 'completed' );
+check( 'not stored: taken with the next status', array( array( 0, 0 ), 4 ), array( buckets( $item ), buckets( $plain )[0] ) );
+add_filter( 'query', $store_nothing );
+$while_kept( $item, static fn() => reload_order( $order )->update_status( 'cancelled' ) );
+remove_filter( 'query', $store_nothing );
+reload_order( $order )->update_status( 'failed' );
+check( 'not stored: returned with the next status', array( array( 1, 2 ), 5 ), array( buckets( $item ), buckets( $plain )[0] ) );
 
 // Checkout: the shopper is asked to try again, and can.
 $item = bucket_product( 0, 1 );
