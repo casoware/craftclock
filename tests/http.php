@@ -23,8 +23,8 @@ final class Shopper {
 	private array $cookies = array();
 	private string $nonce  = '';
 	private string $form   = '';
-	/** What the Checkout block shows, from the last cart it got. Null when the store has nothing to say about it. */
-	private ?string $shown = null;
+	/** What the Checkout block shows, from the last cart it got. Empty when the store has nothing to say about it. */
+	private array $shown = array();
 
 	/** Load a page. $path is a path on the store or a full store URL. */
 	public function get( string $path ): array {
@@ -157,7 +157,7 @@ final class Shopper {
 			'billing_address'  => SHOPPER_ADDRESS + array( 'email' => 'shopper@example.com' ),
 			'shipping_address' => SHOPPER_ADDRESS,
 			'payment_method'   => 'cod',
-			'extensions'       => null === $this->shown ? array() : array( 'casoware-craftclock' => array( 'made_to_order_units' => $this->shown ) ),
+			'extensions'       => $this->shown ? array( 'casoware-craftclock' => $this->shown ) : array(),
 		);
 		return $this->store_api_request( 'POST', 'checkout', $data );
 	}
@@ -177,6 +177,7 @@ final class Shopper {
 			'payment_method'                     => 'cod',
 			'woocommerce-process-checkout-nonce' => $match[1],
 			'cwcc_made_to_order_units'           => preg_match( '/name="cwcc_made_to_order_units" value="([^"]*)"/', $page, $match ) ? $match[1] : null,
+			'cwcc_lead_time'                     => preg_match( '/name="cwcc_lead_time" value="([^"]*)"/', $page, $match ) ? html_entity_decode( $match[1], ENT_QUOTES ) : null,
 		);
 		return array( $this, 'POST', '/?wc-ajax=checkout', http_build_query( $fields ), array() );
 	}
@@ -254,7 +255,7 @@ final class Shopper {
 
 			$cart = $json['data']['cart'] ?? $json; // An error can have the new cart with it.
 			if ( isset( $cart['items'] ) ) {
-				$requests[ $i ][0]->shown = $cart['extensions']['casoware-craftclock']['made_to_order_units'] ?? null;
+				$requests[ $i ][0]->shown = array_intersect_key( $cart['extensions']['casoware-craftclock'] ?? array(), array( 'made_to_order_units' => 0, 'lead_time' => 0 ) );
 			}
 		}
 

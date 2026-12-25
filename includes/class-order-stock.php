@@ -27,8 +27,8 @@ final class Order_Stock {
 	/** Order the Checkout block is placing from a cart in this request. */
 	private static int $cart_order_id = 0;
 
-	/** What the Checkout block sent about the units it showed, see Plugin::UNITS_FIELD. */
-	private static ?string $shown_in_block = null;
+	/** What the Checkout block sent about the units and the lead time it showed, see read_shown(). */
+	private static array $shown_in_block = array();
 
 	/** Scheduled action that does what could not be done with the stock of an order. */
 	const FINISH_ACTION = 'cwcc_finish_order_stock';
@@ -121,11 +121,20 @@ final class Order_Stock {
 
 	/**
 	 * @param \WC_Order $order New order, with its stock on hold.
-	 * @throws \Exception When the page showed fewer made-to-order units than the order needs.
+	 * @throws \Exception When the page showed fewer made-to-order units than the order needs, or another lead time.
 	 */
 	public static function confirm_classic_checkout( $order ): void {
-		$shown   = $_POST[ 'cwcc_' . Plugin::UNITS_FIELD ] ?? null; // phpcs:ignore WordPress.Security -- WooCommerce checked the nonce, and only numbers are read from it.
-		$message = self::promise( $order, is_string( $shown ) ? self::read_units( $shown ) : null, true );
+		// phpcs:disable WordPress.Security -- WooCommerce checked the nonce. Only numbers are read from the units, and the lead time is only compared.
+		$message = self::promise(
+			$order,
+			self::read_shown(
+				array(
+					Plugin::UNITS_FIELD     => $_POST[ 'cwcc_' . Plugin::UNITS_FIELD ] ?? null,
+					Plugin::LEAD_TIME_FIELD => wp_unslash( $_POST[ 'cwcc_' . Plugin::LEAD_TIME_FIELD ] ?? null ),
+				)
+			)
+		);
+		// phpcs:enable
 		if ( '' !== $message ) {
 			WC()->session?->set( 'refresh_totals', true ); // The checkout page loads its order review again.
 			throw new \Exception( esc_html( $message ) );
@@ -154,27 +163,38 @@ final class Order_Stock {
 	 * @param \WP_REST_Request $request Checkout request.
 	 */
 	public static function read_block_checkout( $order, $request ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed
-		$shown                = $request['extensions']['casoware-craftclock'][ Plugin::UNITS_FIELD ] ?? null;
-		self::$shown_in_block = is_string( $shown ) ? $shown : null;
+		$shown                = $request['extensions']['casoware-craftclock'] ?? array();
+		self::$shown_in_block = self::read_shown( is_array( $shown ) ? $shown : array() );
 	}
 
 	/**
-	 * @param string $units Text from Plugin::get_cart_units(), as the shopper's browser sent it back.
-	 * @return array<int,int> Units by product ID.
+	 * What the page that placed the order showed. This only decides whether the shopper gets a message, never what the
+	 * order promises. A page that does not say it, such as a wallet button, told nothing that can be wrong.
+	 *
+	 * @param array $sent Values as the shopper's browser sent them back: text from Plugin::get_cart_units(), and the lead time.
+	 * @return array{units:?array<int,int>,lead_time:?string} Made-to-order units by product ID. Null for what is not known.
 	 */
-	private static function read_units( string $units ): array {
-		preg_match_all( '/\b(\d+):(\d+)\b/', $units, $matches );
-		return array_map( 'intval', array_combine( $matches[1], $matches[2] ) );
+	private static function read_shown( array $sent ): array {
+		$units     = $sent[ Plugin::UNITS_FIELD ] ?? null;
+		$lead_time = $sent[ Plugin::LEAD_TIME_FIELD ] ?? null;
+		if ( is_string( $units ) ) {
+			preg_match_all( '/\b(\d+):(\d+)\b/', $units, $matches );
+			$units = array_map( 'intval', array_combine( $matches[1], $matches[2] ) );
+		}
+		return array(
+			'units'     => is_array( $units ) ? $units : null,
+			'lead_time' => is_string( $lead_time ) ? trim( $lead_time ) : null,
+		);
 	}
 
 	/**
 	 * @param \WC_Order $order Order with its stock on hold, or an existing order that is being paid.
-	 * @throws RouteException When the page showed fewer made-to-order units than the order needs.
+	 * @throws RouteException When the page showed fewer made-to-order units than the order needs, or another lead time.
 	 */
 	public static function confirm_store_api_checkout( $order ): void {
 		try {
 			$message = $order->get_id() === self::$cart_order_id
-				? self::promise( $order, null === self::$shown_in_block ? null : self::read_units( self::$shown_in_block ), true )
+				? self::promise( $order, self::$shown_in_block ?: self::read_shown( array() ) )
 				: self::confirm_payment( $order );
 		} catch ( \Exception $error ) {
 			$message = $error->getMessage();
@@ -835,62 +855,107 @@ final class Order_Stock {
 	}
 
 	/**
-	 * Decide the split of every line whose item has a mode and store it on the line.
+	 * Decide the split of every line of a new order whose item has a mode, and store it on the line.
 	 *
-	 * @param \WC_Order           $order Order whose stock is on hold.
-	 * @param array<int,int>|null $shown Made-to-order units by product ID that the shopper saw on the page that placed the
-	 *                                   order. This only decides about the message, never about the split. Null when the
-	 *                                   page did not say, such as a wallet button: then nothing it told can be wrong.
-	 * @param bool                $new   Whether the order was just made from the cart.
-	 * @return string A message for the shopper when there are more than that. '' when the order can go on.
+	 * @param \WC_Order $order Order that was just made from the cart, with its stock on hold.
+	 * @param array     $shown What the shopper saw on the page that placed the order, see read_shown().
+	 * @return string A message for the shopper when more has to be made than that, or takes another time. '' when the order
+	 *                can go on.
 	 */
-	private static function promise( \WC_Order $order, ?array $shown, bool $new ): string {
-		$lines = array_map( static fn( array $line ): array => array_diff_key( $line, array( 'split' => 0 ) ), self::get_lines( $order ) );
-		if ( ! array_filter( array_column( $lines, 'has_mode' ) ) ) {
-			return '';
-		}
-
-		$splits = Stock::locked(
-			self::get_lock_ids( $order ),
-			static function () use ( $order, $lines ): array {
-				$splits = Stock::allocate( $lines, $order->get_id() );
-				foreach ( $lines as $key => $line ) {
-					if ( $line['has_mode'] ) {
-						self::set_promise( $line['item'], $line['product'], $splits[ $key ], Plugin::get_lead_time() );
-						$line['item']->save();
+	private static function promise( \WC_Order $order, array $shown ): string {
+		$lines    = array_map( static fn( array $line ): array => array_diff_key( $line, array( 'split' => 0 ) ), self::get_lines( $order ) );
+		$has_mode = (bool) array_filter( array_column( $lines, 'has_mode' ) );
+		if ( $has_mode ) {
+			$splits = Stock::locked(
+				self::get_lock_ids( $order ),
+				static function () use ( $order, $lines ): array {
+					$splits = Stock::allocate( $lines, $order->get_id() );
+					foreach ( $lines as $key => $line ) {
+						if ( $line['has_mode'] ) {
+							self::set_promise( $line['item'], $line['product'], $splits[ $key ], Plugin::get_lead_time() );
+							$line['item']->save();
+						}
 					}
+					return $splits;
 				}
-				return $splits;
-			}
-		);
-		Plugin::flag_order( $order, $new );
-		Stock::forget_cart_allocation();
+			);
+			Plugin::flag_order( $order, true );
+			Stock::forget_cart_allocation();
+		} elseif ( null === $shown['lead_time'] ) {
+			return '';
+		} else {
+			$splits = Stock::allocate( $lines );
+		}
 
 		$totals = array();
 		$names  = array();
+		$units  = array();
 		foreach ( $lines as $key => $line ) {
-			if ( $line['has_mode'] ) {
-				$id            = $line['product']->get_id();
-				$names[ $id ]  = $line['item']->get_name();
-				$totals[ $id ] = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
+			$id            = $line['product']->get_id();
+			$names[ $id ]  = $line['item']->get_name();
+			$totals[ $id ] = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
+			// Without a mode only the product tag decides, and that is no question of units.
+			$units[ $id ] = $line['has_mode'] && null !== $shown['units'] ? $shown['units'][ $id ] ?? 0 : PHP_INT_MAX;
+		}
+		$has_other_time = null !== $shown['lead_time'] && Plugin::get_lead_time() !== $shown['lead_time'];
+		$has_other_unit = false;
+		$changes        = array();
+		foreach ( $totals as $id => $total ) {
+			$is_more        = $total['made_to_order'] > $units[ $id ];
+			$has_other_unit = $has_other_unit || $is_more;
+			if ( $is_more || ( $has_other_time && $total['made_to_order'] > 0 ) ) {
+				$changes[] = array( $names[ $id ], $total );
 			}
 		}
-		$changed = null === $shown ? array() : array_filter( $totals, static fn( array $total, int $id ): bool => $total['made_to_order'] > ( $shown[ $id ] ?? 0 ), ARRAY_FILTER_USE_BOTH );
-		return self::describe_changes( array_map( static fn( int $id ): array => array( $names[ $id ], $changed[ $id ] ), array_keys( $changed ) ) );
+		return self::describe_changes( $changes, ! $has_other_unit );
 	}
 
 	/**
-	 * @param array $changes Name and new split of each changed item.
+	 * Decide the split of an order again that is being paid later, because a promise does not stand any more. Lines that get
+	 * the same split again keep what the shopper was told, with the lead time of that day.
+	 *
+	 * @return string A message for the shopper that names every other line.
+	 */
+	private static function promise_again( \WC_Order $order ): string {
+		$changes = Stock::locked(
+			self::get_lock_ids( $order ),
+			static function () use ( $order ): array {
+				$lines   = self::get_lines( $order );
+				$splits  = Stock::allocate( array_map( static fn( array $line ): array => array_diff_key( $line, array( 'split' => 0 ) ), $lines ), $order->get_id() );
+				$changes = array();
+				foreach ( $lines as $key => $line ) {
+					$split = self::pair( $splits[ $key ]['ready'], $splits[ $key ]['made_to_order'] );
+					if ( ! $line['has_mode'] || ( $line['split'] ?? null ) === $split ) {
+						continue;
+					}
+					self::set_promise( $line['item'], $line['product'], $split, Plugin::get_lead_time() );
+					$line['item']->save();
+					$changes[] = array( $line['item']->get_name(), $split );
+				}
+				return $changes;
+			}
+		);
+		Plugin::flag_order( $order, false, true );
+		Stock::forget_cart_allocation();
+		return self::describe_changes( $changes );
+	}
+
+	/**
+	 * @param array $changes      Name and new split of each changed item.
+	 * @param bool  $is_time_only Whether only the lead time is another one.
 	 * @return string Message for the shopper, '' when nothing changed.
 	 */
-	private static function describe_changes( array $changes ): string {
+	private static function describe_changes( array $changes, bool $is_time_only = false ): string {
 		if ( ! $changes ) {
 			return '';
 		}
 		$texts = array_map( static fn( array $change ): string => $change[0] . ': ' . Plugin::describe_split( $change[1], Plugin::get_lead_time() ), $changes );
 		return sprintf(
-			/* translators: %s: items with their new availability, such as "Oak Side Table: Made to Order (2-3 Weeks)". */
-			__( 'Availability has changed. %s. Please check your order and place it again.', 'casoware-craftclock' ),
+			$is_time_only
+				/* translators: %s: items with their new lead time, such as "Oak Side Table: Made to Order (2-3 Weeks)". */
+				? __( 'The production lead time has changed. %s. Please check your order and place it again.', 'casoware-craftclock' )
+				/* translators: %s: items with their new availability, such as "Oak Side Table: Made to Order (2-3 Weeks)". */
+				: __( 'Availability has changed. %s. Please check your order and place it again.', 'casoware-craftclock' ),
 			implode( '; ', $texts )
 		);
 	}
@@ -953,7 +1018,7 @@ final class Order_Stock {
 				throw new \Exception( esc_html( sprintf( __( '“%s” is out of stock, so this order cannot be paid for.', 'casoware-craftclock' ), $line['product']->get_name() ) ) );
 			}
 			$id              = $line['product']->get_id();
-			$promised[ $id ] = self::pair( ( $promised[ $id ]['ready'] ?? 0 ) + ( $line['split']['ready'] ?? 0 ), ( $promised[ $id ]['made_to_order'] ?? 0 ) + ( $line['split']['made_to_order'] ?? 0 ) );
+			$promised[ $id ] = ( $promised[ $id ] ?? 0 ) + ( $line['split']['ready'] ?? 0 );
 			if ( Stock::is_bucket( $line['product'] ) ) {
 				$buckets[ $id ] = $line['product'];
 				$wanted[ $id ]  = ( $wanted[ $id ] ?? 0 ) + $line['quantity'];
@@ -986,8 +1051,8 @@ final class Order_Stock {
 		}
 
 		foreach ( $buckets as $id => $product ) {
-			if ( $promised[ $id ]['ready'] > Stock::get_free_quantities( $product, $order->get_id() )['ready'] ) {
-				return self::promise( $order, array_map( static fn( array $split ): int => $split['made_to_order'], $promised ), false );
+			if ( $promised[ $id ] > Stock::get_free_quantities( $product, $order->get_id() )['ready'] ) {
+				return self::promise_again( $order );
 			}
 		}
 		return '';

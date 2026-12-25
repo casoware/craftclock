@@ -86,17 +86,21 @@
 	}
 
 	// Sends along what this page shows, so that the store can tell the shopper when it has changed.
-	function ShownUnits(props) {
+	function ShownValues(props) {
 		var data = (props.extensions || {})['casoware-craftclock'] || {};
 		var units = data.made_to_order_units;
+		var leadTime = data.lead_time;
 		var isCheckout = props.context === 'woocommerce/checkout';
 
 		useEffect(function () {
 			var checkout = isCheckout && window.wp.data && window.wp.data.dispatch('wc/store/checkout');
 			if (checkout && checkout.setExtensionData) {
-				checkout.setExtensionData('casoware-craftclock', { made_to_order_units: units === undefined ? null : units });
+				checkout.setExtensionData('casoware-craftclock', {
+					made_to_order_units: units === undefined ? null : units,
+					lead_time: leadTime === undefined ? null : leadTime
+				});
 			}
-		}, [isCheckout, units]);
+		}, [isCheckout, units, leadTime]);
 
 		return null;
 	}
@@ -106,7 +110,7 @@
 			ExperimentalOrderMeta,
 			null,
 			createElement(MadeToOrderNotice, null),
-			createElement(ShownUnits, null)
+			createElement(ShownValues, null)
 		);
 	}
 

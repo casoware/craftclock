@@ -32,6 +32,7 @@ These are copies. After the order is placed:
 
 - changing the lead time, the labels, a product's tags or its availability does not change them;
 - order pages, emails and the admin summary keep quoting the saved lead time;
+- if an unpaid order is paid later and something in it has to be made by now, the payment page names those items and asks once to confirm. Only they get the current lead time. If the order quotes two lead times then, its notice shows both;
 - editing the quantity of a line with its own availability on the order screen updates that line's counts and text;
 - putting another product or variation on a line, for example through the REST API, returns the units to the old item, takes new ones, and updates the line's counts and text;
 - the wording, colors and on/off switches of the notices always come from the current settings, also for old orders. Only the made-to-order label is kept, for orders that have `_cwcc_made_to_order_label`.

@@ -16,7 +16,8 @@ final class Plugin {
 	private const ITEM_META_LEAD_TIME    = 'Production Lead Time';
 
 	/** Cart data and checkout field: see get_cart_units(). The classic form puts "cwcc_" in front. */
-	const UNITS_FIELD = 'made_to_order_units';
+	const UNITS_FIELD     = 'made_to_order_units';
+	const LEAD_TIME_FIELD = 'lead_time';
 
 	/** Keys of the text on an order line. */
 	const LINE_TEXT_META = array( self::ITEM_META_AVAILABILITY, self::ITEM_META_LEAD_TIME );
@@ -209,13 +210,14 @@ final class Plugin {
 	}
 
 	/**
-	 * The form sends along what its order review shows. The field is inside the table, so WooCommerce replaces both
-	 * together. Browsers allow a hidden field between the rows.
+	 * The form sends along what its order review shows. The fields are inside the table, so WooCommerce replaces all of it
+	 * together. Browsers allow hidden fields between the rows.
 	 */
 	public static function render_classic_units_field(): void {
 		$units = self::get_cart_units();
 		if ( null !== $units ) {
 			echo '<input type="hidden" name="cwcc_' . esc_attr( self::UNITS_FIELD ) . '" value="' . esc_attr( $units ) . '" />';
+			echo '<input type="hidden" name="cwcc_' . esc_attr( self::LEAD_TIME_FIELD ) . '" value="' . esc_attr( self::get_lead_time() ) . '" />';
 		}
 	}
 
@@ -277,7 +279,8 @@ final class Plugin {
 		);
 		$units     = self::get_cart_units();
 		if ( null !== $units ) {
-			$data[ self::UNITS_FIELD ] = $units;
+			$data[ self::UNITS_FIELD ]     = $units;
+			$data[ self::LEAD_TIME_FIELD ] = $lead_time;
 		}
 
 		foreach ( array( 'cart', 'checkout' ) as $area ) {
@@ -315,6 +318,11 @@ final class Plugin {
 				'type'        => 'string',
 				'readonly'    => true,
 			);
+			$schema[ self::LEAD_TIME_FIELD ] = array(
+				'description' => __( 'Current production lead time.', 'casoware-craftclock' ),
+				'type'        => 'string',
+				'readonly'    => true,
+			);
 		}
 
 		foreach ( array( 'cart', 'checkout' ) as $area ) {
@@ -346,8 +354,12 @@ final class Plugin {
 	 */
 	public static function get_store_api_checkout_schema(): array {
 		return array(
-			self::UNITS_FIELD => array(
+			self::UNITS_FIELD     => array(
 				'description' => __( 'The value from the cart that the shopper saw when placing the order. The checkout stops with a message when more units have to be made to order by now.', 'casoware-craftclock' ),
+				'type'        => array( 'string', 'null' ),
+			),
+			self::LEAD_TIME_FIELD => array(
+				'description' => __( 'The value from the cart that the shopper saw when placing the order. The checkout stops with a message when units have to be made and take another time by now.', 'casoware-craftclock' ),
 				'type'        => array( 'string', 'null' ),
 			),
 		);
@@ -719,7 +731,8 @@ final class Plugin {
 	}
 
 	/**
-	 * Read the historical snapshotted lead time from an order.
+	 * Read the historical snapshotted lead time from an order. Lines can have different ones when one of them was decided
+	 * again later. All items ship together, so none of them is left out.
 	 *
 	 * @param \WC_Order|mixed $order Order object.
 	 * @return string
@@ -729,14 +742,7 @@ final class Plugin {
 			return '';
 		}
 
-		foreach ( $order->get_items( 'line_item' ) as $item ) {
-			$lead_time = trim( (string) $item->get_meta( self::ITEM_META_LEAD_TIME, true ) );
-			if ( '' !== $lead_time ) {
-				return $lead_time;
-			}
-		}
-
-		return '';
+		return implode( ', ', array_unique( array_filter( array_map( array( __CLASS__, 'get_line_lead_time' ), $order->get_items() ), 'strlen' ) ) );
 	}
 
 	/**
