@@ -169,10 +169,14 @@ final class Adjustments {
 
 		// The first lock is for the client's ID, so that a repeat waits for the answer of the first call. That it changes
 		// nothing does not depend on the lock, see apply(). The second one keeps sales of the item out.
-		$result = Stock::locked(
-			array( 'request ' . $change['request_id'] ),
-			static fn() => self::repeat( $change ) ?? Stock::locked( array( $change['id'] ), static fn() => self::adjust_once( $change ) )
-		);
+		try {
+			$result = Stock::locked(
+				array( 'request ' . $change['request_id'] ),
+				static fn() => self::repeat( $change ) ?? Stock::locked( array( $change['id'] ), static fn() => self::adjust_once( $change ) )
+			);
+		} catch ( Busy ) {
+			return self::not_saved( $change );
+		}
 		// A refusal is final for the client, so it must not come from something that could not be read.
 		return is_wp_error( $result ) && self::has_missed_answer() ? self::not_saved( $change ) : $result;
 	}

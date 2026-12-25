@@ -46,6 +46,11 @@ if ( isset( $_SERVER['HTTP_X_TEST_PAUSE'] ) ) {
 	);
 }
 
+// Requests give up at once instead of waiting 10 seconds for an item that somebody else is changing.
+if ( get_option( 'cwcc_test_no_waiting' ) ) {
+	add_filter( 'query', static fn( $query ) => preg_replace( '/^(SELECT GET_LOCK\(.*), 10 \)$/', '$1, 0 )', $query ) );
+}
+
 /*
  * A plugin that keeps customers who wait for an item, as documented for Waiting_Customers. Only while a case uses it.
  * It counts in options and writes down whom it told, and why: a change of stock status, or the plugin's action.

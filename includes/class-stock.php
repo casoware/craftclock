@@ -345,6 +345,7 @@ final class Stock {
 	 * @param array<int|string> $product_ids Product IDs, or other names to lock.
 	 * @param callable          $callback    Callback.
 	 * @param bool              $or_skip     Whether to do nothing instead of waiting for somebody else.
+	 * @throws Busy When somebody else kept an item for 10 seconds. The callback did not run then.
 	 */
 	public static function locked( array $product_ids, callable $callback, bool $or_skip = false ): mixed {
 		global $wpdb;
@@ -352,17 +353,21 @@ final class Stock {
 		// Always in the same order, so that two orders with the same items cannot wait for each other.
 		sort( $product_ids );
 		$names = array_map( static fn( int|string $id ): string => 'cwcc_' . md5( DB_NAME . $wpdb->prefix . $id ), array_unique( $product_ids ) );
+		$own   = array();
 		try {
 			foreach ( $names as $name ) {
-				// Without the lock the changes are still atomic, so go on after 10 seconds rather than lose an order.
-				$has_lock = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, $or_skip ? 0 : 10 ) );
-				if ( $or_skip && '0' === $has_lock ) {
-					return null;
+				if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, $or_skip ? 0 : 10 ) ) ) {
+					if ( $or_skip ) {
+						return null;
+					}
+					throw new Busy();
 				}
+				$own[] = $name;
 			}
 			return $callback();
 		} finally {
-			foreach ( $names as $name ) {
+			// Only these: the caller can have a lock on another one already.
+			foreach ( $own as $name ) {
 				$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $name ) );
 			}
 		}
@@ -401,49 +406,89 @@ final class Stock {
 	}
 
 	/**
-	 * Change both counts at once and save the product, so that status, caches, parent and webhooks follow.
-	 * The made-to-order count never goes below zero.
+	 * Change both counts, and what an order line says about them, in one statement. The database does all of it or nothing,
+	 * so units cannot move without their record, nor twice. Then save the product, so that status, caches, parent and
+	 * webhooks follow. The made-to-order count never goes below zero.
 	 *
+	 * @param int                         $product_id    Product or variation.
+	 * @param int|float                   $ready         Units to add to WooCommerce's stock, or to remove when negative.
+	 * @param int                         $made_to_order The same for units that can be made to order.
+	 * @param \WC_Order_Item_Product|null $item          Saved order line, without changes that still have to be saved.
+	 * @param array<string,int|float>     $values        New numbers in the meta of the line, by key.
 	 * @return \WC_Product|null The product with its new counts. Null when there were fewer made-to-order units than asked
-	 *                          for. Nothing changed then.
+	 *                          for, or the line does not have the numbers any more that $item has. Nothing changed then.
+	 * @throws Busy When the database reported an error. Nothing changed then either.
 	 */
-	public static function change_quantities( int $product_id, int $ready, int $made_to_order ): ?\WC_Product {
-		if ( ! self::change_made_to_order_quantity( $product_id, $made_to_order ) ) {
+	public static function change_quantities( int $product_id, int|float $ready, int $made_to_order, ?\WC_Order_Item_Product $item = null, array $values = array() ): ?\WC_Product {
+		global $wpdb;
+
+		$tables = array();
+		$sets   = array();
+		$wheres = array();
+		$add    = static function ( string $table, string $column, int $id, string $key ) use ( &$tables, &$wheres, $wpdb ): string {
+			$alias    = 'm' . count( $tables );
+			$tables[] = "$table $alias";
+			$wheres[] = $wpdb->prepare( "$alias.$column = %d AND $alias.meta_key = %s", $id, $key ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			return "$alias.meta_value";
+		};
+
+		if ( $ready ) {
+			$stock_id = wc_get_product( $product_id )->get_stock_managed_by_id();
+			add_post_meta( $stock_id, '_stock', 0, true ); // There has to be a row to change.
+			$count  = $add( $wpdb->postmeta, 'post_id', $stock_id, '_stock' );
+			$number = self::get_number_sql( $count );
+			// Stored as 7 and not as 7.000000, which a decimal would give.
+			$sets[] = $wpdb->prepare( "$count = TRIM( TRAILING '.' FROM TRIM( TRAILING '0' FROM CAST( $number + %f AS DECIMAL(30,6) ) ) )", $ready ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+		if ( $made_to_order ) {
+			add_post_meta( $product_id, self::QUANTITY_META, 0, true );
+			$count    = $add( $wpdb->postmeta, 'post_id', $product_id, self::QUANTITY_META );
+			$number   = 'TRUNCATE( ' . self::get_number_sql( $count ) . ', 0 )';
+			$sets[]   = $wpdb->prepare( "$count = $number + %d", $made_to_order ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$wheres[] = $wpdb->prepare( "$number + %d >= 0", $made_to_order ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+		foreach ( $values as $key => $value ) {
+			$old = (string) $item->get_meta( $key );
+			if ( '' === $old ) {
+				$old = '0';
+				add_metadata( 'order_item', $item->get_id(), $key, $old, true );
+			}
+			$column   = $add( $wpdb->order_itemmeta, 'order_item_id', $item->get_id(), $key );
+			$sets[]   = $wpdb->prepare( "$column = %s", (string) $value ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$wheres[] = $wpdb->prepare( "$column = %s", $old ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+
+		$changed = 1;
+		if ( $sets ) {
+			// The database ends one of two statements that wait for each other. It has changed nothing then.
+			$tries = 0;
+			do {
+				$changed = $wpdb->query( 'UPDATE ' . implode( ', ', $tables ) . ' SET ' . implode( ', ', $sets ) . ' WHERE ' . implode( ' AND ', $wheres ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			} while ( false === $changed && ++$tries < 5 );
+			if ( $item ) {
+				wp_cache_delete( $item->get_id(), 'order_item_meta' );
+				$item->read_meta_data( true );
+			}
+			self::forget_caches( $product_id );
+		}
+		if ( false === $changed ) {
+			throw new Busy();
+		}
+		if ( ! $changed ) {
 			return null;
 		}
 
+		if ( $ready && $stock_id !== $product_id ) {
+			self::forget_caches( $stock_id );
+		}
 		$product = wc_get_product( $product_id );
-		if ( 0 !== $ready ) {
-			wc_update_product_stock( $product, abs( $ready ), $ready > 0 ? 'increase' : 'decrease' );
-		} elseif ( 0 !== $made_to_order ) {
+		if ( $ready ) {
+			// WooCommerce's function does everything that belongs to a stock change. The count is written already, so add 0.
+			wc_update_product_stock( $product, 0, 'increase' );
+		} elseif ( $made_to_order ) {
 			$product->save();
 		}
 		return $product;
-	}
-
-	/**
-	 * Change the made-to-order count in the database only. The caller saves the product.
-	 */
-	public static function change_made_to_order_quantity( int $product_id, int $change ): bool {
-		global $wpdb;
-
-		if ( 0 === $change ) {
-			return true;
-		}
-
-		add_post_meta( $product_id, self::QUANTITY_META, 0, true );
-		$number  = 'TRUNCATE( ' . self::get_number_sql( 'meta_value' ) . ', 0 )';
-		$changed = $wpdb->query(
-			$wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = $number + %d WHERE post_id = %d AND meta_key = %s AND $number + %d >= 0", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				$change,
-				$product_id,
-				self::QUANTITY_META,
-				$change
-			)
-		);
-		self::forget_caches( $product_id );
-		return (bool) $changed;
 	}
 
 	/**
@@ -506,10 +551,15 @@ final class Stock {
 		$product->set_stock_quantity( $product->get_id() ? self::read_quantities( $product )['ready'] : 0 );
 		$product->validate_props();
 
-		if ( '' === (string) get_post_meta( $product->get_id(), '_stock', true ) ) {
-			return;
+		if ( '' !== (string) get_post_meta( $product->get_id(), '_stock', true ) ) {
+			self::skip_count( $product );
 		}
-		// Do not write the count: units may be sold between reading it here and saving.
+	}
+
+	/**
+	 * Do not write the count when this product is saved next: units may be sold between reading it and saving.
+	 */
+	public static function skip_count( \WC_Product $product ): void {
 		$skip = static fn( $check, $id, $key ) => '_stock' === $key && (int) $id === $product->get_id() ? false : $check;
 		$done = static function ( $saved ) use ( &$done, $skip, $product ): void {
 			if ( $saved === $product ) {

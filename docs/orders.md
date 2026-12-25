@@ -14,6 +14,8 @@ Lines of items with their own [availability](availability.md) show how many unit
 
 For items set to In stock first, then made to order, order notes also list both counts whenever units are taken or returned.
 
+If the units cannot be taken or returned at that moment, for example because the database is too busy, the order gets a note such as `Stock not taken yet: Oak Side Table.` The plugin tries again every minute. When it has worked, the usual note with both counts follows. An order line whose units cannot be returned at that moment cannot be deleted: try again a little later.
+
 ## What is saved at checkout
 
 | Where | Field | Value |

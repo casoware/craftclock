@@ -167,7 +167,7 @@ final class Admin {
 	 * @param string      $name    Name for messages.
 	 */
 	private static function apply_form( \WC_Product $product, array $change, string $name ): void {
-		Stock::locked(
+		$save = static fn() => Stock::locked(
 			array( $product->get_id() ),
 			static function () use ( $product, $change, $name ): void {
 				$fresh   = self::load_fresh( $product->get_id() ) ?: $product;
@@ -188,6 +188,15 @@ final class Admin {
 				}
 			}
 		);
+		try {
+			$save();
+		} catch ( Busy ) {
+			self::add_busy( $name );
+			if ( array_key_exists( 'stock_quantity', $product->get_changes() ) && Stock::has_bucket_meta( $product->get_id() ) ) {
+				$product->set_stock_quantity( Stock::read_exact_quantities( $product )['ready'] );
+				Stock::skip_count( $product );
+			}
+		}
 	}
 
 	/**
@@ -348,15 +357,20 @@ final class Admin {
 			}
 
 			// Orders wait for the lock, and the values are read again under it. So no sale falls between reading and saving.
-			Stock::locked(
-				array( $id ),
-				static function () use ( $id, $change ): void {
-					$variation = self::load_fresh( $id );
-					if ( $variation instanceof \WC_Product_Variation && self::apply_change( $variation, $change, self::variation_name( $variation ) ) ) {
-						$variation->save();
+			try {
+				Stock::locked(
+					array( $id ),
+					static function () use ( $id, $change ): void {
+						$variation = self::load_fresh( $id );
+						if ( $variation instanceof \WC_Product_Variation && self::apply_change( $variation, $change, self::variation_name( $variation ) ) ) {
+							$variation->save();
+						}
 					}
-				}
-			);
+				);
+			} catch ( Busy ) {
+				$variation = wc_get_product( $id );
+				self::add_busy( $variation instanceof \WC_Product_Variation ? self::variation_name( $variation ) : "#$id" );
+			}
 		}
 	}
 
@@ -498,6 +512,11 @@ final class Admin {
 	private static function add_conflict( string $name, string $label, string $current ): void {
 		/* translators: 1: product or variation, 2: field label, 3: current value */
 		self::add_error( sprintf( __( '%1$s: %2$s was not saved, because it has changed to %3$s since you opened the page.', 'casoware-craftclock' ), $name, $label, '' === $current ? '-' : $current ) );
+	}
+
+	private static function add_busy( string $name ): void {
+		/* translators: %s: product or variation */
+		self::add_error( sprintf( __( '%s: availability and quantities were not saved, because orders are using the item right now. Please try again.', 'casoware-craftclock' ), $name ) );
 	}
 
 	/**
