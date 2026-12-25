@@ -177,7 +177,7 @@ final class Shopper {
 			'payment_method'                     => 'cod',
 			'woocommerce-process-checkout-nonce' => $match[1],
 			'cwcc_made_to_order_units'           => preg_match( '/name="cwcc_made_to_order_units" value="([^"]*)"/', $page, $match ) ? $match[1] : null,
-			'cwcc_lead_time'                     => preg_match( '/name="cwcc_lead_time" value="([^"]*)"/', $page, $match ) ? html_entity_decode( $match[1], ENT_QUOTES ) : null,
+			'cwcc_lead_time'                     => preg_match( '/name="cwcc_lead_time" value="([^"]*)"/', $page, $match ) ? html_entity_decode( $match[1], ENT_QUOTES | ENT_HTML5 ) : null,
 		);
 		return array( $this, 'POST', '/?wc-ajax=checkout', http_build_query( $fields ), array() );
 	}

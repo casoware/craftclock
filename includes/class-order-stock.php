@@ -171,7 +171,7 @@ final class Order_Stock {
 	 * What the page that placed the order showed. This only decides whether the shopper gets a message, never what the
 	 * order promises. A page that does not say it, such as a wallet button, told nothing that can be wrong.
 	 *
-	 * @param array $sent Values as the shopper's browser sent them back: text from Plugin::get_cart_units(), and the lead time.
+	 * @param array $sent Values as the shopper's browser sent them back: text from Plugin::get_cart_units(), and Plugin::get_lead_time_id().
 	 * @return array{units:?array<int,int>,lead_time:?string} Made-to-order units by product ID. Null for what is not known.
 	 */
 	private static function read_shown( array $sent ): array {
@@ -183,7 +183,7 @@ final class Order_Stock {
 		}
 		return array(
 			'units'     => is_array( $units ) ? $units : null,
-			'lead_time' => is_string( $lead_time ) ? trim( $lead_time ) : null,
+			'lead_time' => is_string( $lead_time ) ? $lead_time : null,
 		);
 	}
 
@@ -913,7 +913,7 @@ final class Order_Stock {
 			// Without a mode only the product tag decides, and that is no question of units.
 			$units[ $id ] = $line['has_mode'] && null !== $shown['units'] ? $shown['units'][ $id ] ?? 0 : PHP_INT_MAX;
 		}
-		$has_other_time = null !== $shown['lead_time'] && Plugin::get_lead_time() !== $shown['lead_time'];
+		$has_other_time = null !== $shown['lead_time'] && Plugin::get_lead_time_id() !== $shown['lead_time'];
 		$has_other_unit = false;
 		$changes        = array();
 		foreach ( $totals as $id => $total ) {

@@ -6,6 +6,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
+use Casoware\CraftClock\Settings;
 use Casoware\CraftClock\Stock;
 
 $message = static fn( array $response ): string => html_entity_decode( wp_strip_all_tags( $response['json']['message'] ?? $response['json']['messages'] ?? '' ), ENT_QUOTES );
@@ -32,6 +33,11 @@ foreach ( array( 'blocks', 'classic' ) as $path ) {
 	set_settings( array( 'lead_time' => $old ) );
 	$order = Shopper::order_from( $place( $open( bucket_product( 0, 3 ) ) ) );
 	check( "$path: the same lead time stops nobody", array( array( 'Made to Order', $old ) ), $order ? $told( $order ) : null );
+	// Browsers send these back in another form than they were printed in.
+	foreach ( array( '< 3 weeks', '4 &amp; 5 weeks', '&#60; 3', "&copy; 2\u{00a0}weeks ⏳" ) as $text ) {
+		set_settings( Settings::sanitize_settings( array( 'lead_time' => $text ) + Settings::get_all() ) );
+		check( "$path: $text stops nobody", true, null !== Shopper::order_from( $place( $open( bucket_product( 0, 3 ) ) ) ) );
+	}
 
 	$item    = bucket_product( 0, 3 );
 	$tagged  = simple_product( array( 'name' => 'Ceramic Mug', 'tagged' => true ) );

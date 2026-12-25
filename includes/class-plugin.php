@@ -217,7 +217,7 @@ final class Plugin {
 		$units = self::get_cart_units();
 		if ( null !== $units ) {
 			echo '<input type="hidden" name="cwcc_' . esc_attr( self::UNITS_FIELD ) . '" value="' . esc_attr( $units ) . '" />';
-			echo '<input type="hidden" name="cwcc_' . esc_attr( self::LEAD_TIME_FIELD ) . '" value="' . esc_attr( self::get_lead_time() ) . '" />';
+			echo '<input type="hidden" name="cwcc_' . esc_attr( self::LEAD_TIME_FIELD ) . '" value="' . esc_attr( self::get_lead_time_id() ) . '" />';
 		}
 	}
 
@@ -280,7 +280,7 @@ final class Plugin {
 		$units     = self::get_cart_units();
 		if ( null !== $units ) {
 			$data[ self::UNITS_FIELD ]     = $units;
-			$data[ self::LEAD_TIME_FIELD ] = $lead_time;
+			$data[ self::LEAD_TIME_FIELD ] = self::get_lead_time_id();
 		}
 
 		foreach ( array( 'cart', 'checkout' ) as $area ) {
@@ -319,7 +319,7 @@ final class Plugin {
 				'readonly'    => true,
 			);
 			$schema[ self::LEAD_TIME_FIELD ] = array(
-				'description' => __( 'Current production lead time.', 'casoware-craftclock' ),
+				'description' => __( 'Identifies the current production lead time. It changes when the lead time does.', 'casoware-craftclock' ),
 				'type'        => 'string',
 				'readonly'    => true,
 			);
@@ -633,6 +633,14 @@ final class Plugin {
 	 */
 	public static function get_lead_time(): string {
 		return trim( (string) Settings::get( 'lead_time', '' ) );
+	}
+
+	/**
+	 * For a page to say which lead time it showed. The text itself does not come back from a form as it was printed:
+	 * the browser turns "&lt;" into "<", for example.
+	 */
+	public static function get_lead_time_id(): string {
+		return md5( self::get_lead_time() );
 	}
 
 	/**
