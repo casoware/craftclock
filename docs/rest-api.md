@@ -115,6 +115,7 @@ To let a person decide, write with `false` first and ask if `waiting_customers` 
 
 - A plugin that is not connected cannot be held back: it acts on every change to `instock`.
 - Every other request of a user who is signed in counts as made by a merchant: from a phone app, with an application password, or with the login of a browser. Without `tell_waiting_customers` nobody is told. The question then waits in the admin for that user. `true` and `false` work the same for all.
+- `true` on a variable product also reaches the variations that use the product's own stock. Variations with their own stock need their own `true`.
 - Requests for orders are never held back.
 
 ## Adjust
@@ -179,7 +180,7 @@ If you get no answer, or an answer you cannot use, send the same adjustment with
 
 - A repeat gets the first answer with `"repeated": true`. Its counts are those after the first request, not today's.
 - The same `request_id` with another item, number, `allow_negative` or `tell_waiting_customers` is an error, and nothing changes.
-- A repeat never tells waiting customers again.
+- A repeat never tells waiting customers again. If the first request broke off after it had started to tell them, those who still wait are not told, and the question waits in the admin.
 - An adjustment that was refused does not use up its `request_id`.
 - The store remembers a `request_id` for 30 days. After that it counts as new.
 
