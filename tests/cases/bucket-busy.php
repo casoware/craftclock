@@ -98,6 +98,21 @@ foreach ( array( 'kept' => $while_kept, 'not saved' => $while_failing ) as $why 
 	check( "$why, and cancelled", array( 1, 2 ), buckets( $item ) );
 }
 
+// Paid, with lines that WooCommerce counts by itself. One of them has a mode, so its stock is locked too.
+$made  = simple_product( array( 'name' => 'Oak Side Table', 'manage_stock' => true, 'stock_quantity' => 1 ) );
+Stock::set_availability( $made, 'made_to_order', null );
+$made->save();
+$plain = simple_product( array( 'name' => 'Patch Cable', 'manage_stock' => true, 'stock_quantity' => 1 ) );
+foreach ( array( 'made to order only' => $made, 'two counts' => bucket_product( 0, 1 ) ) as $what => $item ) {
+	$order = create_order( array( array( $item, 1 ), array( $plain, 1 ) ), 'pending' );
+	wc_reserve_stock_for_order( $order );
+	$while_kept( $item, static fn() => $order->payment_complete() );
+	$finish( $order );
+	check( "$what and another line: both are taken", array( 0, 0 ), array( array_sum( buckets( $item ) ), buckets( $plain )[0] ) );
+	$order->update_status( 'cancelled' );
+	check( "$what and another line: both are returned", array( 1, 1 ), array( array_sum( buckets( $item ) ), buckets( $plain )[0] ) );
+}
+
 // Edited. The line shows nothing until its units are taken.
 $item  = bucket_product( 1, 5 );
 $order = create_order( array( array( $item, 1 ) ) );

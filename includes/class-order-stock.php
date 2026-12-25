@@ -423,8 +423,9 @@ final class Order_Stock {
 			self::add_note( $order, __( 'Stock taken:', 'casoware-craftclock' ) . ' ' . implode( ' ', array_column( $changes, 'note' ) ) );
 		}
 		if ( $is_busy ) {
-			// The one who kept the items can have been a second request for the same order.
-			$missing = array_filter( $lines, static fn( array $line ): bool => Stock::is_bucket( $line['product'] ) && self::refresh( $line['item'] ) && ! $line['item']->get_meta( '_reduced_stock' ) );
+			// The one who kept the items can have been a second request for the same order. WooCommerce takes nothing for
+			// the other lines either now, so they are missing too.
+			$missing = array_filter( $lines, static fn( array $line ): bool => $line['product']->managing_stock() && self::refresh( $line['item'] ) && ! $line['item']->get_meta( '_reduced_stock' ) );
 			if ( $missing ) {
 				self::$unfinished[ $order->get_id() ] = true;
 				self::keep_hold( $order->get_id() );
