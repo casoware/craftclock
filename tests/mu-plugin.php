@@ -25,25 +25,32 @@ add_filter(
 
 /*
  * Two requests that meet at a certain point, for cases about races. Headers: "X-Test-Wait: 1" starts a second later,
- * "X-Test-Pause: _qty" stops for two seconds right before that value of a new order line is written.
+ * "X-Test-Pause: _qty" stops for two seconds right before that value of an order line is written, and "X-Test-Pause: stock"
+ * right after WooCommerce has changed the first count.
  */
 if ( isset( $_SERVER['HTTP_X_TEST_WAIT'] ) ) {
 	usleep( (int) ( 1000000 * (float) $_SERVER['HTTP_X_TEST_WAIT'] ) );
 }
 if ( isset( $_SERVER['HTTP_X_TEST_PAUSE'] ) ) {
-	add_filter(
-		'add_order_item_metadata',
-		static function ( $check, $id, $key ) {
-			static $is_done = false;
-			if ( ! $is_done && $key === $_SERVER['HTTP_X_TEST_PAUSE'] ) {
-				$is_done = true;
-				sleep( 2 );
-			}
-			return $check;
-		},
-		10,
-		3
-	);
+	$pause = static function ( bool $is_here ): void {
+		static $is_done = false;
+		if ( ! $is_done && $is_here ) {
+			$is_done = true;
+			sleep( 2 );
+		}
+	};
+	foreach ( array( 'add', 'update' ) as $change ) {
+		add_filter(
+			"{$change}_order_item_metadata",
+			static function ( $check, $id, $key ) use ( $pause ) {
+				$pause( $key === $_SERVER['HTTP_X_TEST_PAUSE'] );
+				return $check;
+			},
+			10,
+			3
+		);
+	}
+	add_action( 'woocommerce_product_set_stock', static fn() => $pause( 'stock' === $_SERVER['HTTP_X_TEST_PAUSE'] ) );
 }
 
 // Requests give up at once instead of waiting 10 seconds for an item that somebody else is changing.

@@ -148,3 +148,32 @@ $item->save();
 $order = create_order( array( array( $item, 1 ) ) );
 $rest( $order, $item, 2 );
 check( 'always made: raised', array( 'Made to Order', '2', 3, true ), array( line_meta( reload_order( $order ) )[0]['Availability'], line_meta( reload_order( $order ) )[0]['_cwcc_made_to_order_quantity'], reload_product( $item )->get_stock_quantity(), str_contains( visible_text( wc_display_item_meta( $line( $order ), array( 'echo' => false ) ) ), 'Made to Order' ) ) );
+
+// WooCommerce takes or returns the units of an ordinary item while another request puts one with two counts on the line.
+$requests = static fn( WC_Order $order, int $item_id ): array => array(
+	'cancelled' => array( 'PUT', "orders/{$order->get_id()}", array( 'status' => 'cancelled' ) ),
+	'refunded'  => array( 'POST', "orders/{$order->get_id()}/refunds", array( 'amount' => '1', 'line_items' => array( array( 'id' => $item_id, 'quantity' => 1, 'refund_total' => 1 ) ), 'api_refund' => false, 'api_restock' => true ) ),
+	'paid'      => array( 'PUT', "orders/{$order->get_id()}", array( 'status' => 'processing' ) ),
+);
+// Units left of the ordinary item and of the new one, which has 4.
+$expected = array(
+	'cancelled' => array( 5, 4 ),
+	'refunded'  => array( 5, 3 ),
+	'paid'      => array( 5, 2 ),
+);
+$units = static fn( WC_Product ...$items ): array => array_map( 'array_sum', $stock( ...$items ) );
+foreach ( $expected as $name => $counts ) {
+	foreach ( array( 'stock', '_product_id', '_qty' ) as $pause ) {
+		$other = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
+		$item  = bucket_product( 1, 3 );
+		$order = create_order( array( array( $other, 1 ) ), 'paid' === $name ? 'pending' : 'processing' );
+		$first = array( $requests( $order, $line( $order )->get_id() )[ $name ], array( 'PUT', "orders/{$order->get_id()}", $body( $order, $item, 2 ) ) );
+		$first = 'stock' === $pause ? $first : array_reverse( $first ); // Who stops, and who comes in between.
+		$first[0][] = array( "X-Test-Pause: $pause" );
+		$first[1][] = array( 'X-Test-Wait: 1' );
+		check( "$name, pause at $pause: accepted", true, max( array_column( Shopper::rest_together( $key, $first ), 'status' ) ) < 300 );
+		check( "$name, pause at $pause: units", $counts, $units( $other, $item ) );
+		reload_order( $order )->update_status( 'cancelled' );
+		check( "$name, pause at $pause: every unit is back where it came from", array( array( 5, 0 ), array( 1, 3 ) ), $stock( $other, $item ) );
+	}
+}

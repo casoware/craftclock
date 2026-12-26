@@ -34,6 +34,12 @@ final class Order_Stock {
 	/** Value of DUE_META when nothing is due any more. */
 	private const NOTHING_DUE = '-';
 
+	/** Statuses in which WooCommerce adjusts the stock when a line is edited. */
+	private const ACTIVE_STATUSES = array( 'processing', 'completed', 'on-hold' );
+
+	/** Order that WooCommerce is doing its part of, see run_woocommerce(). */
+	private static int $running_order_id = 0;
+
 	/** Order the Checkout block is placing from a cart in this request. */
 	private static int $cart_order_id = 0;
 
@@ -301,17 +307,19 @@ final class Order_Stock {
 			return;
 		}
 
-		$order = $item->get_order();
+		$order     = $item->get_order();
+		$is_active = $order->has_status( self::ACTIVE_STATUSES );
 		if ( ! $item->get_meta( '_reduced_stock' ) ) {
 			try {
 				self::decide_line( $order, $item );
 			} catch ( Busy ) {
 				self::finish_later( $order, 'adjust', array( $item ) );
 			}
-		} elseif ( self::is_replaced( $item ) ) {
+		} elseif ( self::is_replaced( $item ) || ( ! $is_active && self::handles( $item ) && in_array( self::read_status( $order ), self::ACTIVE_STATUSES, true ) ) ) {
+			// Also when the order was paid since this request loaded it: WooCommerce does not know that and leaves the line alone.
 			// WooCommerce asks this before it adjusts a line, and adjust_line() answers. Another plugin can say no.
 			apply_filters( 'woocommerce_prevent_adjust_line_item_product_stock', false, $item, -1 );
-		} elseif ( ! $order->has_status( array( 'processing', 'completed', 'on-hold' ) ) || ! self::handles( $item ) ) {
+		} elseif ( ! $is_active || ! self::handles( $item ) ) {
 			// WooCommerce does not adjust the stock now, or does it by itself. Otherwise it calls adjust_line().
 			$product  = $item->get_product();
 			$is_ready = $product && ! Stock::is_bucket( $product ) && ! Stock::is_made_to_order( $product );
@@ -362,7 +370,7 @@ final class Order_Stock {
 	 * @return bool
 	 */
 	public static function take_order( $can, $order ) {
-		if ( ! $can || ! $order instanceof \WC_Order ) {
+		if ( ! $can || ! $order instanceof \WC_Order || self::$running_order_id === $order->get_id() ) {
 			return $can;
 		}
 
@@ -370,7 +378,7 @@ final class Order_Stock {
 		// Also an ordinary line can be ours: what is stored about it is still about the item it had before.
 		$is_own = static fn( array $line ): bool => Stock::is_bucket( $line['product'] ) || self::get_due( $line['item'] ) || self::is_replaced( $line['item'] );
 		if ( ! array_filter( array_column( $lines, 'has_mode' ) ) && ! array_filter( $lines, $is_own ) ) {
-			return $can;
+			return self::let_woocommerce_take( $order, $lines, $is_own );
 		}
 		foreach ( $lines as $line ) {
 			if ( Stock::is_uncounted( $line['product'] ) ) {
@@ -436,7 +444,63 @@ final class Order_Stock {
 		if ( $can && $own ) {
 			self::hide_from_woocommerce( array_map( static fn( array $line ): int => $line['item']->get_id(), $own ), 'woocommerce_reduce_order_stock' );
 		}
-		return $can;
+		return $can && self::let_woocommerce_take( $order, array_filter( $lines, static fn( array $line ): bool => ! $is_own( $line ) ), $is_own );
+	}
+
+	/**
+	 * @param array[]  $lines  Lines from get_lines() for WooCommerce.
+	 * @param callable $is_own Whether a line is one of ours.
+	 * @return bool Whether WooCommerce still has to do it.
+	 */
+	private static function let_woocommerce_take( \WC_Order $order, array $lines, callable $is_own ): bool {
+		$items    = array_column( array_filter( $lines, static fn( array $line ): bool => ! $line['is_taken'] ), 'item' );
+		$replaced = self::run_woocommerce(
+			$order,
+			$items,
+			static fn( $item ): bool => ( $line = self::get_line( $order, $item ) ) && $is_own( $line ),
+			static fn() => wc_reduce_stock_levels( $order )
+		);
+		return $replaced ? self::take_order( true, $order ) : null === $replaced;
+	}
+
+	/**
+	 * WooCommerce changes the count of an item, and then writes that on the line, both without a lock. Let it do so while no
+	 * other request can put another item on one of these lines. The units would be returned twice, or to the new item.
+	 *
+	 * @param \WC_Order_Item[] $items  Lines for WooCommerce.
+	 * @param callable         $is_own Whether a line is one of ours.
+	 * @param callable         $run    Calls WooCommerce's function.
+	 * @return \WC_Order_Item[]|null Lines that became ours meanwhile. Nothing was done then. Null when WooCommerce can go on
+	 *                               without this.
+	 */
+	private static function run_woocommerce( \WC_Order $order, array $items, callable $is_own, callable $run ): ?array {
+		$items = array_filter( $items, static fn( $item ): bool => ( $product = $item->get_product() ) && $product->managing_stock() );
+		if ( ! $items || ! Stock::is_used() ) {
+			return null;
+		}
+		try {
+			$replaced = Stock::locked(
+				array( $order->get_id() ),
+				static function () use ( $order, $items, $is_own, $run ): array|\Throwable {
+					$replaced = array_filter( $items, static fn( $item ): bool => self::refresh( $item ) && $is_own( $item ) );
+					if ( $replaced ) {
+						return $replaced;
+					}
+					self::$running_order_id = $order->get_id();
+					try {
+						$run();
+						return array();
+					} catch ( Busy $error ) {
+						return $error; // Not about this lock.
+					} finally {
+						self::$running_order_id = 0;
+					}
+				}
+			);
+		} catch ( Busy ) {
+			return null;
+		}
+		return $replaced instanceof Busy ? throw $replaced : $replaced;
 	}
 
 	/**
@@ -519,7 +583,7 @@ final class Order_Stock {
 	 * @return bool
 	 */
 	public static function return_order( $can, $order ) {
-		if ( ! $can || ! $order instanceof \WC_Order ) {
+		if ( ! $can || ! $order instanceof \WC_Order || self::$running_order_id === $order->get_id() ) {
 			return $can;
 		}
 
@@ -545,7 +609,8 @@ final class Order_Stock {
 			// Another request may have cancelled the same order, or refunded a part of it.
 			$missing = self::change_lines( $order, $items, static fn( \WC_Order_Item_Product $item ): array => self::settle( $order, $item, 0 ), $changes );
 		} catch ( Busy ) {
-			$missing = array_filter( $order->get_items(), array( __CLASS__, 'handles' ) );
+			$items   = array_filter( $order->get_items(), array( __CLASS__, 'handles' ) );
+			$missing = $items;
 		}
 		self::report( $order, $changes );
 
@@ -557,7 +622,11 @@ final class Order_Stock {
 				self::hide_from_woocommerce( array_map( static fn( $item ): int => $item->get_id(), array_values( $missing ) ), 'woocommerce_restore_order_stock' );
 			}
 		}
-		return $can;
+		if ( ! $can ) {
+			return false;
+		}
+		$replaced = self::run_woocommerce( $order, array_diff_key( $order->get_items(), $items ), array( __CLASS__, 'handles' ), static fn() => wc_increase_stock_levels( $order ) );
+		return $replaced ? self::return_order( true, $order ) : null === $replaced;
 	}
 
 	/**
@@ -570,17 +639,25 @@ final class Order_Stock {
 	 * @return bool
 	 */
 	public static function restock_refund( $can, $order, $lines ) {
-		if ( ! $can ) {
+		if ( ! $can || self::$running_order_id === $order->get_id() ) {
 			return $can;
 		}
 
-		$own = array_filter( $order->get_items(), static fn( $item, int $id ): bool => (int) ( $lines[ $id ]['qty'] ?? 0 ) > 0 && self::handles( $item ), ARRAY_FILTER_USE_BOTH );
-		if ( ! $own ) {
-			return $can;
+		$items = array_filter( $order->get_items(), static fn( int $id ): bool => (int) ( $lines[ $id ]['qty'] ?? 0 ) > 0, ARRAY_FILTER_USE_KEY );
+		$own   = array_filter( $items, array( __CLASS__, 'handles' ) );
+		$rest  = array_diff_key( $lines, $own );
+		if ( $own ) {
+			self::restock_lines( $order, $own, array_map( static fn( array $line ): int => (int) ( $line['qty'] ?? 0 ), array_intersect_key( $lines, $own ) ) );
 		}
-
-		self::restock_lines( $order, $own, array_map( static fn( array $line ): int => (int) ( $line['qty'] ?? 0 ), array_intersect_key( $lines, $own ) ) );
-		wc_restock_refunded_items( $order, array_diff_key( $lines, $own ) );
+		$run      = static fn() => wc_restock_refunded_items( $order, $rest );
+		$replaced = self::run_woocommerce( $order, array_diff_key( $items, $own ), array( __CLASS__, 'handles' ), $run );
+		if ( $replaced ) {
+			self::restock_refund( true, $order, $rest );
+		} elseif ( null === $replaced && ! $own ) {
+			return $can;
+		} elseif ( null === $replaced ) {
+			$run();
+		}
 		return false;
 	}
 
