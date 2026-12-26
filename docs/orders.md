@@ -70,3 +70,4 @@ These cases are rare. The order note says what happened when the plugin can tell
 - Setting the stock with bulk edit writes the number you enter, even if a unit was sold just before.
 - If another plugin makes a copy of an order that has already taken its units, cancelling the copy adds units that were never taken.
 - An item without its own setting that gets the product tag while an order for it is unpaid stays "In Stock" on that order.
+- For items with their own availability setting, an unpaid order does not reserve a unit that you take out of the count by hand. Leave the unit in the count until the order is paid, otherwise the payment is refused.
