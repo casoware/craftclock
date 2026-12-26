@@ -41,6 +41,9 @@ final class Order_Stock {
 	/** Statuses in which WooCommerce adjusts the stock when a line is edited. */
 	private const ACTIVE_STATUSES = array( 'processing', 'completed', 'on-hold' );
 
+	/** Orders for which the scheduled action was planned since their last change of status in this request, by ID. */
+	private static array $planned = array();
+
 	/** Order that WooCommerce is doing its part of, see run_woocommerce(). */
 	private static int $running_order_id = 0;
 
@@ -104,7 +107,11 @@ final class Order_Stock {
 		foreach ( array( 'payment_complete', 'order_status_processing', 'order_status_on-hold', 'order_status_completed', 'order_status_cancelled', 'order_status_pending', 'order_status_failed' ) as $action ) {
 			add_action( "woocommerce_$action", array( __CLASS__, 'keep_unchanged' ), 11 );
 		}
+		foreach ( self::ACTIVE_STATUSES as $status ) {
+			add_action( "woocommerce_order_status_$status", array( __CLASS__, 'finish_active' ), 12 );
+		}
 		add_action( self::FINISH_ACTION, array( __CLASS__, 'finish' ) );
+		add_action( 'woocommerce_cleanup_sessions', array( __CLASS__, 'plan_due' ) ); // WooCommerce's own cleaning, twice a day.
 		add_filter( 'woocommerce_pre_delete_order', array( __CLASS__, 'finish_before_deletion' ), 10, 3 );
 		add_filter( 'pre_delete_post', array( __CLASS__, 'finish_before_post_deletion' ), 10, 2 );
 		add_action( 'woocommerce_before_save_order_items', array( __CLASS__, 'check_order_screen' ), 10, 2 );
@@ -976,6 +983,39 @@ final class Order_Stock {
 	}
 
 	/**
+	 * Orders with something due.
+	 *
+	 * @param int $order_id Only this one, 0 for all.
+	 * @return int[]
+	 */
+	private static function find_due_orders( int $order_id = 0 ): array {
+		global $wpdb;
+		$only = $order_id ? $wpdb->prepare( 'AND line.order_id = %d', $order_id ) : '';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT line.order_id FROM $wpdb->order_itemmeta due JOIN {$wpdb->prefix}woocommerce_order_items line ON line.order_item_id = due.order_item_id WHERE due.meta_key = %s AND " . self::IS_DUE_SQL . " $only", self::DUE_META ) ) );
+	}
+
+	/**
+	 * Plan again what is due: the scheduled action can have run while the plugin was off, or somebody deleted it.
+	 */
+	public static function plan_due(): void {
+		array_map( array( __CLASS__, 'plan' ), self::find_due_orders() );
+	}
+
+	/**
+	 * The order gets another status. Do what is due for it, unless that was just impossible for the same change.
+	 *
+	 * @param int $order_id Order ID.
+	 */
+	public static function finish_active( $order_id ): void {
+		if ( isset( self::$planned[ $order_id ] ) ) {
+			unset( self::$planned[ $order_id ] );
+		} elseif ( self::find_due_orders( (int) $order_id ) ) {
+			self::finish( $order_id );
+		}
+	}
+
+	/**
 	 * Something about the stock of an order could not be done now. Store on the lines what is due, say so on the order, and
 	 * plan to do it. Somebody else has the lock, so other requests can change the lines at the same time.
 	 *
@@ -1049,6 +1089,7 @@ final class Order_Stock {
 	 * Plan the scheduled action for an order. One that is running already may have read the lines before this change.
 	 */
 	private static function plan( int $order_id ): void {
+		self::$planned[ $order_id ] = true;
 		$action = array(
 			'hook'   => self::FINISH_ACTION,
 			'args'   => array( $order_id ),

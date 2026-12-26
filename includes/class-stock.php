@@ -679,6 +679,7 @@ final class Stock {
 			$at['tries'] = 0;
 		}
 		if ( $is_last ) {
+			Order_Stock::plan_due();
 			update_option( self::SUPPORTED_OPTION, 'yes', true );
 			delete_option( self::REPAIR_OPTION );
 		} else {

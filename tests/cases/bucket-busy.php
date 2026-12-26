@@ -252,6 +252,17 @@ check( 'copied: holds nothing', array( 1, 2 ), array_values( Stock::get_free_qua
 reload_order( $copy )->delete( true );
 check( 'copied: takes nothing', array( 1, 2 ), buckets( $item ) );
 
+// The scheduled action is gone. The next status does it, or it is planned again.
+$forget = static fn( WC_Order $order ) => as_unschedule_all_actions( Order_Stock::FINISH_ACTION, array( $order->get_id() ) );
+$order  = $paid( array( array( $item, 3 ) ), $item );
+$forget( $order );
+reload_order( $order )->update_status( 'completed' );
+check( 'action gone, completed: taken', array( 0, 0 ), buckets( $item ) );
+$while_kept( $item, static fn() => reload_order( $order )->update_status( 'cancelled' ) );
+$forget( $order );
+do_action( 'woocommerce_cleanup_sessions' );
+check( 'action gone, planned again: returned', array( 1, array( 1, 2 ) ), array( $finish( $order ), buckets( $item ) ) );
+
 // The order screen. The first line comes with a new quantity, which is not saved either.
 $other_item = bucket_product( 5, 0 );
 $item  = bucket_product( 1, 2 );
