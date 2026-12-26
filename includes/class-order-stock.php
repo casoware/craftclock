@@ -329,7 +329,10 @@ final class Order_Stock {
 
 		$order     = $item->get_order();
 		$is_active = $order->has_status( self::ACTIVE_STATUSES );
-		if ( ! $item->get_meta( '_reduced_stock' ) ) {
+		if ( self::is_deleted( $item ) ) {
+			// No count to take units from. More of the same: ready to ship if all of them were.
+			self::fit_promise( $order, $item, self::get_quantity( $order, $item ), self::get_stored_promise( $item )['made_to_order'] > 0 ? 0 : PHP_INT_MAX );
+		} elseif ( ! $item->get_meta( '_reduced_stock' ) ) {
 			try {
 				self::decide_line( $order, $item );
 			} catch ( Busy ) {
@@ -835,6 +838,11 @@ final class Order_Stock {
 		);
 		// Another request may have edited, refunded or cancelled the same units. The last one leaves them right.
 		if ( ! self::refresh( $item ) ) {
+			return $result;
+		}
+
+		if ( self::is_deleted( $item ) ) {
+			self::set_due( $item, self::NOTHING_DUE );
 			return $result;
 		}
 
@@ -1677,9 +1685,18 @@ final class Order_Stock {
 		if ( ! $id || self::get_item_id( $item ) === $id ) {
 			return false;
 		}
-		// When a variation is deleted, WooCommerce leaves its product on the line. Nobody has put another item on it.
-		$product = $item->get_variation_id() ? null : $item->get_product();
-		return ! $product || ! $product->is_type( 'variable' ) || wc_get_product( $id );
+		// A line whose product was deleted has none, and one whose variation was deleted has the product of that. Nobody has
+		// put another item on it.
+		$product    = $item->get_variation_id() ? null : $item->get_product();
+		$is_deleted = $product ? $product->is_type( 'variable' ) : ! self::get_item_id( $item );
+		return ! $is_deleted || wc_get_product( $id );
+	}
+
+	/**
+	 * Whether the product of a line does not exist any more. The line keeps what it says, and its units have no count.
+	 */
+	private static function is_deleted( \WC_Order_Item_Product $item ): bool {
+		return ! $item->get_product() && ! self::is_replaced( $item );
 	}
 
 	/**

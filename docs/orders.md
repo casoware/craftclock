@@ -35,6 +35,7 @@ These are copies. After the order is placed:
 
 - changing the lead time, the labels, a product's tags or its availability does not change them;
 - order pages, emails and the admin summary keep quoting the saved lead time;
+- deleting a product for good does not change them either. A refund or a cancellation returns no units then, because there is no item to return them to;
 - if an unpaid order is paid later and something in it has to be made by now, the payment page names those items and asks once to confirm. Only they get the current lead time. If the order quotes two lead times then, its notice shows both. If there are [too few units](availability.md#holding-stock), the order cannot be paid;
 - if a payment fails and the customer places the order again on the checkout page, WooCommerce uses the same order, and it gets the availability and lead time that the page shows by then;
 - editing the quantity of a line with its own availability on the order screen updates that line's counts and text;

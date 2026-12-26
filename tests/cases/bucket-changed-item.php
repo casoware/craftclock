@@ -191,3 +191,75 @@ foreach ( $expected as $name => $counts ) {
 		check( "$name, pause at $pause: every unit is back where it came from", array( array( 5, 0 ), array( 1, 3 ) ), $stock( $other, $item ) );
 	}
 }
+
+// Nobody put another item on a line whose product was deleted for good. It keeps all it says, and no units go anywhere.
+$keys  = array( 'Availability', 'Production Lead Time', '_cwcc_ready_quantity', '_cwcc_made_to_order_quantity', '_cwcc_ready_taken', '_cwcc_made_to_order_taken', '_reduced_stock', '_cwcc_product_id' );
+$kept  = static fn( WC_Order $order ): array => array( ...array_intersect_key( line_meta( reload_order( $order ) )[0], array_flip( $keys ) ), 'flag' => reload_order( $order )->get_meta( '_cwcc_has_made_to_order' ) );
+$shown = static fn( WC_Order $order ): array => array_values( array_intersect_key( wp_list_pluck( $line( $order )->get_formatted_meta_data(), 'value', 'key' ), array_flip( $keys ) ) );
+$split = array( '1 In Stock, 2 Made to Order', '2-3 Weeks' );
+foreach ( array( 'item' => false, 'product of a variation' => true ) as $kind => $variations ) {
+	$place  = static function ( string $status = 'processing', int $quantity = 3 ) use ( $variations, $make ): array {
+		$item = $make( $variations )[0];
+		set_buckets( $item, 1, 2 );
+		$item = reload_product( $item );
+		return array( create_order( array( array( $item, $quantity ) ), $status ), $item );
+	};
+	$delete = static fn( WC_Product $item ) => wc_get_product( $item->get_parent_id() ?: $item->get_id() )->delete( true );
+
+	list( $order, $item ) = $place();
+	$before               = $kept( $order );
+	$delete( $item );
+	check( "$kind deleted: the line has no product", false, $line( $order )->get_product() );
+	check( "$kind deleted: still shown", $split, $shown( $order ) );
+	reset_mail();
+	foreach ( array( 'on-hold', 'completed' ) as $status ) {
+		reload_order( $order )->update_status( $status );
+		check( "$kind deleted, $status: kept", $before, $kept( $order ) );
+	}
+	check( "$kind deleted: the mail says it", true, str_contains( visible_text( implode( ' ', array_column( mails(), 'message' ) ) ), '1 In Stock, 2 Made to Order' ) );
+	wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => 1, 'restock_items' => true, 'line_items' => array( $line( $order )->get_id() => array( 'qty' => 1, 'refund_total' => 1 ) ) ) );
+	check( "$kind deleted, one unit refunded: kept", $before, $kept( $order ) );
+	reload_order( $order )->update_status( 'cancelled' );
+	reload_order( $order )->update_status( 'processing' );
+	check( "$kind deleted, cancelled and active again: kept", array( $before, '' ), array( $kept( $order ), $line( $order )->get_meta( '_cwcc_units_due' ) ) );
+
+	// Another quantity: the promise follows, as for every other line.
+	foreach ( array( 'processing', 'pending' ) as $status ) {
+		foreach ( array( 2 => '1 In Stock, 1 Made to Order', 4 => '1 In Stock, 3 Made to Order' ) as $quantity => $text ) {
+			list( $order, $item ) = $place();
+			reload_order( $order )->update_status( $status );
+			$delete( $item );
+			$edited = $line( $order );
+			$edited->set_quantity( $quantity );
+			$edited->save();
+			check( "$kind deleted, $status, now $quantity units", array( $text, '2-3 Weeks' ), $shown( $order ) );
+		}
+	}
+	list( $order, $item ) = $place( 'processing', 1 );
+	$delete( $item );
+	$edited = $line( $order );
+	$edited->set_quantity( 2 );
+	$edited->save();
+	check( "$kind deleted, a unit more of what was in stock", array( 'In Stock' ), $shown( $order ) );
+
+	// Something was still due for it.
+	list( $order, $item ) = $place( 'pending' );
+	$edited               = $line( $order );
+	$edited->update_meta_data( '_cwcc_units_due', $edited->get_id() . ':3:0' );
+	$edited->save();
+	$delete( $item );
+	do_action( Order_Stock::FINISH_ACTION, $order->get_id() );
+	check( "$kind deleted: nothing is due", '-', $line( $order )->get_meta( '_cwcc_units_due' ) );
+
+	// Now somebody does put another item on the line.
+	foreach ( array( 'processing' => 2, 'pending' => 4 ) as $status => $left ) {
+		list( $order, $item ) = $place();
+		reload_order( $order )->update_status( $status );
+		$delete( $item );
+		$new = bucket_product( 0, 4 );
+		$rest( $order, $new, 2 );
+		check( "$kind deleted, $status, another item instead", array( array( 'Made to Order', '2-3 Weeks' ), array( 0, $left ) ), array( $shown( $order ), buckets( $new ) ) );
+		reload_order( $order )->update_status( 'cancelled' );
+		check( "$kind deleted, $status, another item instead, cancelled", array( 0, 4 ), buckets( $new ) );
+	}
+}
