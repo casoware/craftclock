@@ -78,7 +78,10 @@ final class Order_Stock {
 	 * Initialize hooks.
 	 */
 	public static function init(): void {
-		// Right after WooCommerce holds the stock, before payment.
+		// Before WooCommerce holds the stock.
+		add_action( 'woocommerce_checkout_order_created', array( __CLASS__, 'release_older_order' ), 5 );
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'release_older_block_order' ), 10, 2 );
+		// Right after that, before payment.
 		add_action( 'woocommerce_checkout_order_created', array( __CLASS__, 'confirm_classic_checkout' ), 11 );
 		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'forget_promise' ), 30 );
 		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'forget_promise' ), 6, 2 );
@@ -173,6 +176,38 @@ final class Order_Stock {
 		if ( '' !== $message ) {
 			WC()->session?->set( 'refresh_totals', true ); // The checkout page loads its order review again.
 			throw new \Exception( esc_html( $message ) );
+		}
+	}
+
+	/**
+	 * A shopper whose payment failed or was left orders again with another cart or another way of shipping. WooCommerce then
+	 * makes a new order, and the old one keeps its hold. The page shows these units as the shopper's own, so the new order
+	 * gets them. Should the old one be paid after all, confirm_payment() looks for units again.
+	 *
+	 * @param \WC_Order $order New order, before its stock is held.
+	 */
+	public static function release_older_order( $order ): void {
+		$id    = Stock::get_own_order_id();
+		$older = $id && $id !== $order->get_id() && array_filter( array_column( self::get_lines( $order ), 'has_mode' ) ) ? wc_get_order( $id ) : null;
+		if (
+			$older instanceof \WC_Order
+			&& in_array( $older->get_customer_id(), array( 0, get_current_user_id() ), true )
+			&& in_array( self::read_status( $older ), array( 'checkout-draft', 'pending', 'failed' ), true ) // Its payment can have arrived a moment ago.
+			&& ! $older->get_data_store()->get_stock_reduced( $id )
+		) {
+			wc_release_stock_for_order( $older );
+		}
+	}
+
+	/**
+	 * The same for the Checkout block.
+	 *
+	 * @param \WC_Order        $order   Order.
+	 * @param \WP_REST_Request $request Checkout request.
+	 */
+	public static function release_older_block_order( $order, $request ): void {
+		if ( Plugin::is_checkout_request( $request ) ) {
+			self::release_older_order( $order );
 		}
 	}
 

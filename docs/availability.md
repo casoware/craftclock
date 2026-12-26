@@ -184,6 +184,8 @@ An order added in the admin or through the REST API has no checkout. The same ru
 
 WooCommerce's **Hold stock (minutes)** setting covers both numbers: units in an unpaid order are set aside for it. If you empty that field, WooCommerce holds nothing, and two shoppers can both buy the last unit.
 
+When a customer leaves the payment and then orders again with another cart or another shipping method, the new order gets the units that the first one held, if it contains an item with its own availability.
+
 You can still correct the numbers of an item while an unpaid order waits. When the customer pays that order, the numbers are checked again:
 
 - The promised units are there: the payment goes on.

@@ -62,6 +62,28 @@ if ( get_option( 'cwcc_test_no_payment' ) ) {
 	add_filter( 'woocommerce_cod_process_payment_order_status', static fn() => throw new Exception( 'No payment.' ) );
 }
 
+// The payment page is somewhere else, and the shopper does not finish there: the order waits with its stock on hold.
+if ( get_option( 'cwcc_test_left_payment' ) ) {
+	add_filter(
+		'woocommerce_payment_gateways',
+		static function ( array $gateways ): array {
+			$gateways[] = new class() extends WC_Payment_Gateway {
+				public $id       = 'elsewhere';
+				public $title    = 'Elsewhere';
+				public $enabled  = 'yes';
+				public $supports = array( 'products' );
+				public function process_payment( $order_id ): array {
+					return array(
+						'result'   => 'success',
+						'redirect' => 'https://pay.example.com/',
+					);
+				}
+			};
+			return $gateways;
+		}
+	);
+}
+
 // Requests give up at once instead of waiting 10 seconds for an item that somebody else is changing.
 if ( get_option( 'cwcc_test_no_waiting' ) ) {
 	add_filter( 'query', static fn( $query ) => preg_replace( '/^(SELECT GET_LOCK\(.*), 10 \)$/', '$1, 0 )', $query ) );

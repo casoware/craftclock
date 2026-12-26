@@ -341,3 +341,54 @@ check( 'held', 2 - 5, (int) wc_get_held_stock_quantity( reload_product( $item ) 
 wc_get_held_stock_quantity( reload_product( $item ), $order->get_id() );
 remove_filter( 'query', $watch );
 check( 'reads after it lock nothing', array( 0, 0 ), $reads );
+
+// The payment was left, and the shopper orders again with another cart or another way of shipping. WooCommerce makes a new
+// order then, and the old one still has its hold. It is the shopper's own unit, and the page says so.
+global $wpdb;
+$zone = new WC_Shipping_Zone( (int) $wpdb->get_var( "SELECT zone_id FROM {$wpdb->prefix}woocommerce_shipping_zone_methods LIMIT 1" ) );
+if ( count( $zone->get_shipping_methods( true ) ) < 2 ) {
+	$zone->add_shipping_method( 'free_shipping' );
+	WC_Cache_Helper::get_transient_version( 'shipping', true );
+}
+$rates = array_values( array_map( static fn( $method ): string => $method->id . ':' . $method->get_instance_id(), $zone->get_shipping_methods( true ) ) );
+$holds = static fn( WC_Product $item, WC_Order ...$orders ): array => array_map( static fn( $order ): int => (int) $wpdb->get_var( $wpdb->prepare( "SELECT stock_quantity FROM {$wpdb->wc_reserved_stock} WHERE product_id = %d AND order_id = %d AND expires > NOW()", $item->get_id(), $order->get_id() ) ), $orders );
+$short = static fn( string $name, int $left ): string => "There are not enough units of “{$name}” for this order. Available: {$left}.";
+update_option( 'cwcc_test_left_payment', 1 );
+foreach ( array( 'classic', 'blocks' ) as $path ) {
+	$place = static fn( Shopper $shopper, string $payment = 'cod', string $rate = '' ): array => 'classic' === $path
+		? $shopper->classic_checkout( array( 'payment_method' => $payment ) + ( $rate ? array( 'shipping_method' => array( $rate ) ) : array() ) )
+		: $shopper->checkout( array( 'payment_method' => $payment ) );
+	$leave = static function ( WC_Product $item, int $quantity = 1 ) use ( $place, $latest ): array {
+		$shopper = new Shopper();
+		$shopper->add( $item, $quantity );
+		$place( $shopper, 'elsewhere' );
+		return array( $shopper, $latest() );
+	};
+	foreach ( array( 'cart' => array( 1, 5, $made ), 'shipping' => array( 1, 0, $short( 'Simple item', 0 ) ) ) as $what => list( $ready, $to_make, $message ) ) {
+		$item                    = bucket_product( $ready, $to_make );
+		list( $shopper, $older ) = $leave( $item );
+		check( "$path, another $what: the first order waits with its unit", array( 'pending', 'In Stock', array( 1 ) ), array( $older->get_status(), line_meta( $older )[0]['Availability'], $holds( $item, $older ) ) );
+		'cart' === $what ? $shopper->add( simple_product( array( 'name' => 'Patch Cable' ) ) ) : $shopper->store_api( 'POST', 'cart/select-shipping-rate', array( 'package_id' => 0, 'rate_id' => $rates[1] ) );
+		$newer = Shopper::order_from( $place( $shopper, 'cod', 'cart' === $what ? '' : $rates[1] ) );
+		check( "$path, another $what: a new order with the unit", array( true, 'In Stock', array( 0, $to_make ), array( 0 ) ), $newer ? array( $newer->get_id() !== $older->get_id(), line_meta( $newer )[0]['Availability'], buckets( $item ), $holds( $item, $older ) ) : null );
+		$said = html_entity_decode( visible_text( ( new Shopper() )->pay( $older->get_checkout_payment_url() )['body'] ) );
+		check( "$path, another $what: the first one cannot be paid as it was", array( true, 'pending', array( 0, $to_make ) ), array( str_contains( $said, $message ) || str_contains( $said, 'out of stock' ), reload_order( $older )->get_status(), buckets( $item ) ) );
+	}
+
+	// Only their own unit: somebody else holds the other one.
+	$item                  = bucket_product( 2, 5 );
+	list( , $others )      = $leave( $item );
+	list( $shopper, $own ) = $leave( $item );
+	$shopper->add( simple_product( array( 'name' => 'Patch Cable' ) ) );
+	$newer = Shopper::order_from( $place( $shopper, 'elsewhere' ) ) ?? $latest();
+	check( "$path: the hold of another shopper stays", array( array( 1, 0, 1 ), 'In Stock' ), array( $holds( $item, $others, $own, $newer ), line_meta( $newer )[0]['Availability'] ) );
+	( new Shopper() )->pay( $others->get_checkout_payment_url() );
+	check( "$path: and it is paid as promised", array( 'processing', 'In Stock' ), array( reload_order( $others )->get_status(), line_meta( reload_order( $others ) )[0]['Availability'] ) );
+
+	// Without items that the plugin manages, WooCommerce decides.
+	$item                    = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 1 ) );
+	list( $shopper, $older ) = $leave( $item );
+	$shopper->add( simple_product( array( 'name' => 'Patch Cable' ) ) );
+	check( "$path, ordinary items: as in WooCommerce", array( null, array( 1 ) ), array( Shopper::order_from( $place( $shopper ) ), $holds( $item, $older ) ) );
+}
+delete_option( 'cwcc_test_left_payment' );

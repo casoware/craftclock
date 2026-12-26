@@ -164,6 +164,15 @@ final class Plugin {
 			return null === $request; // Nobody was told anything yet.
 		}
 		// Another attempt with an unpaid order. A request with an order ID in its address pays an order as it is.
+		return self::is_checkout_request( $request );
+	}
+
+	/**
+	 * Whether a request of the Checkout block places the cart as an order.
+	 *
+	 * @param \WP_REST_Request|null $request Request.
+	 */
+	public static function is_checkout_request( $request ): bool {
 		return $request instanceof \WP_REST_Request && 'POST' === $request->get_method() && ! isset( $request->get_url_params()['id'] );
 	}
 

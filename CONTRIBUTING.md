@@ -83,6 +83,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - The text on a line is a promise too. A line without counts, from before its item had them, promised all its units as its text says.
 - Only a checkout that is placing an order writes a new promise. WooCommerce also updates the unpaid order of a visitor when a page with the Checkout block is only opened, see `Plugin::is_checkout_attempt()`.
 - A hold says who may have units, not that they still exist. Every payment of an existing order by a shopper goes through `Order_Stock::confirm_payment()`, which checks the counts again. A payment that was already received is never refused.
+- The page counts the units of the shopper's own unpaid order as theirs. When they place another order instead, `Order_Stock::release_older_order()` ends the hold of the first, so that the checkout agrees with the page.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
 - No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it. This includes every REST write of a signed-in user without a WooCommerce API key, for example from a phone app.
