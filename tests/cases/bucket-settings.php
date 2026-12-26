@@ -14,6 +14,7 @@ check( 'sanitized', array( '', "One\nTwo", '', 'Soon', 'made_to_order' ), array(
 check( 'other choice', 'ready', Settings::sanitize_settings( array( 'restock_made_to_order_to' => 'ready' ) )['restock_made_to_order_to'] );
 
 wp_set_current_user( 1 );
+$_GET['tab'] = 'availability';
 $screen = capture( array( Settings::class, 'render_settings_page' ) );
 foreach ( array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text', 'mixed_text', 'restock_made_to_order_to' ) as $key ) {
 	check( "field $key", true, str_contains( $screen, "name=\"cwcc_settings[$key]\"" ) );
