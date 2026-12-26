@@ -198,6 +198,26 @@ create_order( array( array( $item, 3 ) ) );
 remove_filter( 'woocommerce_can_reduce_order_stock', '__return_false', 50 );
 check( 'reduction switched off by a filter', array( 2, 5 ), buckets( $item ) );
 
+// Another plugin returns the stock of an order while WooCommerce is at its ordinary line.
+$plain = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
+foreach ( array( 'woocommerce_reduce_order_item_stock' => 'taken', 'woocommerce_restock_refunded_item' => 'refunded' ) as $hook => $name ) {
+	$item   = bucket_product( 1, 3 );
+	$order  = create_order( array( array( $item, 3 ), array( $plain, 2 ) ), 'taken' === $name ? 'pending' : 'processing' );
+	$return = static function ( $subject ) use ( $order, $plain, $hook, &$return ): void {
+		if ( ( is_object( $subject ) ? $subject->get_product_id() : $subject ) === $plain->get_id() ) {
+			remove_action( $hook, $return );
+			wc_increase_stock_levels( $order->get_id() );
+		}
+	};
+	add_action( $hook, $return );
+	if ( 'taken' === $name ) {
+		$order->update_status( 'processing' );
+	} else {
+		wc_create_refund( array( 'order_id' => $order->get_id(), 'amount' => 0, 'restock_items' => true, 'line_items' => array_map( static fn(): array => array( 'qty' => 1, 'refund_total' => 0 ), $order->get_items() ) ) );
+	}
+	check( "returned while the other line is $name", array( array( 1, 3 ), 5 ), array( buckets( $item ), reload_product( $plain )->get_stock_quantity() ) );
+}
+
 // Other plugins listen to WooCommerce's stock actions. They get the same from these lines as from ordinary ones: a
 // product that has the new count, and notes that belong to stock.
 $told = array();

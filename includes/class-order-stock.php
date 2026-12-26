@@ -44,8 +44,8 @@ final class Order_Stock {
 	/** Orders for which the scheduled action was planned since their last change of status in this request, by ID. */
 	private static array $planned = array();
 
-	/** Order that WooCommerce is doing its part of, see run_woocommerce(). */
-	private static int $running_order_id = 0;
+	/** The one call that run_woocommerce() is making: name of WooCommerce's function, and the order. */
+	private static array $own_call = array();
 
 	/** Order the Checkout block is placing from a cart in this request. */
 	private static int $cart_order_id = 0;
@@ -381,7 +381,7 @@ final class Order_Stock {
 	 * @return bool
 	 */
 	public static function take_order( $can, $order ) {
-		if ( ! $can || ! $order instanceof \WC_Order || self::$running_order_id === $order->get_id() ) {
+		if ( self::is_own_call( 'wc_reduce_stock_levels', $order ) || ! $can || ! $order instanceof \WC_Order ) {
 			return $can;
 		}
 
@@ -469,7 +469,7 @@ final class Order_Stock {
 			$order,
 			$items,
 			static fn( $item ): bool => ( $line = self::get_line( $order, $item ) ) && $is_own( $line ),
-			static fn() => wc_reduce_stock_levels( $order )
+			'wc_reduce_stock_levels'
 		);
 		return $replaced ? self::take_order( true, $order ) : null === $replaced;
 	}
@@ -480,11 +480,12 @@ final class Order_Stock {
 	 *
 	 * @param \WC_Order_Item[] $items  Lines for WooCommerce.
 	 * @param callable         $is_own Whether a line is one of ours.
-	 * @param callable         $run    Calls WooCommerce's function.
+	 * @param string           $name   WooCommerce's function.
+	 * @param mixed            ...$more What it gets after the order.
 	 * @return \WC_Order_Item[]|null Lines that became ours meanwhile. Nothing was done then. Null when WooCommerce can go on
 	 *                               without this.
 	 */
-	private static function run_woocommerce( \WC_Order $order, array $items, callable $is_own, callable $run ): ?array {
+	private static function run_woocommerce( \WC_Order $order, array $items, callable $is_own, string $name, ...$more ): ?array {
 		$items = array_filter( $items, static fn( $item ): bool => ( $product = $item->get_product() ) && $product->managing_stock() );
 		if ( ! $items || ! Stock::is_used() ) {
 			return null;
@@ -492,19 +493,19 @@ final class Order_Stock {
 		try {
 			$replaced = Stock::locked(
 				array( $order->get_id() ),
-				static function () use ( $order, $items, $is_own, $run ): array|\Throwable {
+				static function () use ( $order, $items, $is_own, $name, $more ): array|\Throwable {
 					$replaced = array_filter( $items, static fn( $item ): bool => self::refresh( $item ) && $is_own( $item ) );
 					if ( $replaced ) {
 						return $replaced;
 					}
-					self::$running_order_id = $order->get_id();
+					self::$own_call = array( $name, $order );
 					try {
-						$run();
+						$name( $order, ...$more );
 						return array();
 					} catch ( Busy $error ) {
 						return $error; // Not about this lock.
 					} finally {
-						self::$running_order_id = 0;
+						self::$own_call = array(); // It can have returned without asking.
 					}
 				}
 			);
@@ -512,6 +513,17 @@ final class Order_Stock {
 			return null;
 		}
 		return $replaced instanceof Busy ? throw $replaced : $replaced;
+	}
+
+	/**
+	 * Whether WooCommerce asks for run_woocommerce(). Only once: other plugins can change the same order while it runs.
+	 */
+	private static function is_own_call( string $name, $order ): bool {
+		if ( array( $name, $order ) !== self::$own_call ) {
+			return false;
+		}
+		self::$own_call = array();
+		return true;
 	}
 
 	/**
@@ -596,7 +608,7 @@ final class Order_Stock {
 	 * @return bool
 	 */
 	public static function return_order( $can, $order ) {
-		if ( ! $can || ! $order instanceof \WC_Order || self::$running_order_id === $order->get_id() ) {
+		if ( self::is_own_call( 'wc_increase_stock_levels', $order ) || ! $can || ! $order instanceof \WC_Order ) {
 			return $can;
 		}
 
@@ -638,7 +650,7 @@ final class Order_Stock {
 		if ( ! $can ) {
 			return false;
 		}
-		$replaced = self::run_woocommerce( $order, array_diff_key( $order->get_items(), $items ), array( __CLASS__, 'handles' ), static fn() => wc_increase_stock_levels( $order ) );
+		$replaced = self::run_woocommerce( $order, array_diff_key( $order->get_items(), $items ), array( __CLASS__, 'handles' ), 'wc_increase_stock_levels' );
 		return $replaced ? self::return_order( true, $order ) : null === $replaced;
 	}
 
@@ -652,7 +664,7 @@ final class Order_Stock {
 	 * @return bool
 	 */
 	public static function restock_refund( $can, $order, $lines ) {
-		if ( ! $can || self::$running_order_id === $order->get_id() ) {
+		if ( self::is_own_call( 'wc_restock_refunded_items', $order ) || ! $can ) {
 			return $can;
 		}
 
@@ -662,14 +674,13 @@ final class Order_Stock {
 		if ( $own ) {
 			self::restock_lines( $order, $own, array_map( static fn( array $line ): int => (int) ( $line['qty'] ?? 0 ), array_intersect_key( $lines, $own ) ) );
 		}
-		$run      = static fn() => wc_restock_refunded_items( $order, $rest );
-		$replaced = self::run_woocommerce( $order, array_diff_key( $items, $own ), array( __CLASS__, 'handles' ), $run );
+		$replaced = self::run_woocommerce( $order, array_diff_key( $items, $own ), array( __CLASS__, 'handles' ), 'wc_restock_refunded_items', $rest );
 		if ( $replaced ) {
 			self::restock_refund( true, $order, $rest );
 		} elseif ( null === $replaced && ! $own ) {
 			return $can;
 		} elseif ( null === $replaced ) {
-			$run();
+			wc_restock_refunded_items( $order, $rest );
 		}
 		return false;
 	}
