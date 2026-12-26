@@ -161,6 +161,7 @@ $change = static function ( WC_Product $item, string $mode, int $stock ): void {
 	$item->set_stock_quantity( $stock );
 	$item->save();
 };
+$plain  = static fn(): WC_Product => simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
 $made   = 'Availability has changed. Simple item: Made to Order (2-3 Weeks).';
 $short  = static fn( int $left ): string => "There are not enough units of “Simple item” for this order. Available: $left.";
 foreach ( array( 'page', 'blocks' ) as $path ) {
@@ -182,6 +183,9 @@ foreach ( array( 'page', 'blocks' ) as $path ) {
 		'one count, too few'           => array( bucket_product( 0, 1 ), 1, static fn( $item ) => $change( $item, 'ready', 0 ), $short( 0 ), 'Made to Order', null ),
 		'one count, enough'            => array( bucket_product( 0, 1 ), 1, static fn( $item ) => $change( $item, 'ready', 5 ), '', 'Made to Order', array( 4, 1 ) ),
 		'always made now'              => array( bucket_product( 1, 1 ), 1, static fn( $item ) => $change( $item, 'made_to_order', 5 ), $made, 'Made to Order', array( 4, 1 ) ),
+		'without a mode, now made'     => array( $plain(), 1, static fn( $item ) => $change( $item, 'made_to_order', 5 ), $made, 'Made to Order', array( 4, 0 ) ),
+		'without a mode, no units now' => array( $plain(), 1, static fn( $item ) => set_buckets( $item, 0, 5 ), $made, 'Made to Order', array( 0, 4 ) ),
+		'without a mode, too few now'  => array( $plain(), 2, static fn( $item ) => set_buckets( $item, 1, 4 ), $made, 'Made to Order', array( 1, 2 ) ),
 	) as $name => list( $item, $quantity, $edit, $message, $text, $left ) ) {
 		list( $shopper, $order ) = $placed( $item, $quantity );
 		$edit( $item );
@@ -204,6 +208,37 @@ foreach ( array( 'page', 'blocks' ) as $path ) {
 	}
 	check( "$path: the last unit goes to one of two orders", array( 'pending', 'processing', array( 0, 0 ) ), array( reload_order( $orders[0][1] )->get_status(), reload_order( $orders[1][1] )->get_status(), buckets( $item ) ) );
 }
+
+// The text on a line is a promise, also without the split: orders from before the item had a mode, or before the plugin
+// had modes. Next to an item that has to be made, too. And a payment that is received already takes what was promised first.
+$told = static function ( array $texts, WC_Product ...$items ): WC_Order {
+	$order = create_order( array_map( static fn( $item ): array => array( $item, 2 ), $items ), 'pending' );
+	foreach ( array_values( $order->get_items() ) as $key => $line ) {
+		$line->update_meta_data( 'Availability', $texts[ $key ] );
+		'In Stock' === $texts[ $key ] || $line->update_meta_data( 'Production Lead Time', '2-3 Weeks' );
+		$line->save();
+	}
+	wc_reserve_stock_for_order( $order );
+	return reload_order( $order );
+};
+foreach ( array(
+	'in stock'      => array( 'In Stock', array( 3, 4 ), array( 2, 0 ), '' ),
+	'in stock, one' => array( 'In Stock', array( 1, 4 ), array( 1, 1 ), '1 unit was promised as ready to ship but has to be made to order.' ),
+	'made to order' => array( 'Made to Order', array( 3, 4 ), array( 0, 2 ), '' ),
+	'made, one'     => array( 'Made to Order', array( 3, 1 ), array( 1, 1 ), '1 unit was promised as made to order but comes from stock.' ),
+) as $name => list( $text, $counts, $taken, $note ) ) {
+	$item  = bucket_product( ...$counts );
+	$also  = bucket_product( 0, 5 );
+	$order = $told( array( $text, 'Made to Order' ), $item, $also );
+	check( "text only, $name: held as promised", array( $counts[0] - $taken[0], $counts[1] - $taken[1] ), array_values( Stock::get_free_quantities( reload_product( $item ) ) ) );
+	$order->payment_complete();
+	check( "text only, $name: taken", array( $text, array( $counts[0] - $taken[0], $counts[1] - $taken[1] ) ), array( line_meta( reload_order( $order ) )[0]['Availability'], buckets( $item ) ) );
+	check( "text only, $name: note", '' !== $note, str_contains( $notes( $order ), '' === $note ? 'promised as' : $note ) );
+}
+$item  = bucket_product( 3, 4 );
+$order = $told( array( 'In Stock', 'Made to Order' ), $item, bucket_product( 0, 5 ) );
+$pay( $order );
+check( 'text only, on the pay page: the promise stands', array( true, 'In Stock', array( 1, 4 ) ), array( $order->is_paid(), line_meta( reload_order( $order ) )[0]['Availability'], buckets( $item ) ) );
 
 // The counts are corrected between the hold and the confirmation of a new order.
 foreach ( array( array( 1, 0 ), array( 0, 2 ) ) as list( $ready, $to_make ) ) {

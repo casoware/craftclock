@@ -532,6 +532,15 @@ final class Plugin {
 	}
 
 	/**
+	 * Whether the text of an order line says that its units are made to order. For text without a split.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	public static function is_line_made_to_order( $item ): bool {
+		return '' !== self::get_line_lead_time( $item ) || Settings::get( 'made_to_order_label' ) === $item->get_meta( self::ITEM_META_AVAILABILITY );
+	}
+
+	/**
 	 * Flag an order from the promises of its lines, and keep the label it was placed with.
 	 *
 	 * @param \WC_Order $order Order.
@@ -543,11 +552,11 @@ final class Plugin {
 		$tagged   = false;
 		foreach ( $order->get_items() as $item ) {
 			$promise = Order_Stock::get_promise( $item );
-			$product = null === $promise ? $item->get_product() : null;
+			$product = null === $promise && ! self::has_line_text( $item ) ? $item->get_product() : null;
 
 			$promised = $promised || ( $promise && $promise['made_to_order'] > 0 );
-			// The tag may be gone since the order was placed, but not the lead time on its line.
-			$tagged = $tagged || ( $product && Stock::has_tag( $product ) ) || ( null === $promise && '' !== self::get_line_lead_time( $item ) );
+			// The item can have got or lost the tag since the order was placed. The text on its line stays.
+			$tagged = $tagged || ( $product && Stock::has_tag( $product ) ) || ( null === $promise && self::is_line_made_to_order( $item ) );
 		}
 
 		if ( $promised && ( $new || '' === $order->get_meta( self::ORDER_LABEL_META ) ) ) {

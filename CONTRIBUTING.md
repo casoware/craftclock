@@ -80,6 +80,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - Everything about the availability of an item depends on `Stock::is_supported()`. With an older WooCommerce only the product tag counts.
 - A made-to-order unit is never shown as ready to ship.
 - An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
+- The text on a line is a promise too. A line without counts, from before its item had them, promised all its units as its text says.
 - A hold says who may have units, not that they still exist. Every payment of an existing order by a shopper goes through `Order_Stock::confirm_payment()`, which checks the counts again. A payment that was already received is never refused.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.

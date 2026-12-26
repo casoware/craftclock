@@ -890,7 +890,7 @@ final class Order_Stock {
 		}
 
 		if ( $change > 0 ) {
-			$promise = self::get_stored_promise( $item ) ?? $taken;
+			$promise = self::get_stored_promise( $item ) ?? self::get_line( $order, $item )['split'] ?? $taken;
 			$open    = self::pair( max( 0, $promise['ready'] - $taken['ready'] ), max( 0, $promise['made_to_order'] - $taken['made_to_order'] ) );
 			$done    = self::take( $order, $item, $product, $change, $open, self::has_made_to_order_units( $order ) ? 'made_to_order' : 'ready', $values );
 			self::fit_promise( $order, $item, $shown, max( 0, $done['taken']['ready'] - $open['ready'] ) );
@@ -1564,9 +1564,14 @@ final class Order_Stock {
 		$after = self::pair( $before['ready'] - $taken['ready'], $before['made_to_order'] - $taken['made_to_order'] );
 		$note  = self::describe_change( $product, $before, $after );
 		$moved = min( $made, max( 0, $plan['ready'] - $ready ) );
+		$found = min( $ready, max( 0, $plan['made_to_order'] - $made ) );
 		if ( $moved ) {
 			/* translators: %d: number of units. */
 			$note .= ' ' . sprintf( _n( '%d unit was promised as ready to ship but has to be made to order.', '%d units were promised as ready to ship but have to be made to order.', $moved, 'casoware-craftclock' ), $moved );
+		}
+		if ( $found ) {
+			/* translators: %d: number of units. */
+			$note .= ' ' . sprintf( _n( '%d unit was promised as made to order but comes from stock.', '%d units were promised as made to order but come from stock.', $found, 'casoware-craftclock' ), $found );
 		}
 		if ( $missing ) {
 			/* translators: %d: number of units. */
@@ -1755,7 +1760,7 @@ final class Order_Stock {
 				if ( $item->get_meta( '_reduced_stock' ) || self::get_due( $item ) ) {
 					continue; // Taken, or counted below. The hold is about to be released.
 				}
-				$promise = self::get_promise( $item );
+				$promise = self::get_line( $order, $item )['split'] ?? null;
 				foreach ( $promise ?? array( 'unknown' => self::get_quantity( $order, $item ) ) as $count => $quantity ) {
 					$quantity        = min( $quantity, $rest );
 					$held[ $count ] += $quantity;
@@ -1798,12 +1803,18 @@ final class Order_Stock {
 		if ( ! $product ) {
 			return array();
 		}
-		$promise = self::get_promise( $item );
+		$quantity = self::get_quantity( $order, $item );
+		$has_mode = '' !== Stock::get_mode( $product );
+		$promise  = self::get_promise( $item );
+		if ( $has_mode && null === self::get_stored_promise( $item ) && ! self::is_replaced( $item ) && Plugin::has_line_text( $item ) ) {
+			// Placed before the item had a mode, so the shopper was told the same about all units.
+			$promise = Plugin::is_line_made_to_order( $item ) ? self::pair( 0, $quantity ) : self::pair( $quantity, 0 );
+		}
 		return array(
 			'item'     => $item,
 			'product'  => $product,
-			'quantity' => self::get_quantity( $order, $item ),
-			'has_mode' => '' !== Stock::get_mode( $product ),
+			'quantity' => $quantity,
+			'has_mode' => $has_mode,
 			'is_taken' => (bool) $item->get_meta( '_reduced_stock' ),
 		) + ( null === $promise ? array() : array( 'split' => $promise ) );
 	}
@@ -1835,8 +1846,9 @@ final class Order_Stock {
 	private static function has_made_to_order_units( \WC_Order $order ): bool {
 		$lines = array();
 		foreach ( self::get_lines( $order ) as $line ) {
-			// Lines from before the item used buckets have no promise, only what they took.
-			$lines[] = $line + ( Stock::is_bucket( $line['product'] ) ? array( 'split' => self::get_taken( $line['item'] ) ) : array() );
+			// For lines from before the item used buckets, what they took counts more than their text.
+			$has_promise = null !== self::get_promise( $line['item'] ) || ! Stock::is_bucket( $line['product'] ) || ( isset( $line['split'] ) && ! $line['is_taken'] );
+			$lines[]     = $has_promise ? $line : array( 'split' => self::get_taken( $line['item'] ) ) + $line;
 		}
 		return array_sum( array_column( Stock::allocate( $lines ), 'made_to_order' ) ) > 0;
 	}
