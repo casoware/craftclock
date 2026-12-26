@@ -53,6 +53,11 @@ if ( isset( $_SERVER['HTTP_X_TEST_PAUSE'] ) ) {
 	add_action( 'woocommerce_product_set_stock', static fn() => $pause( 'stock' === $_SERVER['HTTP_X_TEST_PAUSE'] ) );
 }
 
+// Every payment fails: the order stays unpaid, and the shopper keeps the cart.
+if ( get_option( 'cwcc_test_no_payment' ) ) {
+	add_filter( 'woocommerce_cod_process_payment_order_status', static fn() => throw new Exception( 'No payment.' ) );
+}
+
 // Requests give up at once instead of waiting 10 seconds for an item that somebody else is changing.
 if ( get_option( 'cwcc_test_no_waiting' ) ) {
 	add_filter( 'query', static fn( $query ) => preg_replace( '/^(SELECT GET_LOCK\(.*), 10 \)$/', '$1, 0 )', $query ) );

@@ -240,6 +240,54 @@ $order = $told( array( 'In Stock', 'Made to Order' ), $item, bucket_product( 0, 
 $pay( $order );
 check( 'text only, on the pay page: the promise stands', array( true, 'In Stock', array( 1, 4 ) ), array( $order->is_paid(), line_meta( reload_order( $order ) )[0]['Availability'], buckets( $item ) ) );
 
+// The browser that placed an order with the Checkout block still has it in its session. WooCommerce updates such an order
+// from the cart with every page that has the block on it, the pay page included. Looking at a page changes no promise.
+$latest = static fn(): WC_Order => reload_order( (int) wc_get_orders( array( 'limit' => 1, 'orderby' => 'ID', 'return' => 'ids' ) )[0] );
+$unpaid_online = static function ( WC_Product $item ) use ( $latest ): array {
+	update_option( 'cwcc_test_no_payment', 1 );
+	$shopper = new Shopper();
+	$shopper->add( $item );
+	$shopper->checkout();
+	delete_option( 'cwcc_test_no_payment' );
+	return array( $shopper, $latest() );
+};
+$add_tag = static function ( WC_Product $item ): void {
+	$item = reload_product( $item );
+	$item->set_tag_ids( array( get_term_by( 'slug', 'made-to-order', 'product_tag' )->term_id ) );
+	$item->save();
+};
+foreach ( array(
+	'tag added'   => array( $plain(), $add_tag, 'In Stock', '' ),
+	'units gone'  => array( bucket_product( 1, 5 ), static fn( $item ) => set_buckets( $item, 0, 5 ), 'Made to Order', $made ),
+) as $name => list( $item, $edit, $text, $message ) ) {
+	list( $shopper, $order ) = $unpaid_online( $item );
+	$promise = array_intersect_key( line_meta( $order )[0], array_flip( array( 'Availability', 'Production Lead Time', ...$keys ) ) );
+	$edit( $item );
+	$shopper->get( $order->get_checkout_payment_url() );
+	$shopper->get( '/checkout/' );
+	check( "looked at, $name: the promise is the same", $promise, array_intersect_key( line_meta( reload_order( $order ) )[0], array_flip( array( 'Availability', 'Production Lead Time', ...$keys ) ) ) );
+	$said = visible_text( $shopper->pay( $order->get_checkout_payment_url() )['body'] );
+	if ( '' !== $message ) {
+		check( "looked at, $name: stopped", array( true, 'pending' ), array( str_contains( $said, $message ), reload_order( $order )->get_status() ) );
+		$shopper->pay( $order->get_checkout_payment_url() );
+	}
+	check( "looked at, $name: paid", array( 'processing', $text ), array( reload_order( $order )->get_status(), line_meta( reload_order( $order ) )[0]['Availability'] ) );
+}
+
+// Back to the checkout after a failed payment: a new attempt, so a new promise, compared with what the page showed.
+$item                    = bucket_product( 1, 5 );
+list( $shopper, $order ) = $unpaid_online( $item );
+set_buckets( $item, 0, 5 );
+$response = $shopper->checkout();
+check( 'another attempt: stopped', array( 409, true ), array( $response['status'], str_contains( $response['json']['message'], 'Simple item: Made to Order' ) ) );
+check( 'another attempt: the same order with a new promise', array( $order->get_id(), 'Made to Order', array( 0, 4 ) ), array( Shopper::order_from( $shopper->checkout() )?->get_id(), line_meta( reload_order( $order ) )[0]['Availability'], buckets( $item ) ) );
+$item                    = bucket_product( 1, 5 );
+list( $shopper, $order ) = $unpaid_online( $item );
+wc_release_stock_for_order( $order );
+$shopper->add( $item );
+$response = $shopper->checkout();
+check( 'another attempt with another cart', array( 'Made to Order', array( 1, 3 ) ), array( line_meta( Shopper::order_from( $response ) )[0]['Availability'], buckets( $item ) ) );
+
 // The counts are corrected between the hold and the confirmation of a new order.
 foreach ( array( array( 1, 0 ), array( 0, 2 ) ) as list( $ready, $to_make ) ) {
 	$item  = bucket_product( $ready, $to_make );

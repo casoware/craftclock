@@ -81,6 +81,7 @@ final class Order_Stock {
 		// Right after WooCommerce holds the stock, before payment.
 		add_action( 'woocommerce_checkout_order_created', array( __CLASS__, 'confirm_classic_checkout' ), 11 );
 		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'forget_promise' ), 30 );
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'forget_promise' ), 6, 2 );
 		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'read_block_checkout' ), 10, 2 );
 		add_action( 'woocommerce_store_api_checkout_order_processed', array( __CLASS__, 'confirm_store_api_checkout' ), 1 );
 		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'confirm_pay_page' ) );
@@ -178,9 +179,13 @@ final class Order_Stock {
 	/**
 	 * Between hold and new promise, other orders must not read the promise of an earlier attempt.
 	 *
-	 * @param \WC_Order $order Order made from the cart.
+	 * @param \WC_Order             $order   Order made from the cart.
+	 * @param \WP_REST_Request|null $request Checkout request.
 	 */
-	public static function forget_promise( $order ): void {
+	public static function forget_promise( $order, $request = null ): void {
+		if ( ! Plugin::is_checkout_attempt( $order, $request ) ) {
+			return;
+		}
 		self::$cart_order_id = $order->get_id();
 
 		foreach ( $order->get_items() as $item ) {

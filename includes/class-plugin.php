@@ -29,7 +29,8 @@ final class Plugin {
 		add_filter( 'woocommerce_get_item_data', array( __CLASS__, 'add_cart_item_data' ), 20, 2 );
 		add_action( 'woocommerce_checkout_create_order_line_item', array( __CLASS__, 'snapshot_order_line_item' ), 20, 4 );
 		add_action( 'woocommerce_checkout_create_order', array( __CLASS__, 'snapshot_classic_order' ), 20, 2 );
-		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'snapshot_store_api_order' ), 20, 1 );
+		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'snapshot_store_api_order' ), 20 );
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'snapshot_store_api_order' ), 5, 2 );
 
 		// Classic Cart/Checkout notice fallbacks. Blocks use Store API extension data and SlotFill.
 		add_action( 'woocommerce_before_cart_totals', array( __CLASS__, 'render_classic_cart_notice' ), 20 );
@@ -152,12 +153,28 @@ final class Plugin {
 	}
 
 	/**
+	 * Whether the Checkout block is placing an order now. WooCommerce also updates the last unpaid order of a visitor from
+	 * the cart, with the same action, when a page that has the block on it is only looked at. That includes the pay page.
+	 *
+	 * @param \WC_Order             $order   Order that the action is about.
+	 * @param \WP_REST_Request|null $request Request of the action, when it has one.
+	 */
+	public static function is_checkout_attempt( \WC_Order $order, $request ): bool {
+		if ( $order->has_status( 'checkout-draft' ) ) {
+			return null === $request; // Nobody was told anything yet.
+		}
+		// Another attempt with an unpaid order. A request with an order ID in its address pays an order as it is.
+		return $request instanceof \WP_REST_Request && 'POST' === $request->get_method() && ! isset( $request->get_url_params()['id'] );
+	}
+
+	/**
 	 * Snapshot Block Checkout data against the real Store API order.
 	 *
-	 * @param \WC_Order $order Order object.
+	 * @param \WC_Order             $order   Order object.
+	 * @param \WP_REST_Request|null $request Checkout request.
 	 */
-	public static function snapshot_store_api_order( $order ): void {
-		if ( ! $order instanceof \WC_Order ) {
+	public static function snapshot_store_api_order( $order, $request = null ): void {
+		if ( ! $order instanceof \WC_Order || ! self::is_checkout_attempt( $order, $request ) ) {
 			return;
 		}
 
