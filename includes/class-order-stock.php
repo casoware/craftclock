@@ -398,13 +398,13 @@ final class Order_Stock {
 		}
 
 		$changes = array();
+		$reread  = static fn( array $line ): array => self::refresh( $line['item'] ) ? self::get_line( $order, $line['item'] ) : array();
 		try {
 			Stock::locked(
 				self::get_lock_ids( $order ),
-				static function () use ( $order, $lines, $is_own, &$changes ): void {
+				static function () use ( $order, &$lines, $reread, $is_own, &$changes ): void {
 					// Another request may have confirmed the same payment, or edited the order.
-					$lines = array_filter( $lines, static fn( array $line ): bool => self::refresh( $line['item'] ) );
-					$lines = array_filter( array_map( static fn( array $line ): array => self::get_line( $order, $line['item'] ), $lines ) );
+					$lines = array_filter( array_map( $reread, $lines ) );
 					$plan  = Stock::allocate( $lines, $order->get_id() );
 					self::promise_missing( $lines, $plan );
 					foreach ( $lines as $key => $line ) {
@@ -437,7 +437,8 @@ final class Order_Stock {
 			);
 		} catch ( Busy ) {
 			// The one who kept the items can have been a second request for the same order.
-			$missing = array_filter( $lines, static fn( array $line ): bool => self::refresh( $line['item'] ) && $is_own( $line ) && $line['product']->managing_stock() && ( ! $line['item']->get_meta( '_reduced_stock' ) || self::get_due( $line['item'] ) ) );
+			$lines   = array_filter( array_map( $reread, $lines ) );
+			$missing = array_filter( $lines, static fn( array $line ): bool => $is_own( $line ) && $line['product']->managing_stock() && ( ! $line['item']->get_meta( '_reduced_stock' ) || self::get_due( $line['item'] ) ) );
 			foreach ( $missing as $line ) {
 				if ( (int) $line['item']->get_meta( '_restock_refunded_items' ) >= $line['quantity'] && empty( self::get_due( $line['item'] )['quantity'] ) ) {
 					update_metadata( 'order_item', $line['item']->get_id(), '_restock_refunded_items', 0 ); // Active again, see above.

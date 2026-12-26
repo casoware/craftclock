@@ -149,6 +149,20 @@ $order = create_order( array( array( $item, 1 ) ) );
 $rest( $order, $item, 2 );
 check( 'always made: raised', array( 'Made to Order', '2', 3, true ), array( line_meta( reload_order( $order ) )[0]['Availability'], line_meta( reload_order( $order ) )[0]['_cwcc_made_to_order_quantity'], reload_product( $item )->get_stock_quantity(), str_contains( visible_text( wc_display_item_meta( $line( $order ), array( 'echo' => false ) ) ), 'Made to Order' ) ) );
 
+// A payment has read the order before another request put an item with one count on the line.
+foreach ( array( 'follow', 'made_to_order' ) as $mode ) {
+	list( $ready, $made ) = $make( false );
+	$other                = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
+	Stock::set_availability( $other, $mode, null );
+	$other->save();
+	$order = create_order( array( array( $made, 2 ) ), 'pending' );
+	$early = reload_order( $order );
+	$early->get_items();
+	$rest( $order, $other, 2 );
+	wc_reduce_stock_levels( $early );
+	check( "$mode, read before the change: the new item is taken", array( 2, array( 3, 0 ), array( 0, 3 ) ), array( (int) $line( $order )->get_meta( '_reduced_stock' ), ...$stock( $other, $made ) ) );
+}
+
 // WooCommerce takes or returns the units of an ordinary item while another request puts one with two counts on the line.
 $requests = static fn( WC_Order $order, int $item_id ): array => array(
 	'cancelled' => array( 'PUT', "orders/{$order->get_id()}", array( 'status' => 'cancelled' ) ),
