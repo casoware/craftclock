@@ -224,6 +224,24 @@ check( 'ordinary item due: held', 1, (int) wc_get_held_stock_quantity( reload_pr
 $finish( $order );
 check( 'ordinary item due: taken', array( 0, 0, array( 1, 2 ) ), array( buckets( $last )[0], (int) wc_get_held_stock_quantity( reload_product( $last ) ), buckets( $item ) ) );
 
+// Cancelled, and then another item is put on the line: other plugins never hear of a return without its counts.
+$order = create_order( array( array( $item, 3 ) ) );
+$while_kept(
+	$item,
+	static function () use ( $order, $put, $last ): void {
+		reload_order( $order )->update_status( 'cancelled' );
+		$put( $last );
+	}
+);
+$heard  = array();
+$listen = static function ( $line, $new, $old ) use ( &$heard ): void {
+	$heard[] = array( $new, $old );
+};
+add_action( 'woocommerce_restore_order_item_stock', $listen, 10, 3 );
+$finish( $order );
+remove_action( 'woocommerce_restore_order_item_stock', $listen );
+check( 'cancelled and replaced: returned', array( array( 1, 2 ), array() ), array( buckets( $item ), array_filter( $heard, static fn( array $counts ): bool => in_array( null, $counts, true ) ) ) );
+
 // A copy of the order has the same values on its line. They are not about the copy.
 $order = $paid( array( array( $item, 3 ) ), $item );
 $copy  = create_order( array( array( $item, 1 ) ), 'pending' );

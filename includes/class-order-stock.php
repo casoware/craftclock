@@ -568,6 +568,8 @@ final class Order_Stock {
 				self::add_note( $order, apply_filters( 'woocommerce_refund_restock_note', __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $change['note'], $change['before']['ready'], $change['after']['ready'], $order, $product ) );
 				/** This action is documented in WooCommerce: includes/wc-order-functions.php */
 				do_action( 'woocommerce_restock_refunded_item', $product->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $product );
+			} elseif ( ! isset( $change['before'] ) ) {
+				$notes[ __( 'Stock adjusted:', 'casoware-craftclock' ) ][] = $change['note']; // The units are of an item that the line does not have any more.
 			} else {
 				$notes[ __( 'Stock returned:', 'casoware-craftclock' ) ][] = $change['note'];
 				/** This action is documented in WooCommerce: includes/wc-stock-functions.php */
