@@ -184,10 +184,18 @@ An order added in the admin or through the REST API has no checkout. The same ru
 
 WooCommerce's **Hold stock (minutes)** setting covers both numbers: units in an unpaid order are set aside for it. If you empty that field, WooCommerce holds nothing, and two shoppers can both buy the last unit.
 
+You can still correct the numbers of an item while an unpaid order waits. When the customer pays that order, the numbers are checked again:
+
+- The promised units are there: the payment goes on.
+- There are enough units, but not as promised, for example none in stock and one that can be made: the payment stops once, names the items and shows their new availability. The next try goes through.
+- There are too few units: the payment stops, names the item, and the order stays unpaid. Its units are not set aside any more, so another order can have them.
+
+A payment that your store has already received cannot be stopped, see [Limits](#limits).
+
 ## Limits
 
 - Both numbers count whole units.
-- If a payment arrives after the hold has expired and the promised units in stock are gone, the order takes made-to-order units instead, and an order note says so. If those are used up too, stock goes below zero.
+- If your store receives a payment, or you change the status of an order yourself, when the promised units in stock are gone, the order takes made-to-order units instead, and an order note says so. If those are used up too, stock goes below zero, and the note says how many units are missing.
 - With WooCommerce's newer add-to-cart block, a simple product with one unit or none in stock has no quantity field on its product page. Shoppers can raise the quantity in the cart.
 
 ## Customers who are waiting

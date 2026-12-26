@@ -152,20 +152,23 @@ final class Order_Stock {
 
 	/**
 	 * @param \WC_Order $order New order, with its stock on hold.
-	 * @throws \Exception When the page showed fewer made-to-order units than the order needs, or another lead time.
+	 * @throws \Exception When the page showed fewer made-to-order units than the order needs, or another lead time, or when
+	 *                    there are not enough units.
 	 */
 	public static function confirm_classic_checkout( $order ): void {
 		// phpcs:disable WordPress.Security -- WooCommerce checked the nonce. Only numbers are read from the units, and the lead time is only compared.
-		$message = self::promise(
-			$order,
-			self::read_shown(
-				array(
-					Plugin::UNITS_FIELD     => $_POST[ 'cwcc_' . Plugin::UNITS_FIELD ] ?? null,
-					Plugin::LEAD_TIME_FIELD => wp_unslash( $_POST[ 'cwcc_' . Plugin::LEAD_TIME_FIELD ] ?? null ),
-				)
+		$shown = self::read_shown(
+			array(
+				Plugin::UNITS_FIELD     => $_POST[ 'cwcc_' . Plugin::UNITS_FIELD ] ?? null,
+				Plugin::LEAD_TIME_FIELD => wp_unslash( $_POST[ 'cwcc_' . Plugin::LEAD_TIME_FIELD ] ?? null ),
 			)
 		);
 		// phpcs:enable
+		try {
+			$message = self::promise( $order, $shown );
+		} catch ( \Exception $error ) {
+			$message = $error->getMessage();
+		}
 		if ( '' !== $message ) {
 			WC()->session?->set( 'refresh_totals', true ); // The checkout page loads its order review again.
 			throw new \Exception( esc_html( $message ) );
@@ -220,7 +223,8 @@ final class Order_Stock {
 
 	/**
 	 * @param \WC_Order $order Order with its stock on hold, or an existing order that is being paid.
-	 * @throws RouteException When the page showed fewer made-to-order units than the order needs, or another lead time.
+	 * @throws RouteException When the page showed fewer made-to-order units than the order needs, or another lead time, or
+	 *                        when there are not enough units.
 	 */
 	public static function confirm_store_api_checkout( $order ): void {
 		try {
@@ -1263,6 +1267,7 @@ final class Order_Stock {
 	 * @param array     $shown What the shopper saw on the page that placed the order, see read_shown().
 	 * @return string A message for the shopper when more has to be made than that, or takes another time. '' when the order
 	 *                can go on.
+	 * @throws \Exception When there are not enough units.
 	 */
 	private static function promise( \WC_Order $order, array $shown ): string {
 		$lines    = array_map( static fn( array $line ): array => array_diff_key( $line, array( 'split' => 0 ) ), self::get_lines( $order ) );
@@ -1271,6 +1276,7 @@ final class Order_Stock {
 			$splits = Stock::locked(
 				self::get_lock_ids( $order ),
 				static function () use ( $order, $lines ): array {
+					self::check_supply( $order, $lines ); // The store can have corrected the counts since the hold.
 					$splits = Stock::allocate( $lines, $order->get_id() );
 					foreach ( $lines as $key => $line ) {
 						if ( $line['has_mode'] ) {
@@ -1323,11 +1329,12 @@ final class Order_Stock {
 			self::get_lock_ids( $order ),
 			static function () use ( $order ): array {
 				$lines   = self::get_lines( $order );
-				$splits  = Stock::allocate( array_map( static fn( array $line ): array => array_diff_key( $line, array( 'split' => 0 ) ), $lines ), $order->get_id() );
+				$is_open = static fn( array $line ): bool => ! $line['is_taken'] && ( Stock::is_bucket( $line['product'] ) || self::has_to_be_made_now( $line ) );
+				$splits  = Stock::allocate( array_map( static fn( array $line ): array => $is_open( $line ) ? array_diff_key( $line, array( 'split' => 0 ) ) : $line, $lines ), $order->get_id() );
 				$changes = array();
 				foreach ( $lines as $key => $line ) {
 					$split = self::pair( $splits[ $key ]['ready'], $splits[ $key ]['made_to_order'] );
-					if ( ! $line['has_mode'] || ( $line['split'] ?? null ) === $split ) {
+					if ( ! $is_open( $line ) || ( $line['split'] ?? null ) === $split ) {
 						continue;
 					}
 					self::set_promise( $line['item'], $line['product'], $split, Plugin::get_lead_time() );
@@ -1401,50 +1408,51 @@ final class Order_Stock {
 	}
 
 	/**
-	 * An existing order is about to be paid. If its hold ran out or was released since it was placed, hold the units
-	 * again and check that the promise still stands.
+	 * An existing order is about to be paid. Check that there still are units for it, and that its promise stands. A hold
+	 * says who may have the units, not that they exist: the store can have corrected the counts. If the hold ran out or
+	 * was released since the order was placed, hold the units again.
 	 *
-	 * @return string A message for the shopper when it does not. '' when the payment can go on.
+	 * @return string A message for the shopper when the promise does not stand. '' when the payment can go on.
 	 * @throws \Exception When there are not enough units.
 	 */
 	private static function confirm_payment( \WC_Order $order ): string {
 		if ( $order->get_data_store()->get_stock_reduced( $order->get_id() ) ) {
-			return '';
+			return ''; // It has its units.
 		}
 
-		$buckets  = array();
-		$wanted   = array();
-		$promised = array();
-		foreach ( self::get_lines( $order ) as $line ) {
+		$lines  = array_filter( self::get_lines( $order ), static fn( array $line ): bool => ! $line['is_taken'] );
+		$wanted = array();
+		foreach ( $lines as $line ) {
 			// WooCommerce checks this only for orders whose payment failed before.
 			if ( Stock::is_uncounted( $line['product'] ) ) {
 				/* translators: %s: product name. */
 				throw new \Exception( esc_html( sprintf( __( '“%s” is out of stock, so this order cannot be paid for.', 'casoware-craftclock' ), $line['product']->get_name() ) ) );
 			}
-			$id              = $line['product']->get_id();
-			$promised[ $id ] = ( $promised[ $id ] ?? 0 ) + ( $line['split']['ready'] ?? 0 );
 			if ( Stock::is_bucket( $line['product'] ) ) {
-				$buckets[ $id ] = $line['product'];
-				$wanted[ $id ]  = ( $wanted[ $id ] ?? 0 ) + $line['quantity'];
+				$id            = $line['product']->get_id();
+				$wanted[ $id ] = ( $wanted[ $id ] ?? 0 ) + $line['quantity'];
 			}
 		}
 
-		$held = true;
 		foreach ( $wanted as $id => $quantity ) {
-			$held = $held && self::get_held_quantity( $order->get_id(), $id ) >= $quantity;
+			if ( self::get_held_quantity( $order->get_id(), $id ) < $quantity ) {
+				wc_reserve_stock_for_order( $order );
+				break;
+			}
 		}
-		$outdated = array_filter( $order->get_items(), array( __CLASS__, 'is_outdated' ) );
-		if ( $held && ! $outdated ) {
-			return '';
-		}
-
-		if ( ! $held ) {
-			wc_reserve_stock_for_order( $order );
+		try {
+			// Under the lock, so that units that another order is just taking are not subtracted twice.
+			Stock::locked( self::get_lock_ids( $order ), static fn() => self::check_supply( $order, $lines ) );
+		} catch ( Busy $error ) {
+			throw $error;
+		} catch ( \Exception $error ) {
+			wc_release_stock_for_order( $order ); // Another order that waits for these units may be able to have them.
+			throw $error;
 		}
 
 		// Lines edited while the plugin did not see it. The shopper was shown no availability for them.
 		$changes = array();
-		foreach ( $outdated as $item ) {
+		foreach ( array_filter( $order->get_items(), array( __CLASS__, 'is_outdated' ) ) as $item ) {
 			$split = self::decide_line( $order, $item );
 			if ( $split['made_to_order'] > 0 ) {
 				$changes[] = array( $item->get_name(), $split );
@@ -1454,12 +1462,58 @@ final class Order_Stock {
 			return self::describe_changes( $changes );
 		}
 
-		foreach ( $buckets as $id => $product ) {
-			if ( $promised[ $id ] > Stock::get_free_quantities( $product, $order->get_id() )['ready'] ) {
+		$promised = array();
+		foreach ( array_intersect_key( self::get_lines( $order ), $lines ) as $line ) {
+			if ( self::has_to_be_made_now( $line ) ) {
 				return self::promise_again( $order );
+			}
+			if ( Stock::is_bucket( $line['product'] ) ) {
+				$id              = $line['product']->get_id();
+				$promised[ $id ] = self::pair( ( $promised[ $id ]['ready'] ?? 0 ) + ( $line['split']['ready'] ?? 0 ), ( $promised[ $id ]['made_to_order'] ?? 0 ) + ( $line['split']['made_to_order'] ?? 0 ) );
+				$free            = Stock::get_free_quantities( $line['product'], $order->get_id() );
+				if ( $promised[ $id ]['ready'] > $free['ready'] || $promised[ $id ]['made_to_order'] > $free['made_to_order'] ) {
+					return self::promise_again( $order );
+				}
 			}
 		}
 		return '';
+	}
+
+	/**
+	 * Check that no item has fewer units than an order needs, apart from those that other orders hold or are still to get.
+	 * Items that never had a mode are left to WooCommerce.
+	 *
+	 * @param array[] $lines Lines from get_lines() that have not taken their units.
+	 * @throws \Exception When there are not enough units.
+	 */
+	private static function check_supply( \WC_Order $order, array $lines ): void {
+		$wanted = array();
+		foreach ( $lines as $line ) {
+			$id            = $line['product']->get_stock_managed_by_id();
+			$wanted[ $id ] = ( $wanted[ $id ] ?? 0 ) + $line['quantity'];
+		}
+		foreach ( $lines as $line ) {
+			$product = $line['product'];
+			if ( ( ! $line['has_mode'] && ! isset( $line['split'] ) ) || ! $product->managing_stock() || $product->backorders_allowed() ) {
+				continue;
+			}
+			$free = Stock::is_bucket( $product )
+				? array_sum( Stock::get_free_quantities( $product, $order->get_id() ) )
+				: max( 0, Stock::read_quantities( $product )['ready'] - (int) wc_get_held_stock_quantity( $product, $order->get_id() ) );
+			if ( $wanted[ $product->get_stock_managed_by_id() ] > $free ) {
+				/* translators: 1: product name, 2: number of units. */
+				throw new \Exception( esc_html( sprintf( __( 'There are not enough units of “%1$s” for this order. Available: %2$d.', 'casoware-craftclock' ), $product->get_name(), $free ) ) );
+			}
+		}
+	}
+
+	/**
+	 * Whether a line of an unpaid order was called ready to ship, but its item is always made to order by now.
+	 *
+	 * @param array $line Line from get_lines().
+	 */
+	private static function has_to_be_made_now( array $line ): bool {
+		return ! empty( $line['split']['ready'] ) && ! Stock::is_bucket( $line['product'] ) && Stock::is_made_to_order( $line['product'] );
 	}
 
 	/**
@@ -1516,7 +1570,7 @@ final class Order_Stock {
 		}
 		if ( $missing ) {
 			/* translators: %d: number of units. */
-			$note .= ' ' . sprintf( _n( '%d unit more than there are was sold.', '%d units more than there are were sold.', $missing, 'casoware-craftclock' ), $missing );
+			$note .= ' ' . sprintf( __( 'Units are missing: this order needs %d more than there are.', 'casoware-craftclock' ), $missing );
 		}
 
 		return compact( 'taken', 'before', 'after', 'note' ) + array( 'product' => $changed );

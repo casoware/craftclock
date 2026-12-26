@@ -96,7 +96,7 @@ create_order( array( array( $item, 1 ) ) );
 reset_mail();
 $late->payment_complete();
 check( 'paid order without units goes below zero, as in WooCommerce', array( -1, 0 ), buckets( $item ) );
-check( 'with a note', true, str_contains( $notes( $late ), 'more than there are' ) );
+check( 'with a note', true, str_contains( $notes( $late ), 'Units are missing: this order needs 1 more than there are.' ) );
 check( 'and no backorder mail', array(), preg_grep( '/backorder/i', array_merge( array_column( mails(), 'subject' ), array_column( mails(), 'message' ) ) ) );
 reload_order( $late )->update_status( 'cancelled' );
 check( 'cancelled: zero again', array( 0, 0 ), buckets( $item ) );
@@ -144,6 +144,81 @@ $line->save();
 $pay( $order );
 check( 'more units than held: cannot be paid', array( 1, false ), array( wc_notice_count( 'error' ), $order->is_paid() ) );
 wc_clear_notices();
+
+// The hold says who may have the units, not that they still exist: the store corrects the counts of an item, or changes
+// its availability, while the order waits for its payment. Over HTTP, on the pay page and as the Checkout block does it.
+$placed = static function ( WC_Product $item, int $quantity ): array {
+	$shopper = new Shopper();
+	$shopper->add( $item, $quantity );
+	$order = Shopper::order_from( $shopper->checkout() );
+	$order->update_status( 'pending' );
+	wc_reserve_stock_for_order( $order );
+	return array( $shopper, $order );
+};
+$change = static function ( WC_Product $item, string $mode, int $stock ): void {
+	$item = reload_product( $item );
+	Stock::set_availability( $item, $mode, null );
+	$item->set_stock_quantity( $stock );
+	$item->save();
+};
+$made   = 'Availability has changed. Simple item: Made to Order (2-3 Weeks).';
+$short  = static fn( int $left ): string => "There are not enough units of “Simple item” for this order. Available: $left.";
+foreach ( array( 'page', 'blocks' ) as $path ) {
+	$pay_online = static function ( Shopper $shopper, WC_Order $order ) use ( $path ): string {
+		$address  = SHOPPER_ADDRESS + array( 'email' => 'shopper@example.com' );
+		$response = 'page' === $path
+			? $shopper->pay( $order->get_checkout_payment_url() )
+			: $shopper->store_api( 'POST', "checkout/{$order->get_id()}?key={$order->get_order_key()}&billing_email=shopper@example.com", array( 'billing_address' => $address, 'shipping_address' => $address, 'payment_method' => 'cod' ) );
+		return html_entity_decode( $response['json']['message'] ?? visible_text( $response['body'] ) );
+	};
+	// Item, quantity, what the store does, message or '', line after it, counts after the payment.
+	foreach ( array(
+		'nothing changed'              => array( bucket_product( 1, 1 ), 1, static fn() => null, '', 'In Stock', array( 0, 1 ) ),
+		'more than before'             => array( bucket_product( 1, 1 ), 1, static fn( $item ) => set_buckets( $item, 3, 3 ), '', 'In Stock', array( 2, 3 ) ),
+		'ready unit gone'              => array( bucket_product( 1, 1 ), 1, static fn( $item ) => set_buckets( $item, 0, 1 ), $made, 'Made to Order', array( 0, 0 ) ),
+		'made-to-order units gone'     => array( bucket_product( 0, 2 ), 2, static fn( $item ) => set_buckets( $item, 2, 0 ), 'Availability has changed. Simple item: In Stock.', 'In Stock', array( 0, 0 ) ),
+		'all gone'                     => array( bucket_product( 1, 0 ), 1, static fn( $item ) => set_buckets( $item, 0, 0 ), $short( 0 ), 'In Stock', null ),
+		'too few'                      => array( bucket_product( 0, 2 ), 2, static fn( $item ) => set_buckets( $item, 0, 1 ), $short( 1 ), 'Made to Order', null ),
+		'one count, too few'           => array( bucket_product( 0, 1 ), 1, static fn( $item ) => $change( $item, 'ready', 0 ), $short( 0 ), 'Made to Order', null ),
+		'one count, enough'            => array( bucket_product( 0, 1 ), 1, static fn( $item ) => $change( $item, 'ready', 5 ), '', 'Made to Order', array( 4, 1 ) ),
+		'always made now'              => array( bucket_product( 1, 1 ), 1, static fn( $item ) => $change( $item, 'made_to_order', 5 ), $made, 'Made to Order', array( 4, 1 ) ),
+	) as $name => list( $item, $quantity, $edit, $message, $text, $left ) ) {
+		list( $shopper, $order ) = $placed( $item, $quantity );
+		$edit( $item );
+		$counts = buckets( $item );
+		$said   = $pay_online( $shopper, $order );
+		if ( '' !== $message ) {
+			check( "$path, $name: stopped", array( true, 'pending', $counts ), array( str_contains( $said, $message ), reload_order( $order )->get_status(), buckets( $item ) ) );
+			$pay_online( $shopper, $order );
+		}
+		check( "$path, $name: line", $text, line_meta( reload_order( $order ) )[0]['Availability'] );
+		check( "$path, $name: counts", array( $left ? 'processing' : 'pending', $left ?? $counts ), array( reload_order( $order )->get_status(), buckets( $item ) ) );
+	}
+
+	// Two orders hold two units, and one is left: one of them gets it.
+	$item   = bucket_product( 2, 0 );
+	$orders = array( $placed( $item, 1 ), $placed( $item, 1 ) );
+	set_buckets( $item, 1, 0 );
+	foreach ( $orders as list( $shopper, $order ) ) {
+		$pay_online( $shopper, $order );
+	}
+	check( "$path: the last unit goes to one of two orders", array( 'pending', 'processing', array( 0, 0 ) ), array( reload_order( $orders[0][1] )->get_status(), reload_order( $orders[1][1] )->get_status(), buckets( $item ) ) );
+}
+
+// The counts are corrected between the hold and the confirmation of a new order.
+foreach ( array( array( 1, 0 ), array( 0, 2 ) ) as list( $ready, $to_make ) ) {
+	$item  = bucket_product( $ready, $to_make );
+	$order = create_order( array( array( $item, $ready + $to_make ) ), 'pending' );
+	add_action( 'woocommerce_checkout_order_created', $correct = static fn() => set_buckets( $item, 0, $to_make ? 1 : 0 ) );
+	try {
+		do_action( 'woocommerce_checkout_order_created', $order );
+		$said = '';
+	} catch ( Exception $error ) {
+		$said = html_entity_decode( $error->getMessage() );
+	}
+	remove_action( 'woocommerce_checkout_order_created', $correct );
+	check( "corrected after the hold, $ready + $to_make: refused", $short( $to_make ? 1 : 0 ), $said );
+}
 
 // Holds count in the statuses WooCommerce counts, and not in the trash.
 $item  = bucket_product( 2, 5 );
