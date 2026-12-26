@@ -214,8 +214,17 @@ $while_kept( $item, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), a
 $finish( $order );
 check( 'the other line was never counted: stays so', array( array( 3, 3 ), array( 0, 4 ) ), array( buckets( $late ), buckets( $item ) ) );
 
-// A copy of the order has the same values on its line. They are not about the copy.
+// An ordinary item put on the line meanwhile: nobody else can buy its unit.
 $item  = bucket_product( 1, 2 );
+$last  = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 1 ) );
+$order = create_order( array( array( $item, 1 ) ) );
+$put   = static fn( WC_Product $new ): array => $rest( 'PUT', 'orders/' . $order->get_id(), array( 'line_items' => array( array( 'id' => array_key_first( $order->get_items() ), 'product_id' => $new->get_id() ) ) ) );
+$while_kept( $item, static fn() => $put( $last ) );
+check( 'ordinary item due: held', 1, (int) wc_get_held_stock_quantity( reload_product( $last ) ) );
+$finish( $order );
+check( 'ordinary item due: taken', array( 0, 0, array( 1, 2 ) ), array( buckets( $last )[0], (int) wc_get_held_stock_quantity( reload_product( $last ) ), buckets( $item ) ) );
+
+// A copy of the order has the same values on its line. They are not about the copy.
 $order = $paid( array( array( $item, 3 ) ), $item );
 $copy  = create_order( array( array( $item, 1 ) ), 'pending' );
 wc_update_order_item_meta( array_key_first( $copy->get_items() ), Order_Stock::DUE_META, wc_get_order_item_meta( array_key_first( $order->get_items() ), Order_Stock::DUE_META ) );

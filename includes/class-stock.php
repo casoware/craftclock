@@ -723,19 +723,24 @@ final class Stock {
 	 * @return string
 	 */
 	public static function count_made_to_order_units( $query, $product_id, $exclude_order_id ) {
+		global $wpdb;
 		$product_id = (int) $product_id;
 
-		$product = self::has_bucket_meta( $product_id ) ? wc_get_product( $product_id ) : null;
-		if ( ! $product || ! self::is_bucket( $product ) ) {
+		$product   = self::has_bucket_meta( $product_id ) ? wc_get_product( $product_id ) : null;
+		$is_bucket = $product && self::is_bucket( $product );
+		$due       = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
+		// Units of any item can be due: it can have been put on a line, or have had two counts before. Asked first, so that
+		// holds of other items never wait for orders that are being written.
+		if ( ! $is_bucket && ! (float) $wpdb->get_var( $due ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			return $query;
 		}
 
 		// When it places a hold, WooCommerce ends the whole query with this clause so that it reads what other
-		// checkouts just wrote. The clause does not reach nested queries.
+		// checkouts just wrote. The clause does not reach nested queries. What is due does not need it: the database locks
+		// what an INSERT reads from other tables, and a hold is one. So it can wait while an order with due units is written.
 		$lock = self::$holding_order_id && self::$holding_order_id === (int) $exclude_order_id ? ' LOCK IN SHARE MODE' : '';
-		// Without the clause: it would make every checkout wait for orders that are being written.
-		$due = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
-		return "SELECT ( $query$lock ) + ( $due ) - ( " . self::made_to_order_query( $product_id ) . "$lock )";
+		$made = $is_bucket ? ' - ( ' . self::made_to_order_query( $product_id ) . "$lock )" : '';
+		return "SELECT ( $query$lock ) + ( $due )$made";
 	}
 
 	/**

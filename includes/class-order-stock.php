@@ -945,25 +945,30 @@ final class Order_Stock {
 
 	/**
 	 * Units that are due and not taken yet, as SQL for their number. They are not for sale. Whether the order still holds
-	 * them does not matter then: WooCommerce ends the hold of a paid order in any case. Starts
-	 * with the few lines that something is due for.
+	 * them does not matter then: WooCommerce ends the hold of a paid order in any case. Units that the line still has of
+	 * another item do not make it fewer. Starts with the few lines that something is due for.
 	 */
 	public static function get_due_query( int $product_id, int $exclude_order_id ): string {
 		global $wpdb;
 		$meta   = $wpdb->order_itemmeta;
 		$number = array( Stock::class, 'get_number_sql' );
-		$units  = $number( "SUBSTRING_INDEX( SUBSTRING_INDEX( due.meta_value, ':', 2 ), ':', -1 )" ) . ' - ' . $number( "SUBSTRING_INDEX( due.meta_value, ':', -1 )" ) . ' - ' . $number( "COALESCE( returned.meta_value, '0' )" ) . ' - ' . $number( "COALESCE( taken.meta_value, '0' )" );
+		$item   = "IF( COALESCE( variation.meta_value, '' ) IN ( '', '0' ), product.meta_value, variation.meta_value )";
+		$units  = $number( "SUBSTRING_INDEX( SUBSTRING_INDEX( due.meta_value, ':', 2 ), ':', -1 )" ) . ' - ' . $number( "SUBSTRING_INDEX( due.meta_value, ':', -1 )" ) . ' - ' . $number( "COALESCE( returned.meta_value, '0' )" )
+			. " - IF( COALESCE( source.meta_value, $item ) = $item, " . $number( "COALESCE( taken.meta_value, '0' )" ) . ', 0 )';
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		return $wpdb->prepare(
 			"SELECT STRAIGHT_JOIN COALESCE( SUM( GREATEST( 0, $units ) ), 0 ) FROM $meta due
 			JOIN {$wpdb->prefix}woocommerce_order_items line ON line.order_item_id = due.order_item_id AND line.order_id != %d
-			JOIN $meta item ON item.order_item_id = due.order_item_id AND item.meta_key IN ( '_product_id', '_variation_id' ) AND item.meta_value = %s
+			JOIN $meta product ON product.order_item_id = due.order_item_id AND product.meta_key = '_product_id'
+			LEFT JOIN $meta variation ON variation.order_item_id = due.order_item_id AND variation.meta_key = '_variation_id'
+			LEFT JOIN $meta source ON source.order_item_id = due.order_item_id AND source.meta_key = %s
 			LEFT JOIN $meta returned ON returned.order_item_id = due.order_item_id AND returned.meta_key = '_restock_refunded_items'
 			LEFT JOIN $meta taken ON taken.order_item_id = due.order_item_id AND taken.meta_key = '_reduced_stock'
-			WHERE due.meta_key = %s AND " . self::IS_DUE_SQL,
+			WHERE due.meta_key = %s AND " . self::IS_DUE_SQL . " AND %s IN ( product.meta_value, variation.meta_value )",
 			$exclude_order_id,
-			(string) $product_id,
-			self::DUE_META
+			self::PRODUCT_META,
+			self::DUE_META,
+			(string) $product_id
 		);
 		// phpcs:enable
 	}
