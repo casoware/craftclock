@@ -13,15 +13,20 @@ final class Settings {
 	private const OPTION_NAME  = 'cwcc_settings';
 	private const OPTION_GROUP = 'cwcc_settings';
 	private const PAGE_SLUG    = 'casoware-craftclock';
-	public const SCREEN_ID     = 'woocommerce_page_' . self::PAGE_SLUG;
+	private const MENU_SLUG    = 'casoware'; // The menu that all Casoware plugins share. Whichever loads first adds it.
+	public const SCREEN_ID     = self::MENU_SLUG . '_page_' . self::PAGE_SLUG;
 	private const CAPABILITY   = 'manage_woocommerce';
 	private const DOCS_URL     = 'https://casoware.github.io/craftclock/';
 	private const AREAS        = array( 'cart', 'checkout', 'order', 'email' );
+
+	// The Casoware symbol in one color. WordPress replaces the fill with the colors of the admin menu.
+	private const MENU_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#a7aaad" fill-rule="evenodd" d="M18.5 0H81.5A18.5 18.5 0 0 1 100 18.5V81.5A18.5 18.5 0 0 1 81.5 100H18.5A18.5 18.5 0 0 1 0 81.5V18.5A18.5 18.5 0 0 1 18.5 0ZM18.5 9H81.5A9.5 9.5 0 0 1 91 18.5V81.5A9.5 9.5 0 0 1 81.5 91H18.5A9.5 9.5 0 0 1 9 81.5V18.5A9.5 9.5 0 0 1 18.5 9Z"/><rect fill="#a7aaad" x="8" y="45" width="15" height="10"/><rect fill="#a7aaad" x="45" y="77" width="10" height="15"/><path fill="#a7aaad" d="M69.80 30.20A28 28 0 1 0 69.80 69.80L58.49 58.49A12 12 0 1 1 58.49 41.51Z"/></svg>';
 
 	/**
 	 * Register settings hooks.
 	 */
 	public static function init(): void {
+		add_action( 'admin_menu', array( __CLASS__, 'add_menu' ), 9 );
 		add_action( 'admin_menu', array( __CLASS__, 'add_settings_page' ) );
 		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
 		add_filter( 'option_page_capability_' . self::OPTION_GROUP, array( __CLASS__, 'get_capability' ) );
@@ -183,17 +188,31 @@ final class Settings {
 	}
 
 	/**
-	 * Add WooCommerce submenu page.
+	 * Add the Casoware menu above WooCommerce, unless another Casoware plugin has done that.
+	 */
+	public static function add_menu(): void {
+		if ( isset( $GLOBALS['admin_page_hooks'][ self::MENU_SLUG ] ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- WordPress colors only icons in this form.
+		add_menu_page( 'Casoware', 'Casoware', self::CAPABILITY, self::MENU_SLUG, '', 'data:image/svg+xml;base64,' . base64_encode( self::MENU_ICON ), '55.4' );
+	}
+
+	/**
+	 * Add the settings screen to it.
 	 */
 	public static function add_settings_page(): void {
 		add_submenu_page(
-			'woocommerce',
+			self::MENU_SLUG,
 			__( 'Casoware CraftClock', 'casoware-craftclock' ),
-			__( 'Casoware CraftClock', 'casoware-craftclock' ),
+			'CraftClock',
 			self::CAPABILITY,
 			self::PAGE_SLUG,
-			array( __CLASS__, 'render_settings_page' )
+			array( __CLASS__, 'render_settings_page' ),
+			2
 		);
+		remove_submenu_page( self::MENU_SLUG, self::MENU_SLUG ); // WordPress repeats the menu as its first entry. It has no page.
 	}
 
 	/**

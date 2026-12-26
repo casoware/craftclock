@@ -126,3 +126,26 @@ function cwcc_test_waiting_customers(): void {
 if ( ! defined( 'WP_CLI' ) && get_option( 'cwcc_test_integration' ) ) {
 	cwcc_test_waiting_customers();
 }
+
+// Another plugin with an entry in the Casoware menu. "first": it runs before this plugin and adds the menu. "last": after it.
+if ( get_option( 'cwcc_test_other_menu' ) ) {
+	$add_other = static function (): void {
+		add_action(
+			'admin_menu',
+			static function (): void {
+				if ( ! isset( $GLOBALS['admin_page_hooks']['casoware'] ) ) {
+					add_menu_page( 'Casoware', 'Casoware', 'manage_woocommerce', 'casoware', '', 'none', '55.4' );
+				}
+			},
+			9
+		);
+		add_action(
+			'admin_menu',
+			static function (): void {
+				add_submenu_page( 'casoware', 'Other', 'Other', 'manage_woocommerce', 'casoware-other', static fn() => print( 'Other screen' ), 1 );
+				remove_submenu_page( 'casoware', 'casoware' );
+			}
+		);
+	};
+	'first' === get_option( 'cwcc_test_other_menu' ) ? $add_other() : add_action( 'plugins_loaded', $add_other );
+}

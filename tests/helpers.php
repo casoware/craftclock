@@ -32,6 +32,7 @@ function supports_modes(): bool {
 function reset_store(): void {
 	update_option( 'cwcc_settings', array( 'lead_time' => '2-3 Weeks' ) );
 	delete_option( 'cwcc_test_integration' );
+	delete_option( 'cwcc_test_other_menu' );
 	reset_mail();
 }
 
