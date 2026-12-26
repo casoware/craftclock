@@ -52,6 +52,10 @@ final class Admin {
 		add_action( 'wp_ajax_' . self::TABLE_ACTION, array( __CLASS__, 'send_variations_table' ) );
 		add_action( 'woocommerce_process_product_meta', array( __CLASS__, 'save_variation_rows' ), 20 );
 
+		// Quick and bulk edit. WooCommerce saves with priority 10.
+		add_action( 'quick_edit_custom_box', array( __CLASS__, 'render_seen_stock' ), 10, 2 );
+		add_action( 'woocommerce_product_bulk_and_quick_edit', array( __CLASS__, 'watch_list_edit' ), 9 );
+
 		add_filter( 'woocommerce_admin_stock_html', array( __CLASS__, 'add_badge_to_stock_html' ), 10, 2 );
 	}
 
@@ -90,6 +94,10 @@ final class Admin {
 		wp_enqueue_style( 'cwcc-admin', CWCC_URL . 'assets/css/admin.css', array(), CWCC_VERSION );
 		if ( 'product' === $screen->id ) {
 			wp_enqueue_script( 'cwcc-admin', CWCC_URL . 'assets/js/admin.js', array( 'jquery', 'wc-admin-variation-meta-boxes' ), CWCC_VERSION, true );
+		}
+		if ( 'edit-product' === $screen->id ) {
+			// The template of the row and its copy: which of the two there is depends on whose click handler runs first.
+			wp_add_inline_script( 'inline-edit-post', "jQuery( function ( $ ) { $( '#the-list' ).on( 'click', '.editinline', function () { $( 'input[name=\"cwcc_seen_stock\"]' ).attr( 'value', $( this ).closest( 'tr' ).find( '[id^=\"woocommerce_inline_\"] .stock' ).text() ); } ); } );" );
 		}
 	}
 
@@ -141,7 +149,13 @@ final class Admin {
 	 */
 	public static function save_product_fields( $product ): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing
-		if ( ! $product instanceof \WC_Product || ! isset( $_POST['cwcc_product_availability'] ) || ! $product->is_type( array( 'simple', 'variable' ) ) ) {
+		if ( ! $product instanceof \WC_Product ) {
+			return;
+		}
+		if ( ! isset( $_POST['cwcc_product_availability'] ) || ! $product->is_type( array( 'simple', 'variable' ) ) ) {
+			if ( Stock::has_bucket_meta( $product->get_id() ) ) {
+				self::apply_form( $product, array(), $product->get_name() ); // The item gets another type. Its count can still have changed.
+			}
 			return;
 		}
 
@@ -165,22 +179,28 @@ final class Admin {
 	 * @param \WC_Product $product Product with the submitted values set. It was loaded before orders had to wait.
 	 * @param array       $change  As for apply_change().
 	 * @param string      $name    Name for messages.
+	 * @param mixed       $seen    Quantity in stock that the user saw. Null when WooCommerce has compared it with the one it loaded.
 	 */
-	private static function apply_form( \WC_Product $product, array $change, string $name ): void {
+	private static function apply_form( \WC_Product $product, array $change, string $name, $seen = null ): void {
 		$save = static fn() => Stock::locked(
 			array( $product->get_id() ),
-			static function () use ( $product, $change, $name ): void {
+			static function () use ( $product, $change, $name, $seen ): void {
 				$fresh   = self::load_fresh( $product->get_id() ) ?: $product;
 				$changed = self::apply_change( $product, $change, $name, $fresh );
 
-				if ( 'buckets' === Stock::get_own_mode( $product ) && array_key_exists( 'stock_quantity', $product->get_changes() ) ) {
-					$loaded  = $product->get_data()['stock_quantity'];
-					$stored  = $fresh->get_stock_quantity( 'edit' );
-					$changed = true;
-					if ( wc_stock_amount( $loaded ) !== wc_stock_amount( $stored ) ) {
+				// Also when the item gets or loses its two counts now: units can have been sold until this moment.
+				if ( in_array( 'buckets', array( Stock::get_own_mode( $fresh ), Stock::get_own_mode( $product ) ), true ) ) {
+					$loaded = wc_stock_amount( $seen ?? $product->get_data()['stock_quantity'] );
+					$stored = wc_stock_amount( $fresh->get_stock_quantity( 'edit' ) );
+					$new    = wc_stock_amount( $product->get_stock_quantity( 'edit' ) );
+					if ( $loaded !== $stored && $new !== $stored ) {
 						$product->set_stock_quantity( $stored );
-						self::add_conflict( $name, __( 'Quantity in stock', 'casoware-craftclock' ), (string) wc_stock_amount( $stored ) );
+						if ( $new !== $loaded && $product->get_manage_stock() ) {
+							self::add_conflict( $name, __( 'Quantity in stock', 'casoware-craftclock' ), (string) $stored );
+						}
+						$changed = true;
 					}
+					$changed = $changed || array_key_exists( 'stock_quantity', $product->get_changes() );
 				}
 
 				if ( $changed ) {
@@ -197,6 +217,51 @@ final class Admin {
 				Stock::skip_count( $product );
 			}
 		}
+	}
+
+	/**
+	 * Quick edit does not send the number the user saw. The script puts it here when the row opens.
+	 *
+	 * @param string $column    Column.
+	 * @param string $post_type Post type.
+	 */
+	public static function render_seen_stock( $column, $post_type ): void {
+		if ( 'price' === $column && 'product' === $post_type ) {
+			echo '<input type="hidden" name="cwcc_seen_stock" value="">';
+		}
+	}
+
+	/**
+	 * Before WooCommerce applies quick or bulk edit to an item. It has not checked the nonce yet, and does not save without it.
+	 *
+	 * @param int $product_id Product ID.
+	 */
+	public static function watch_list_edit( $product_id ): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+		if ( ! Stock::has_bucket_meta( (int) $product_id ) ) {
+			return;
+		}
+		if ( ! empty( $_REQUEST['woocommerce_quick_edit'] ) ) {
+			$seen = isset( $_REQUEST['cwcc_seen_stock'] ) && is_numeric( $_REQUEST['cwcc_seen_stock'] ) ? wc_stock_amount( sanitize_text_field( wp_unslash( $_REQUEST['cwcc_seen_stock'] ) ) ) : null;
+			$save = static function ( $product ) use ( &$save, $product_id, $seen ): void {
+				if ( $product->get_id() === (int) $product_id && true === $product->get_manage_stock( 'edit' ) ) {
+					remove_action( 'woocommerce_before_product_object_save', $save, 5 );
+					self::apply_form( $product, array(), $product->get_name(), $seen );
+				}
+			};
+			add_action( 'woocommerce_before_product_object_save', $save, 5 );
+		} elseif ( empty( $_REQUEST['change_stock'] ) ) {
+			// Bulk edit writes the count that it loaded, also when it has to change something else.
+			add_filter(
+				'woocommerce_update_product_stock_query',
+				static fn( $sql, $id, $stock, $operation ) => (int) $id === (int) $product_id && 'set' === $operation
+					? $GLOBALS['wpdb']->prepare( "UPDATE {$GLOBALS['wpdb']->postmeta} SET meta_value = meta_value WHERE post_id = %d AND meta_key = '_stock'", $id )
+					: $sql,
+				10,
+				4
+			);
+		}
+		// phpcs:enable
 	}
 
 	/**
@@ -425,7 +490,7 @@ final class Admin {
 		$modes   = $product->is_type( 'variation' ) ? self::variation_modes() : self::product_modes();
 		$new     = array();
 
-		if ( $product->is_type( 'variable' ) && 'buckets' === $stored['availability'] ) {
+		if ( $fresh->is_type( 'variable' ) && 'buckets' === $stored['availability'] ) {
 			$stored['availability'] = 'follow'; // Has no meaning there, and the editor shows it that way.
 		}
 		if ( $product->is_type( 'variable' ) ) {
