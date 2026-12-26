@@ -60,3 +60,13 @@ See [REST API](rest-api.md#order-lines) for the counts and for reading and writi
 Orders placed before the plugin was installed have none of these fields and show no notice.
 
 The same is true for items that only follow the tag in orders created in the admin or through the REST API. Items with their own availability get the fields when WooCommerce takes stock for such an order (processing, on hold or completed, with stock management on), and the order shows the notice if any unit is made to order.
+
+## Known limits
+
+These cases are rare. The order note says what happened when the plugin can tell.
+
+- A payment that has already been received cannot be refused, for example from a payment provider's own page or when you set an order to paid yourself. If the units are gone by then, the count goes below 0 and the order note says how many units are missing.
+- When an order is cancelled or one of its items is changed at the very moment it is paid, a count can be off by the units of that order. Correct it by hand.
+- Setting the stock with bulk edit writes the number you enter, even if a unit was sold just before.
+- If another plugin makes a copy of an order that has already taken its units, cancelling the copy adds units that were never taken.
+- An item without its own setting that gets the product tag while an order for it is unpaid stays "In Stock" on that order.
