@@ -180,7 +180,12 @@
 
 		$('._manage_stock_field').after($modeField);
 		$stockField.after($quantityField);
-		$modeField.after($product.find('.cwcc-warning'));
+		$modeField.after($product.find('.cwcc-warning').not('.cwcc-shared-mixed'));
+
+		var $simpleTip = $modeField.find('.woocommerce-help-tip');
+		var $variableTip = $product.find('.cwcc-variable-tip').insertAfter($simpleTip);
+		var $sharedStock = $product.find('.cwcc-shared-stock').appendTo($stockField);
+		var $sharedMixed = $product.find('.cwcc-shared-mixed').insertAfter($stockField);
 
 		function refreshProduct() {
 			var variable = isVariable();
@@ -229,7 +234,21 @@
 				available: counted ? productHasStock() : 'outofstock' !== $('[name="_stock_status"]').filter('select, :checked').val()
 			});
 
+			$simpleTip.toggleClass('cwcc-off', variable);
+			$variableTip.toggleClass('cwcc-off', !variable);
 			showProductStockWarning();
+			showSharedStock();
+		}
+
+		/* Which variations use the quantity is from the last save. What the ones that follow the product are changes here. */
+		function showSharedStock() {
+			var sharing = context.sharing;
+			var show = isVariable() && $manageStock.is(':checked');
+			var followers = sharing ? sharing.follow : 0;
+			var made = 'made_to_order' === withTag($productMode.val());
+			$sharedStock.toggleClass('cwcc-off', !show);
+			$sharedMixed.toggleClass('cwcc-off', !show || !sharing ||
+				!(sharing.ready + (made ? 0 : followers)) || !(sharing.made_to_order + (made ? followers : 0)));
 		}
 
 		/* Stock of the whole product decides how the shop lists it, also when variations have their own counts. */

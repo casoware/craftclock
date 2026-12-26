@@ -178,6 +178,7 @@
 }
 
 #woocommerce-product-data .form-field .cwcc-stock-help,
+#woocommerce-product-data .form-field .cwcc-shared-stock,
 #woocommerce-product-data .form-field .cwcc-stock-check {
 	clear: both;
 	display: block;

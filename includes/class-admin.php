@@ -113,13 +113,16 @@ final class Admin {
 
 		$mode     = Stock::get_own_mode( $product_object );
 		$quantity = (string) Stock::get_made_to_order_quantity( $product_object );
+		$variable = $product_object->is_type( 'variable' );
+		$totals   = $variable ? self::variation_totals( $product_object ) : null;
 		$context  = array(
 			'texts'           => self::shopper_texts(),
 			'fields'          => self::field_texts(),
 			'stockManagement' => self::is_stock_management_on(),
 			'noStock'         => self::no_stock_amount(),
 			'tagged'          => Stock::has_tag( $product_object ),
-			'buckets'         => self::has_bucket_variations( $product_object ),
+			'buckets'         => $totals && $totals['buckets'] > 0,
+			'sharing'         => $totals['sharing'] ?? null,
 		);
 
 		echo '<div id="cwcc-product-fields" class="show_if_simple show_if_variable" data-context="' . esc_attr( wp_json_encode( $context ) ) . '">';
@@ -130,13 +133,22 @@ final class Admin {
 				'label'         => __( 'Availability', 'casoware-craftclock' ),
 				'options'       => self::product_modes(),
 				'desc_tip'      => true,
-				'description'   => __( 'For a variable product, this applies to every variation set to Follow product.', 'casoware-craftclock' ),
+				'description'   => __( 'Follow the made-to-order tag: made to order if the product has the tag.', 'casoware-craftclock' ) . ' ' . self::choices_help(),
 				'wrapper_class' => 'show_if_simple show_if_variable',
 			)
+		);
+		// The script puts this one in place of the other for a variable product.
+		printf(
+			'<span class="cwcc-variable-tip%s">%s</span>',
+			$variable ? '' : ' cwcc-off',
+			wc_help_tip( __( 'The default for variations set to Follow product. A variation with a choice of its own ignores it. To sell from stock first and then made to order, set that and both numbers on the variation.', 'casoware-craftclock' ) ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- WooCommerce escapes the text.
 		);
 		woocommerce_wp_text_input( self::quantity_field( 'cwcc_product_made_to_order_quantity', 'cwcc_product_made_to_order_quantity', $quantity, 'show_if_simple' ) );
 		self::render_summary( 'p', 'form-field show_if_simple' );
 		self::render_product_stock_warnings( $product_object );
+		if ( $totals && $totals['all'] > 0 ) {
+			self::render_shared_stock( $product_object, $totals );
+		}
 		printf( '<input type="hidden" name="cwcc_original_product_availability" value="%s">', esc_attr( $mode ) );
 		printf( '<input type="hidden" name="cwcc_original_product_made_to_order_quantity" value="%s">', esc_attr( $quantity ) );
 		echo '</div>';
@@ -631,6 +643,8 @@ final class Admin {
 				'value'         => $mode,
 				'label'         => __( 'Availability', 'casoware-craftclock' ),
 				'options'       => self::variation_modes(),
+				'desc_tip'      => true,
+				'description'   => __( 'Follow product: the choice on the Inventory tab of the product.', 'casoware-craftclock' ) . ' ' . self::choices_help(),
 				'wrapper_class' => 'form-row form-row-full',
 			)
 		);
@@ -746,9 +760,10 @@ final class Admin {
 	/**
 	 * What the variations of a product add up to.
 	 *
-	 * @return array{all: int, buckets: int, ready: int|float, made: int, made_to_order: int, limit: int|float|null}
+	 * @return array{all: int, buckets: int, ready: int|float, made: int, made_to_order: int, limit: int|float|null, sharing: array<string, int>}
 	 *         Variations; those with both counts, and their counts; those set to made to order only, and how many
-	 *         units of them can be made, or null without a limit.
+	 *         units of them can be made, or null without a limit; and by their own choice, those that use the stock of
+	 *         the whole product while it has one.
 	 */
 	private static function variation_totals( \WC_Product $product ): array {
 		$children = $product->get_children();
@@ -762,6 +777,11 @@ final class Admin {
 			'made'          => 0,
 			'made_to_order' => 0,
 			'limit'         => 0,
+			'sharing'       => array(
+				'follow'        => 0,
+				'ready'         => 0,
+				'made_to_order' => 0,
+			),
 		);
 		$no_limit   = false;
 		$uses_share = false;
@@ -769,11 +789,14 @@ final class Admin {
 		// Read from the meta cache, in one query for each product: loading 200 variation objects would slow the list down.
 		update_meta_cache( 'post', $children );
 		foreach ( $children as $id ) {
-			$mode    = get_post_meta( $id, Stock::MODE_META, true ) ?: 'follow';
-			$mode    = 'follow' === $mode && 'buckets' !== $followed ? $followed : $mode; // A product has no counts to follow.
+			$own     = get_post_meta( $id, Stock::MODE_META, true ) ?: 'follow';
+			$mode    = 'follow' === $own && 'buckets' !== $followed ? $followed : $own; // A product has no counts to follow.
 			$managed = $counted && 'yes' === get_post_meta( $id, '_manage_stock', true );
 			$stock   = $managed ? max( 0, wc_stock_amount( get_post_meta( $id, '_stock', true ) ) ) : 0;
 
+			if ( ! $managed && isset( $totals['sharing'][ $own ] ) ) {
+				++$totals['sharing'][ $own ];
+			}
 			if ( 'buckets' === $mode && $managed ) {
 				++$totals['buckets'];
 				$totals['ready'] += $stock;
@@ -926,6 +949,35 @@ final class Admin {
 	}
 
 	/**
+	 * Say below the quantity of a variable product which variations use it, and warn when it counts different things.
+	 * From the last save. The script moves both to the quantity, which is visible only while the product has one.
+	 *
+	 * @param \WC_Product $product Variable product.
+	 * @param array       $totals  From variation_totals().
+	 */
+	private static function render_shared_stock( \WC_Product $product, array $totals ): void {
+		$sharing = $totals['sharing'];
+		$count   = array_sum( $sharing );
+		$mode    = Stock::get_own_mode( $product );
+		$made    = 'made_to_order' === $mode || ( 'ready' !== $mode && Stock::has_tag( $product ) ); // What those that follow are.
+		$sharing[ $made ? 'made_to_order' : 'ready' ] += $sharing['follow'];
+
+		printf(
+			'<span class="description cwcc-shared-stock">%s</span>',
+			esc_html(
+				$count > 0
+					/* translators: 1: number of variations that use the quantity of the product, 2: number of variations */
+					? sprintf( __( 'Shared by %1$d of %2$d variations: those that do not manage their own stock.', 'casoware-craftclock' ), $count, $totals['all'] )
+					: __( 'Not used: every variation counts its own stock. Turn off Stock management here.', 'casoware-craftclock' )
+			)
+		);
+		self::render_warning(
+			__( 'Some of these variations are in stock and some are made to order, but this quantity counts their units as one number. Turn on “Manage stock?” on the variations to count them separately.', 'casoware-craftclock' ),
+			'cwcc-shared-mixed' . ( $sharing['ready'] > 0 && $sharing['made_to_order'] > 0 ? '' : ' cwcc-off' )
+		);
+	}
+
+	/**
 	 * Warnings above the variations.
 	 */
 	public static function render_variations_tab_warnings(): void {
@@ -934,6 +986,13 @@ final class Admin {
 		if ( $product_object instanceof \WC_Product ) {
 			self::render_product_stock_warnings( $product_object );
 		}
+	}
+
+	/**
+	 * What the choices mean that products and variations have in common.
+	 */
+	private static function choices_help(): string {
+		return __( 'In stock only: never made to order. Made to order only: always made to order. In stock first, then made to order: two numbers, units in stock and units that can be made.', 'casoware-craftclock' );
 	}
 
 	/**
