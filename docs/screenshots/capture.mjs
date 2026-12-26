@@ -33,42 +33,37 @@ await admin.fill('#user_pass', 'demo');
 await admin.click('#wp-submit');
 await admin.waitForURL('**/wp-admin/**');
 
-const settings = `${base}/wp-admin/admin.php?page=casoware-craftclock`;
 const field = (path) => admin.locator(`[name="cwcc_settings${path}"]`);
-const saveSettings = async () => {
-	await admin.click('#submit');
-	await admin.waitForURL('**settings-updated=true**');
-	await admin.goto(settings);
-};
-await admin.goto(settings);
-await admin.addStyleTag({ content: '#wpadminbar,.notice,#wpfooter{display:none!important}' });
-await field('[lead_time]').fill('2-3 Weeks');
-await saveSettings();
 const plain = () =>
 	admin.addStyleTag({ content: '#wpadminbar,.notice,#wpfooter,.woocommerce-layout__header{display:none!important}' });
-await plain();
+const openTab = async (tab) => {
+	await admin.goto(`${base}/wp-admin/admin.php?page=casoware-craftclock&tab=${tab}`);
+	await plain();
+};
+const saveTab = async () => {
+	await admin.click('#submit');
+	await admin.waitForURL('**settings-updated=true**');
+	await plain();
+};
+const form = admin.locator('.cwcc-settings form');
+const tabs = admin.locator('.cwcc-settings .nav-tab-wrapper');
 
-// The menu entry and the screen title side by side, with the rest of the admin menu hidden.
+await openTab('general');
+await field('[lead_time]').fill('2-3 Weeks');
+await saveTab();
+await openTab('general');
+
+// The menu entry and the top of the screen side by side, with the rest of the admin menu hidden.
 const others = await admin.addStyleTag({
-	content: '#adminmenu > li:not(.toplevel_page_woocommerce),#adminmenuback{display:none!important}',
+	content: '#adminmenu > li:not(.wp-has-current-submenu),#adminmenuback{display:none!important}',
 });
-await shoot(admin, 'settings-menu', [admin.locator('li.toplevel_page_woocommerce'), admin.locator('.wrap h1')], 8);
+await shoot(admin, 'settings-menu', [admin.locator('#adminmenu li.wp-has-current-submenu'), admin.locator('.wrap h1'), tabs.locator('a').last()], 8);
 await others.evaluate((tag) => tag.remove());
 
-const heading = (text) => admin.locator('.wrap h2, .wrap h3').filter({ hasText: new RegExp(`^${text}$`) });
-const after = (text, selector) => heading(text).locator(`xpath=following-sibling::${selector}`);
-await shoot(admin, 'settings-status', [admin.locator('.wrap h1'), after('Setup status', 'p[1]')]);
-await shoot(admin, 'settings-general', [heading('General'), after('General', 'table[1]')]);
-await shoot(admin, 'settings-availability', [
-	heading('Items with their own availability'),
-	after('Items with their own availability', 'table[1]'),
-]);
-await shoot(admin, 'settings-global-notice', [heading('Global notice'), after('Global notice', 'table[1]')]);
-await shoot(admin, 'settings-global-formatting', [heading('Global formatting'), after('Global formatting', 'table[1]')]);
-await shoot(admin, 'settings-admin-summary', [
-	heading('WooCommerce admin order screen'),
-	after('WooCommerce admin order screen', 'table[1]'),
-]);
+for (const tab of ['general', 'availability', 'notice', 'placements']) {
+	await openTab(tab);
+	await shoot(admin, `settings-${tab}`, [tabs.locator('a').first(), form.locator('table').last(), form.locator('table').first()]);
+}
 
 // Product tag.
 await admin.goto(`${base}/wp-admin/edit.php?post_type=product&s=Oak`);
@@ -115,8 +110,8 @@ await shoot(shop, 'checkout', [shop.locator('.wp-block-woocommerce-checkout')]);
 
 // A placement override: change Checkout only, look, then put it back.
 const area = '[areas][checkout]';
-await admin.goto(settings);
-await plain();
+const checkout = admin.locator('section[aria-labelledby="cwcc-checkout"]');
+await openTab('placements');
 await admin.check(`[name="cwcc_settings${area}[mode]"][value="custom"]`);
 await field(`${area}[title]`).fill('Built for you in {lead_time}');
 await field(`${area}[text]`).fill('We email you when production starts and again when your order ships.');
@@ -125,13 +120,13 @@ await field(`${area}[style][background_color]`).fill('#fff4e0');
 await field(`${area}[style][accent_color]`).fill('#e08a00');
 await field(`${area}[style][border_radius]`).fill('6');
 await field(`${area}[style][border_radius]`).blur();
-await shoot(admin, 'settings-placement', [heading('Checkout'), after('Checkout', 'table[2]')]);
-await saveSettings();
+await shoot(admin, 'settings-placement', [checkout.locator('h2'), checkout.locator('table')]);
+await saveTab();
 await openCheckout();
 await shoot(shop, 'checkout-override', [shop.locator('.cwcc-order-notice').first()], 24);
 await admin.check(`[name="cwcc_settings${area}[mode]"][value="global"]`);
 await admin.check(`[name="cwcc_settings${area}[style_mode]"][value="global"]`);
-await saveSettings();
+await saveTab();
 
 await openCheckout();
 await shop.click('.wc-block-components-checkout-place-order-button');

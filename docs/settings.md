@@ -1,18 +1,17 @@
 # Settings
 
-All settings are on one screen: **WooCommerce → Casoware CraftClock**. It is also linked as **Settings** under the plugin's name on the Plugins screen. Administrators and shop managers can open and save it (the `manage_woocommerce` capability). Nothing applies until you press **Save Changes**.
+The settings are under **Casoware → CraftClock** in the admin menu. **Settings** under the plugin's name on the Plugins screen opens them too. Administrators and shop managers can open and save them (the `manage_woocommerce` capability).
 
-![WooCommerce admin menu with the Casoware CraftClock entry selected, next to the title of its settings screen](images/settings-menu.png)
+![Admin menu with the CraftClock entry under Casoware selected, next to the title and the four tabs of its settings screen](images/settings-menu.png)
 
-## Setup status
-
-![Setup status list: WooCommerce available, product tag found, current lead time 2-3 Weeks](images/settings-status.png)
-
-| Line | Meaning |
+| Tab | Holds |
 |---|---|
-| WooCommerce | Whether WooCommerce is active. |
-| Made-to-order product tag | The tag slug the plugin looks for, and whether a product tag with that slug exists. `not found yet` means no product is made to order until you create the tag or correct the slug, unless its [Availability](availability.md) says so. |
-| Current lead time | The saved lead time, or `not set`. |
+| [General](#general) | Product tag, lead time, and the words shown on items |
+| [Availability](#availability) | Texts and refunds for items with their own availability |
+| [Notice](#notice) | Title, message and look of the made-to-order notice |
+| [Placements](#placements) | Where the notice appears, and what differs there |
+
+**Save Changes** saves the tab you are on. Save before you go to another tab.
 
 ## General
 
@@ -20,7 +19,7 @@ All settings are on one screen: **WooCommerce → Casoware CraftClock**. It is a
 
 | Setting | Default | What it does |
 |---|---|---|
-| Made-to-order tag slug | `made-to-order` | The slug (not the name) of the product tag that marks a product as made to order. Left empty, no product is made to order by tag. |
+| Made-to-order tag slug | `made-to-order` | The slug (not the name) of the product tag that marks a product as made to order. A line below the field says so when no product tag has this slug. Left empty, no product is made to order by tag. |
 | Production lead time | empty | Plain text shown to shoppers, for example `2-3 Weeks`. Left empty, products are still marked as made to order, without a time. |
 | Made-to-order label | `Made to Order` | The wording shown on items. Also fills the `{made_to_order_label}` placeholder. |
 | In-stock line items | on | Shows an availability line under items that are not made to order, in the cart and checkout. |
@@ -41,11 +40,11 @@ For items with their own availability, see [what shoppers see](availability.md#w
 
 `[cwcc_lead_time]` prints the current lead time as plain text. Use it in pages, product descriptions or any block that runs shortcodes, for example: `Made in our workshop in [cwcc_lead_time].` It prints nothing when no lead time is set.
 
-## Items with their own availability
+## Availability
 
 These apply only to products and variations whose [Availability](availability.md) is set, on the item or on its product. The plugin's other texts stay as they are.
 
-![Settings for items with their own availability: the product page texts, the two notes, the added notice paragraph and refunded made-to-order units](images/settings-availability.png)
+![Availability tab: the product page texts, the two notes, the added notice paragraph and refunded made-to-order units](images/settings-availability.png)
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -58,11 +57,11 @@ These apply only to products and variations whose [Availability](availability.md
 
 The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and `{lead_time_suffix}` work in these texts. `{ready_quantity}` works only in **Note: more than are in stock**; elsewhere it shows 0.
 
-## Global notice
+## Notice
 
-![Global notice settings: title with placeholders and message text](images/settings-global-notice.png)
+![Notice tab: title with placeholders, message, colors, border, padding, margin and typography](images/settings-notice.png)
 
-The title and message of the order-level notice. The notice appears only when the cart or order contains at least one made-to-order item, and every placement uses this text unless you override it below. Line breaks in the message are kept. HTML is removed when you save.
+The title and message of the order-level notice. The notice appears only when the cart or order contains at least one made-to-order item. Every placement uses this text and look unless you give it [its own](#placements). Line breaks in the message are kept. HTML is removed when you save.
 
 The default message says that shipping times start after production and that all items ship together. **Change it if your store ships differently.**
 
@@ -78,9 +77,7 @@ The default title, `{made_to_order_label}{lead_time_suffix}`, therefore reads `M
 
 In the cart and checkout the placeholders use the current lead time. On order pages and in emails they use the lead time saved with that order.
 
-## Global formatting
-
-![Global formatting settings: colors, accent width, radius, padding, margin and typography](images/settings-global-formatting.png)
+### Formatting
 
 | Setting | Default | Range |
 |---|---|---|
@@ -92,40 +89,39 @@ In the cart and checkout the placeholders use the current lead time. On order pa
 | Font size, relative to the surrounding text | 0.95 em | 0.5 to 3 |
 | Line height | 1.45 | 1 to 3 |
 
-The form does not accept numbers outside the range.
+A number outside the range is saved as the nearest one inside it.
 
-## Placement overrides
+## Placements
 
-The notice has four placements, each with its own controls:
+![Placements tab: Cart, Checkout, Order page and Emails, each with Content and Formatting, and the summary on the admin order screen](images/settings-placements.png)
+
+The notice has four placements:
 
 | Placement | Where the notice appears |
 |---|---|
 | Cart | The totals column of the Cart block, or above the totals in the classic cart. |
 | Checkout | The order summary of the Checkout block, or above the payment methods in the classic checkout. |
-| Customer order details / confirmation | Below the order table on the order-received page and in **My account → Orders**. |
-| WooCommerce emails | Below the order table in order emails, including the new-order email the store receives. |
+| Order page | Below the order table on the order-received page and in **My account → Orders**. |
+| Emails | Below the order table in order emails, including the new-order email the store receives. Plain-text emails contain the title and message without formatting. |
 
-![Checkout placement set to custom content and custom formatting](images/settings-placement.png)
+Each one has two choices, and shows more fields only when a choice needs them:
 
 | Setting | Options |
 |---|---|
-| Content | **Use global** shows the global title and message. **Custom** uses the two fields below it. **Don't show here** hides the notice in this placement only. |
-| Custom title, Custom message | Used only with **Custom**. Placeholders work here too. If both are empty, no notice is shown. |
-| Formatting | **Use global formatting**, or **Custom formatting** to use this placement's own color, spacing and type controls. |
+| Content | **Use global** shows the title and message of the [Notice](#notice) tab. **Own** opens a title and a message for this placement. Placeholders work there too. If both are empty, no notice is shown. **Don't show here** hides the notice in this placement only. |
+| Formatting | **Use global**, or **Own** for colors, spacing and type of this placement. |
 
-Content and formatting are independent: a placement can keep the global text with its own colors. Switching back to global keeps the custom values saved for later.
+The choices are independent: a placement can keep the global text with its own colors. What you entered under **Own** is kept when you switch back to global.
+
+![Checkout placement with its own content and its own formatting](images/settings-placement.png)
 
 With the settings above, checkout shows:
 
 ![The made-to-order notice in checkout with a custom title, message and orange colors](images/checkout-override.png)
 
-Plain-text emails contain the title and message without formatting.
-
-## WooCommerce admin order screen
-
-![Admin summary settings: on/off checkbox and summary text](images/settings-admin-summary.png)
+### Admin order screen
 
 | Setting | Default | What it does |
 |---|---|---|
-| Admin summary | on | Shows one line on the admin screen of orders that contain made-to-order items. See [the order screen](orders.md#admin-order-screen). |
-| Admin summary text | `{made_to_order_label}{lead_time_suffix}` | The wording of that line. Takes the same placeholders, with the lead time saved on the order. |
+| Summary | on | Shows one line on the admin screen of orders that contain made-to-order items. See [the order screen](orders.md#admin-order-screen). |
+| Summary text | `{made_to_order_label}{lead_time_suffix}` | The wording of that line. Takes the same placeholders, with the lead time saved on the order. |

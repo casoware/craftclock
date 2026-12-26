@@ -11,7 +11,7 @@ This needs WooCommerce 11.3.1 or newer. See [With an older WooCommerce](#with-an
 | **Follow product** (variations) or **Follow the made-to-order tag** (products) | The default. A variation uses its product's choice. A product uses the tag. |
 | **In stock only** | Never made to order, also when the product has the tag. |
 | **Made to order only** | Always made to order, also without the tag. |
-| **In stock first, then made to order** | You give two numbers: how many are on the shelf, and how many more you can make. For simple products and variations. A variable product itself does not offer it, because each variation has its own numbers. |
+| **In stock first, then made to order** | You give two numbers: how many are on the shelf, and how many more you can make. For simple products and variations, not for a [variable product](#variable-products) itself. |
 
 Most items need one of the middle two. With them, WooCommerce's own stock settings decide whether the item can be bought, and the plugin does not change its stock.
 
@@ -24,7 +24,7 @@ The editor shows only the numbers that a choice uses:
 | **Made to order only**, with **Stock management** off | None. There is no limit. |
 | **In stock first, then made to order** | Two: **Quantity in stock (ready to ship)** and **Can be made to order**. |
 
-A variation set to **Follow product** shows the fields of its product's choice. While only the tag decides, WooCommerce's fields stay as they are.
+While only the tag decides, WooCommerce's fields stay as they are.
 
 ## Made to order only
 
@@ -47,6 +47,42 @@ A variation set to **Follow product** shows the fields of its product's choice. 
 The item is out of stock when both numbers are 0. Backorders are never used, and the item always tracks its stock: the plugin keeps backorders off and **Manage stock** on, also when quick edit, a bulk action or an import says otherwise.
 
 **WooCommerce's stock management must be on**, under **WooCommerce → Settings → Products → Inventory**. An item that did not count its own stock before starts with 0 in stock. With the store's stock management off, nothing can be counted, so the item is not for sale.
+
+## Variable products
+
+Recommended setup:
+
+1. On the product's **Inventory** tab, set **Availability** to the choice that most variations have, and leave **Stock management** off.
+2. Put the numbers on the variations: **Manage stock?** and a quantity, or **In stock first, then made to order** with its two numbers.
+3. Give the variations that differ a choice of their own. The [Bulk availability](#many-variations) tab does this for many at once.
+
+### The product's choice
+
+It is only the default for variations set to **Follow product**. A variation with a choice of its own ignores it.
+
+| On the product | Variations that follow it are |
+|---|---|
+| **Follow the made-to-order tag** | Made to order if the product has the tag, otherwise in stock |
+| **In stock only** | In stock, also with the tag |
+| **Made to order only** | Made to order, also without the tag |
+
+### Which quantity counts
+
+With **Stock management** on, the product has a quantity too. It is one number that several variations share. It is never added to a variation's own number.
+
+| The variation | Counts |
+|---|---|
+| **In stock first, then made to order** | Its own two numbers |
+| Any other choice, **Manage stock?** on | Its own quantity |
+| Any other choice, **Manage stock?** off, and **Stock management** on for the product | The product's quantity, together with all other variations like it |
+| Any other choice, both off | Nothing. There is no limit. |
+
+What a quantity stands for depends on the variation: units on the shelf with **In stock only**, units that can be made with **Made to order only**. With **Follow product**, it depends on what the variation follows.
+
+A line below the product's quantity says how many variations share it, as of the last save. Two setups cause trouble:
+
+- **Variations that share the quantity are partly in stock and partly made to order.** One number then counts units on the shelf and units to be made. The editor warns about this. Turn on **Manage stock?** on those variations.
+- **The product's quantity is used up** (at or below WooCommerce's **Out of stock threshold**). The shop then lists the whole product as out of stock, or on backorder if backorders are allowed there, although variations with their own units can still be bought. Enter a new quantity, or turn off **Stock management** on the product if no variation needs it. If the product has "in stock first" variations, the Inventory, Variations and Bulk availability tabs and the products list warn about this.
 
 ## How an order is allocated
 
@@ -78,7 +114,7 @@ If you ship a made-to-order unit from the shelf after all, lower **Quantity in s
 
 ## What shoppers see
 
-The examples use a lead time of `2-3 Weeks`. All wording [can be changed](settings.md#items-with-their-own-availability).
+The examples use a lead time of `2-3 Weeks`. All wording [can be changed](settings.md#availability).
 
 ### Product page
 
@@ -128,8 +164,6 @@ Open the product and go to **Product data → Inventory**.
 
 ![Inventory tab with Availability, Quantity in stock (ready to ship), Can be made to order and the Shoppers see line](images/product-inventory.png)
 
-On a variable product, the Availability on this tab applies to every variation set to **Follow product**.
-
 ### One variation
 
 Go to **Product data → Variations** and open the variation.
@@ -173,7 +207,7 @@ The numbers go down when WooCommerce takes stock for an order: when it is paid, 
 | What happens | Effect on the numbers |
 |---|---|
 | The order is cancelled, fails or is set back to pending | Each unit goes back to the number it came from. |
-| Refund with **Restock refunded items** | Made-to-order units go back first, to **Can be made to order** ([or to the shelf](settings.md#items-with-their-own-availability)), then shelf units. |
+| Refund with **Restock refunded items** | Made-to-order units go back first, to **Can be made to order** ([or to the shelf](settings.md#availability)), then shelf units. |
 | You raise a quantity on the order screen | Made-to-order units are used first if the order already has some, otherwise shelf units. |
 | You lower a quantity or remove a line | Made-to-order units go back first. |
 | You change a quantity while the order holds no stock, for example an unpaid order | Neither number changes. What the line says is decided again with the rules above. |
@@ -257,9 +291,6 @@ foreach ( array( 'product', 'variation' ) as $type ) {
 - `cwcc_may_tell_waiting_customers` returns what you passed when CraftClock is off, so your code needs no check for it.
 
 ## Things to check
-
-!!! warning "Stock managed on a variable product"
-    If a variable product tracks stock for the whole product and that quantity is used up (at or below WooCommerce's **Out of stock threshold**), the shop lists the product as out of stock, or on backorder if backorders are allowed there, whatever its variations have. Turn off **Stock management** on the product's Inventory tab. The Inventory, Variations and Bulk availability tabs and the products list warn about this.
 
 !!! warning "Back-in-stock mails"
     WooCommerce has one status, "in stock", for units on the shelf and units that can be made. When you raise **Can be made to order** on an item that was sold out, its status changes to in stock. A plugin that mails everyone who asked to be told when the item is back acts on that change, although nothing is on the shelf. If the plugin is [connected to CraftClock](#connect-another-plugin), you are [asked first](#customers-who-are-waiting). If not, check its mail text or pause it before you add made-to-order units.

@@ -5,7 +5,7 @@
 1. Download `casoware-craftclock.zip` from the [latest release](https://github.com/casoware/craftclock/releases/latest). Use that file, not GitHub's "Source code" archives.
 2. In WordPress, go to **Plugins → Add Plugin → Upload Plugin**, choose the zip and install it.
 3. Activate **Casoware CraftClock**.
-4. Go to **WooCommerce → Casoware CraftClock**.
+4. Go to **Casoware → CraftClock** to set the lead time and the notice, or follow [Set it up](index.md#set-it-up).
 
 ## Install over an existing copy
 

@@ -36,8 +36,8 @@ The plugin supports the Cart and Checkout blocks, the classic cart and checkout 
 
     ![Product tags box with the Made to order tag added](images/product-tag.png){ width="300" }
 
-4. Go to **WooCommerce → Casoware CraftClock**, enter your **Production lead time** and save.
-5. Read the [global notice](settings.md#global-notice) and change it to match how your store ships.
+4. Go to **Casoware → CraftClock**, enter your **Production lead time** and save.
+5. Read the [notice](settings.md#notice) and change it to match how your store ships.
 6. Put a made-to-order product and an in-stock product in a cart and place a test order.
 
 ## Known limits

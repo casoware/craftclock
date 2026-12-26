@@ -4,7 +4,7 @@
 
 ![Admin order screen with the line Made to Order 2-3 Weeks in the order details](images/admin-order.png)
 
-Orders with made-to-order items show one summary line in the order details. [Its text can be changed or switched off](settings.md#woocommerce-admin-order-screen).
+Orders with made-to-order items show one summary line in the order details. [Its text can be changed or switched off](settings.md#admin-order-screen).
 
 The `Availability` and `Production Lead Time` item fields are hidden from the items table on this screen to keep it readable. They are still stored on the order.
 

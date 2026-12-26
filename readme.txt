@@ -38,7 +38,7 @@ Every setting is documented with screenshots at https://casoware.github.io/craft
 1. Download `casoware-craftclock.zip` from https://github.com/casoware/craftclock/releases/latest.
 2. In WordPress, go to Plugins > Add Plugin > Upload Plugin, choose the zip, install and activate it.
 3. Go to Products > Tags and create a product tag with the slug `made-to-order`. Add it to each made-to-order product.
-4. Go to WooCommerce > Casoware CraftClock, enter the production lead time and review the notice text.
+4. Go to Casoware > CraftClock, enter the production lead time and save. Then review the text on the Notice tab.
 
 Uploading a newer zip over an existing copy keeps the settings and the data stored on orders.
 

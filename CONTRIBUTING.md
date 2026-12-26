@@ -10,7 +10,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 |---|---|
 | `casoware-craftclock.php` | Header, constants, class loader, bootstrap, HPOS and Blocks compatibility declarations |
 | `includes/class-plugin.php` | Cart, checkout, order, email and admin output; order snapshots; Store API data |
-| `includes/class-settings.php` | Defaults, sanitizing, settings screen, placeholder and placement resolution |
+| `includes/class-settings.php` | Defaults, sanitizing, admin menu, settings screen, placeholder and placement resolution |
 | `includes/class-blocks-integration.php` | Script and style registration for the Cart and Checkout blocks |
 | `includes/class-stock.php` | Availability modes, the two counts, the allocation function, cart and hold limits, product page text |
 | `includes/class-order-stock.php` | What an order promises; units taken and returned by orders |
@@ -25,6 +25,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `assets/js/blocks.js`, `assets/css/blocks.css` | The notice in the Cart and Checkout blocks |
 | `assets/js/product.js` | Product page text that follows the chosen quantity |
 | `assets/js/admin.js`, `assets/css/admin.css` | Product editor and admin badges |
+| `assets/css/settings.css` | Settings screen, including which fields are hidden |
 | `assets/js/waiting-customers.js` | The question before saving. Loaded only when customers wait. |
 | `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
 | `bin/build-zip.sh` | Builds the installable zip |
@@ -66,7 +67,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 
 ### Settings, escaping and text
 
-- All settings live in one option, registered with the Settings API. A new setting needs a default in `defaults()`, a line in `sanitize_settings()` and a field on the screen. `get_all()` merges saved values over defaults, so older saved data must keep working.
+- All settings live in one option, registered with the Settings API. A new setting needs a default in `defaults()`, a line in `sanitize_all()`, its key in the tab that shows it (`TABS`) and a field on that tab. Saving a tab changes only the settings listed for it. `get_all()` merges saved values over defaults, so older saved data must keep working.
 - Sanitize on save, escape on output (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`). Colors go through `sanitize_hex_color`, numbers through `sanitize_number` with a range. Settings text is plain text, never HTML.
 - The settings screen and saving both use `Settings::CAPABILITY` (`manage_woocommerce`). Saving goes through `options.php`, which would require `manage_options` without the `option_page_capability_cwcc_settings` filter.
 - User-facing strings are translatable with the `casoware-craftclock` text domain, which equals the slug.
@@ -100,6 +101,7 @@ Existing sites store or depend on these:
 | Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
 | Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
+| Admin pages | `casoware`, the menu that all Casoware plugins share: each one adds it only if it is not there yet. `casoware-craftclock`, the settings screen |
 | Meta for an open question | `_cwcc_waiting_question` |
 | Hooks for other plugins | `cwcc_waiting_customers`, `cwcc_may_tell_waiting_customers`, `cwcc_tell_waiting_customers`, including their arguments |
 | REST field | `casoware_craftclock`, including its fields |
