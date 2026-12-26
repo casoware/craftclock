@@ -214,6 +214,17 @@ $while_kept( $item, static fn() => $rest( 'PUT', 'orders/' . $order->get_id(), a
 $finish( $order );
 check( 'the other line was never counted: stays so', array( array( 3, 3 ), array( 0, 4 ) ), array( buckets( $late ), buckets( $item ) ) );
 
+// A copy of the order has the same values on its line. They are not about the copy.
+$item  = bucket_product( 1, 2 );
+$order = $paid( array( array( $item, 3 ) ), $item );
+$copy  = create_order( array( array( $item, 1 ) ), 'pending' );
+wc_update_order_item_meta( array_key_first( $copy->get_items() ), Order_Stock::DUE_META, wc_get_order_item_meta( array_key_first( $order->get_items() ), Order_Stock::DUE_META ) );
+$finish( $order );
+reload_order( $order )->update_status( 'cancelled' );
+check( 'copied: holds nothing', array( 1, 2 ), array_values( Stock::get_free_quantities( reload_product( $item ) ) ) );
+reload_order( $copy )->delete( true );
+check( 'copied: takes nothing', array( 1, 2 ), buckets( $item ) );
+
 // The order screen. The first line comes with a new quantity, which is not saved either.
 $other_item = bucket_product( 5, 0 );
 $item  = bucket_product( 1, 2 );

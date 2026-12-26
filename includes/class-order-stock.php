@@ -26,10 +26,14 @@ final class Order_Stock {
 	const PRODUCT_META             = '_cwcc_product_id';
 
 	/**
-	 * What is due, as "units the line is for:units to return for refunds". The first is empty when only refunds are due, and
-	 * does not know about refunds, so that it stays right when another request returns units at the same time.
+	 * What is due, as "line ID:units the line is for:units to return for refunds". The second is empty when only refunds are
+	 * due, and does not know about refunds, so that it stays right when another request returns units at the same time.
+	 * Copies of a line, on a refund or in a duplicated order, still have the ID of the first line. Nothing is due for them.
 	 */
 	const DUE_META = '_cwcc_units_due';
+
+	/** Whether something is due for the line that "due" is the DUE_META of. For $wpdb->prepare(). */
+	private const IS_DUE_SQL = "due.meta_value LIKE CONCAT( due.order_item_id, ':%%' )";
 
 	/** Value of DUE_META when nothing is due any more. */
 	private const NOTHING_DUE = '-';
@@ -909,9 +913,9 @@ final class Order_Stock {
 	 */
 	private static function get_due( $item ): ?array {
 		$due = explode( ':', (string) $item->get_meta( self::DUE_META ) );
-		return 2 !== count( $due ) ? null : array(
-			'quantity' => '' === $due[0] ? null : (int) $due[0],
-			'refunded' => (int) $due[1],
+		return 3 !== count( $due ) || (int) $due[0] !== $item->get_id() ? null : array(
+			'quantity' => '' === $due[1] ? null : (int) $due[1],
+			'refunded' => (int) $due[2],
 		);
 	}
 
@@ -948,7 +952,7 @@ final class Order_Stock {
 		global $wpdb;
 		$meta   = $wpdb->order_itemmeta;
 		$number = array( Stock::class, 'get_number_sql' );
-		$units  = $number( "SUBSTRING_INDEX( due.meta_value, ':', 1 )" ) . ' - ' . $number( "SUBSTRING_INDEX( due.meta_value, ':', -1 )" ) . ' - ' . $number( "COALESCE( returned.meta_value, '0' )" ) . ' - ' . $number( "COALESCE( taken.meta_value, '0' )" );
+		$units  = $number( "SUBSTRING_INDEX( SUBSTRING_INDEX( due.meta_value, ':', 2 ), ':', -1 )" ) . ' - ' . $number( "SUBSTRING_INDEX( due.meta_value, ':', -1 )" ) . ' - ' . $number( "COALESCE( returned.meta_value, '0' )" ) . ' - ' . $number( "COALESCE( taken.meta_value, '0' )" );
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		return $wpdb->prepare(
 			"SELECT STRAIGHT_JOIN COALESCE( SUM( GREATEST( 0, $units ) ), 0 ) FROM $meta due
@@ -956,7 +960,7 @@ final class Order_Stock {
 			JOIN $meta item ON item.order_item_id = due.order_item_id AND item.meta_key IN ( '_product_id', '_variation_id' ) AND item.meta_value = %s
 			LEFT JOIN $meta returned ON returned.order_item_id = due.order_item_id AND returned.meta_key = '_restock_refunded_items'
 			LEFT JOIN $meta taken ON taken.order_item_id = due.order_item_id AND taken.meta_key = '_reduced_stock'
-			WHERE due.meta_key = %s",
+			WHERE due.meta_key = %s AND " . self::IS_DUE_SQL,
 			$exclude_order_id,
 			(string) $product_id,
 			self::DUE_META
@@ -1025,7 +1029,7 @@ final class Order_Stock {
 			$due      = self::get_due( $item );
 			$quantity = $get_quantity ? $get_quantity( $item ) : $due['quantity'] ?? '';
 			try {
-				self::set_due( $item, $quantity . ':' . ( $refunded + ( $due['refunded'] ?? 0 ) ) );
+				self::set_due( $item, $item->get_id() . ':' . $quantity . ':' . ( $refunded + ( $due['refunded'] ?? 0 ) ) );
 				return;
 			} catch ( Busy $error ) {
 				++$tries;
