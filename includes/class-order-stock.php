@@ -1020,11 +1020,13 @@ final class Order_Stock {
 	 * @param int $order_id Order ID.
 	 */
 	public static function finish_active( $order_id ): void {
-		if ( isset( self::$planned[ $order_id ] ) ) {
-			unset( self::$planned[ $order_id ] );
-		} elseif ( self::find_due_orders( (int) $order_id ) ) {
-			self::finish( $order_id );
+		$order = isset( self::$planned[ $order_id ] ) || ! self::find_due_orders( (int) $order_id ) ? null : wc_get_order( $order_id );
+		if ( $order instanceof \WC_Order ) {
+			self::plan( $order->get_id() );
+			// The scheduled action does it when somebody else keeps the items. Waiting here would add up in a bulk action.
+			Stock::locked( self::get_lock_ids( $order ), static fn() => self::finish( $order_id ), true );
 		}
+		unset( self::$planned[ $order_id ] );
 	}
 
 	/**
