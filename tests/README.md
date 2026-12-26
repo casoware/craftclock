@@ -37,4 +37,6 @@ Cases named `bucket-*`, `admin-*` and `rest-*`, and `last-units`, need the WooCo
 
 Each case starts with the baseline plugin settings (lead time `2-3 Weeks`) and no captured mail. The database is shared by all cases and kept between re-runs, so create the products a case changes. After an HTTP request, read objects with `reload_product()` or `reload_order()`.
 
+Nothing runs in the background: WP-Cron and the runner of Action Scheduler are off. A case that needs a scheduled action runs it itself.
+
 A run also fails when `debug.log` holds a PHP error from the plugin or the tests.

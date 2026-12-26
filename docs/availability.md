@@ -148,7 +148,7 @@ The **Bulk availability** tab of a variable product lists every variation with i
 - Press **Update** on the product to save. Only what you changed is saved.
 - If a sale or another person changed a value since the table was loaded, it is not overwritten. A message names it.
 
-In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf. For **Made to order only** items it is the number that can be made.
+In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf. For **Made to order only** items it is the number that can be made. If units of an item with two numbers were sold since you opened the form or quick edit, a number you typed is not saved, and a message tells you the current one.
 
 ## Badges
 

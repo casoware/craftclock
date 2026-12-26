@@ -17,6 +17,10 @@ add_filter(
 	2
 );
 
+// Action Scheduler's own requests: once an admin page has sent the first, each sends the next after five seconds for as long
+// as WooCommerce has something to do, which here is always. Each is a visitor who repairs items while a case counts its own.
+add_filter( 'action_scheduler_allow_async_request_runner', '__return_false' );
+
 // "engraving" with an item makes a cart line of its own, as plugins for extra options do.
 add_filter(
 	'woocommerce_add_cart_item_data',
