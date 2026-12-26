@@ -392,3 +392,28 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 	check( "$path, ordinary items: as in WooCommerce", array( null, array( 1 ) ), array( Shopper::order_from( $place( $shopper ) ), $holds( $item, $older ) ) );
 }
 delete_option( 'cwcc_test_left_payment' );
+
+// A database that does not give locks: orders with nothing but ordinary items do not need any.
+$no_locks = static fn( $query ) => str_starts_with( $query, "SELECT GET_LOCK( 'cwcc_" ) ? 'SELECT NULL' : $query;
+$answer   = static function ( callable $do ): string {
+	try {
+		$do();
+	} catch ( Exception $error ) {
+		return $error->getMessage();
+	} finally {
+		$notices = implode( ' ', array_column( wc_get_notices( 'error' ), 'notice' ) );
+		wc_clear_notices();
+	}
+	return $notices;
+};
+foreach ( array( 'ordinary' => array( $plain(), '' ), 'not counted' => array( simple_product(), '' ), 'two counts' => array( bucket_product( 1, 5 ), 'being changed right now' ) ) as $name => list( $item, $message ) ) {
+	foreach ( array( 'the pay page' => 'woocommerce_before_pay_action', 'the Store API' => 'woocommerce_store_api_checkout_order_processed', 'the classic checkout' => 'woocommerce_checkout_order_created' ) as $where => $action ) {
+		$order = $unpaid( $item, 1 );
+		wc_release_stock_for_order( $order );
+		add_filter( 'query', $no_locks );
+		$said = $answer( static fn() => do_action( $action, reload_order( $order ) ) );
+		remove_filter( 'query', $no_locks );
+		wc_release_stock_for_order( $order );
+		check( "no locks, $name, $where", $message, $message && str_contains( $said, $message ) ? $message : $said );
+	}
+}

@@ -1489,8 +1489,11 @@ final class Order_Stock {
 			}
 		}
 		try {
-			// Under the lock, so that units that another order is just taking are not subtracted twice.
-			Stock::locked( self::get_lock_ids( $order ), static fn() => self::check_supply( $order, $lines ) );
+			// Under the lock, so that units that another order is just taking are not subtracted twice. Not for orders with
+			// nothing but ordinary items: these are paid as always, also when the database gives no lock.
+			if ( array_filter( $lines, array( __CLASS__, 'has_supply' ) ) ) {
+				Stock::locked( self::get_lock_ids( $order ), static fn() => self::check_supply( $order, $lines ) );
+			}
 		} catch ( Busy $error ) {
 			throw $error;
 		} catch ( \Exception $error ) {
@@ -1542,7 +1545,7 @@ final class Order_Stock {
 		}
 		foreach ( $lines as $line ) {
 			$product = $line['product'];
-			if ( ( ! $line['has_mode'] && ! isset( $line['split'] ) ) || ! $product->managing_stock() || $product->backorders_allowed() ) {
+			if ( ! self::has_supply( $line ) ) {
 				continue;
 			}
 			$free = Stock::is_bucket( $product )
@@ -1553,6 +1556,15 @@ final class Order_Stock {
 				throw new \Exception( esc_html( sprintf( __( 'There are not enough units of “%1$s” for this order. Available: %2$d.', 'casoware-craftclock' ), $product->get_name(), $free ) ) );
 			}
 		}
+	}
+
+	/**
+	 * Whether there is a number of units that check_supply() compares a line with.
+	 *
+	 * @param array $line Line from get_lines().
+	 */
+	private static function has_supply( array $line ): bool {
+		return ( $line['has_mode'] || isset( $line['split'] ) ) && $line['product']->managing_stock() && ! $line['product']->backorders_allowed();
 	}
 
 	/**
