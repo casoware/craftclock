@@ -36,6 +36,31 @@ foreach ( array(
 
 $customer = 'customer-' . wp_rand();
 wp_insert_user( array( 'user_login' => $customer, 'user_pass' => $customer, 'role' => 'editor' ) );
-$page = Shopper::admin( $customer, $customer )->get( $screen );
+$editor = Shopper::admin( $customer, $customer );
+$page   = $editor->get( $screen );
 check( 'not for an editor', array( 403, false ), array( $page['status'], str_contains( $page['body'], 'Production lead time' ) ) );
+
+// The menu itself is open to everybody, its entries are not.
+update_option( 'cwcc_test_other_menu', 'open' );
+$has_menu = static fn( Shopper $user ): array => array( str_contains( $body = $user->get( '/wp-admin/profile.php' )['body'], 'id="adminmenu"' ), str_contains( $body, '>Casoware<' ) );
+check( 'no menu for a user without entries', array( true, false ), $has_menu( $editor ) );
+check( 'the menu for a user with entries', array( true, true ), $has_menu( $manager ) );
 delete_option( 'cwcc_test_other_menu' );
+
+// The guard on its own, also when several plugins run it.
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+wp_set_current_user( get_user_by( 'login', $login )->ID );
+foreach ( array( 'without an entry' => false, 'with an entry' => true ) as $name => $has_entry ) {
+	$GLOBALS['menu']    = array();
+	$GLOBALS['submenu'] = array();
+	add_menu_page( 'Other menu', 'Other menu', 'read', 'other-menu' );
+	add_menu_page( 'Casoware', 'Casoware', 'read', 'casoware' );
+	add_submenu_page( 'casoware', 'Closed', 'Closed', 'manage_options', 'casoware-closed' );
+	if ( $has_entry ) {
+		add_submenu_page( 'casoware', 'Open', 'Open', 'manage_woocommerce', 'casoware-open' );
+	}
+	foreach ( array( 'once', 'twice' ) as $times ) {
+		Casoware\CraftClock\Settings::remove_empty_menu();
+		check( "$name, $times", $has_entry ? array( 'other-menu', 'casoware' ) : array( 'other-menu' ), array_values( array_column( $GLOBALS['menu'], 2 ) ) );
+	}
+}

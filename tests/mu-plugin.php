@@ -128,13 +128,14 @@ if ( ! defined( 'WP_CLI' ) && get_option( 'cwcc_test_integration' ) ) {
 }
 
 // Another plugin with an entry in the Casoware menu. "first": it runs before this plugin and adds the menu. "last": after it.
+// "open": as "first", and users who can open none of the entries may see the menu itself.
 if ( get_option( 'cwcc_test_other_menu' ) ) {
 	$add_other = static function (): void {
 		add_action(
 			'admin_menu',
 			static function (): void {
 				if ( ! isset( $GLOBALS['admin_page_hooks']['casoware'] ) ) {
-					add_menu_page( 'Casoware', 'Casoware', 'manage_woocommerce', 'casoware', '', 'none', '55.4' );
+					add_menu_page( 'Casoware', 'Casoware', 'open' === get_option( 'cwcc_test_other_menu' ) ? 'read' : 'manage_woocommerce', 'casoware', '', 'none', '55.4' );
 				}
 			},
 			9
@@ -147,5 +148,5 @@ if ( get_option( 'cwcc_test_other_menu' ) ) {
 			}
 		);
 	};
-	'first' === get_option( 'cwcc_test_other_menu' ) ? $add_other() : add_action( 'plugins_loaded', $add_other );
+	'last' === get_option( 'cwcc_test_other_menu' ) ? add_action( 'plugins_loaded', $add_other ) : $add_other();
 }

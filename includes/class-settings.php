@@ -34,6 +34,7 @@ final class Settings {
 	public static function init(): void {
 		add_action( 'admin_menu', array( __CLASS__, 'add_menu' ), 9 );
 		add_action( 'admin_menu', array( __CLASS__, 'add_settings_page' ) );
+		add_action( 'admin_menu', array( __CLASS__, 'remove_empty_menu' ), 999 );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
 		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
 		add_filter( 'option_page_capability_' . self::OPTION_GROUP, array( __CLASS__, 'get_capability' ) );
@@ -220,6 +221,15 @@ final class Settings {
 			2
 		);
 		remove_submenu_page( self::MENU_SLUG, self::MENU_SLUG ); // WordPress repeats the menu as its first entry. It has no page.
+	}
+
+	/**
+	 * Remove the Casoware menu for a user who can open none of its entries. Every Casoware plugin does this.
+	 */
+	public static function remove_empty_menu(): void {
+		if ( empty( $GLOBALS['submenu'][ self::MENU_SLUG ] ) ) {
+			remove_menu_page( self::MENU_SLUG );
+		}
 	}
 
 	/**
