@@ -228,7 +228,7 @@ final class Plugin {
 	 * @return array
 	 */
 	public static function refresh_classic_checkout_notice( $fragments ) {
-		if ( self::cart_has_mode() ) {
+		if ( Stock::is_used() ) {
 			$fragments['.cwcc-checkout-notice'] = wp_kses_post( self::get_classic_checkout_notice() );
 		}
 		return $fragments;
@@ -722,12 +722,12 @@ final class Plugin {
 	}
 
 	/**
-	 * Notice for the classic checkout page. Stock can change while the page is open, so with items that depend on it
-	 * the notice has a container that can be filled later.
+	 * Notice for the classic checkout page. Stock and availability can change while the page is open, so in stores with
+	 * availability per item the notice has a container that can be filled later.
 	 */
 	private static function get_classic_checkout_notice(): string {
 		$notice = self::cart_has_made_to_order() ? self::get_notice_html( 'checkout', self::get_lead_time() ) : '';
-		return self::cart_has_mode() ? '<div class="cwcc-checkout-notice">' . $notice . '</div>' : $notice;
+		return Stock::is_used() ? '<div class="cwcc-checkout-notice">' . $notice . '</div>' : $notice;
 	}
 
 	/**

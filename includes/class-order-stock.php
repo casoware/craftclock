@@ -1289,7 +1289,7 @@ final class Order_Stock {
 			);
 			Plugin::flag_order( $order, true );
 			Stock::forget_cart_allocation();
-		} elseif ( null === $shown['lead_time'] ) {
+		} elseif ( null === $shown['units'] && null === $shown['lead_time'] ) {
 			return '';
 		} else {
 			$splits = Stock::allocate( $lines );
@@ -1302,8 +1302,8 @@ final class Order_Stock {
 			$id            = $line['product']->get_id();
 			$names[ $id ]  = $line['item']->get_name();
 			$totals[ $id ] = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
-			// Without a mode only the product tag decides, and that is no question of units.
-			$units[ $id ] = $line['has_mode'] && null !== $shown['units'] ? $shown['units'][ $id ] ?? 0 : PHP_INT_MAX;
+			// Also for an item without a mode: it can have lost it, or got the product tag, since the page was shown.
+			$units[ $id ] = null === $shown['units'] ? PHP_INT_MAX : $shown['units'][ $id ] ?? 0;
 		}
 		$has_other_time = null !== $shown['lead_time'] && Plugin::get_lead_time_id() !== $shown['lead_time'];
 		$has_other_unit = false;

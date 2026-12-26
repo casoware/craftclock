@@ -112,7 +112,7 @@ These are not stopped:
 
 - wallet buttons and apps that order without the checkout page;
 - a classic theme whose own `review-order.php` leaves out the hook `woocommerce_review_order_after_cart_contents`;
-- an item that gets the made-to-order tag while a checkout page is open.
+- an item that gets the made-to-order tag while a checkout page is open, in a store where no item has its own availability.
 
 The order, its confirmation and its emails still say what is made to order.
 
