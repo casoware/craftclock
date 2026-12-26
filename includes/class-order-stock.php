@@ -1225,18 +1225,20 @@ final class Order_Stock {
 	 * @return array{ready:int,made_to_order:int}
 	 */
 	private static function decide_line( \WC_Order $order, \WC_Order_Item_Product $item ): array {
-		$product = $item->get_product();
 		return Stock::locked(
 			self::get_lock_ids( $order, $item ),
-			static function () use ( $order, $item, $product ): array {
+			static function () use ( $order, $item ): array {
 				// Another request may have edited the line again, or confirmed the payment.
-				if ( ! $product || ! self::refresh( $item ) ) {
+				if ( ! self::refresh( $item ) ) {
 					return self::pair( 0, 0 );
 				}
 				if ( $item->get_meta( '_reduced_stock' ) ) {
 					self::adjust_line( false, $item, -1 );
 				}
-				if ( self::is_outdated( $item ) ) {
+				// With units it can be outdated only because of another request, which adjusts it next. Which item the units are
+				// from must stay on the line until then.
+				$product = $item->get_product();
+				if ( $product && ! $item->get_meta( '_reduced_stock' ) && self::is_outdated( $item ) ) {
 					self::decide( $order, $item, $product );
 					Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
 				}

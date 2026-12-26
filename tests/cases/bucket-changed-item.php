@@ -6,6 +6,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
+use Casoware\CraftClock\Order_Stock;
 use Casoware\CraftClock\Stock;
 
 require_once dirname( __DIR__ ) . '/rest.php';
@@ -106,6 +107,24 @@ for ( $round = 1; $round <= 4; $round++ ) {
 	reload_order( $order )->update_status( 'cancelled' );
 	check( "together, round $round: every unit is back where it came from", array( array( 5, 0 ), array( 1, 0 ), array( 0, 3 ) ), $stock( $other, $ready, $made ) );
 }
+
+// The way two of them meet: one has read the line while the units of its first item were being returned. When it goes on,
+// another one has written a new item, and writes the quantity while this one changes the units.
+list( $ready, $made ) = $make( false );
+$order                = create_order( array( array( $made, 2 ) ) );
+$late                 = $line( $order );
+$late->delete_meta_data( '_reduced_stock' );
+$late->update_meta_data( '_cwcc_product_id', $ready->get_id() );
+$write = static fn( string $key, int $value ) => $GLOBALS['wpdb']->update( $GLOBALS['wpdb']->prefix . 'woocommerce_order_itemmeta', array( 'meta_value' => $value ), array( 'order_item_id' => $late->get_id(), 'meta_key' => $key ) );
+$write( '_product_id', $ready->get_id() );
+$next = static fn() => $write( '_qty', 1 );
+add_action( 'woocommerce_update_product', $next );
+Order_Stock::follow_edit( $late );
+remove_action( 'woocommerce_update_product', $next );
+wc_maybe_adjust_line_item_product_stock( $line( $order ) );
+check( 'read half way: units', array( array( 0, 0 ), array( 0, 3 ) ), $stock( $ready, $made ) );
+reload_order( $order )->update_status( 'cancelled' );
+check( 'read half way: every unit is back where it came from', array( array( 1, 0 ), array( 0, 3 ) ), $stock( $ready, $made ) );
 
 // The order's warning goes with its only made-to-order line.
 $ready = bucket_product( 2, 0 );
