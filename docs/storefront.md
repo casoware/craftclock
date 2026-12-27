@@ -18,13 +18,15 @@ The same lines, note and paragraph appear in checkout. The paragraph is not repe
 
 ## Items with parts in rows of their own
 
-Another plugin can sell an item together with parts that are cart and order lines of their own, and hide the rows of these parts. The visible row then speaks for all of them, in the cart, at checkout, on order pages and in emails:
+Another plugin can sell an item together with parts that are cart and order lines of their own, and hide the rows of these parts. The visible row then speaks for all of them, in the cart, at checkout, on order pages and in emails to the customer:
 
 - `Made to Order` with the lead time if any unit of the item or of its parts is made to order. Otherwise `In Stock`.
 - A note about a part starts with the name of that part, such as `Walnut Top: Only 1 available to ship immediately`.
 - The reason "this order contains other made-to-order items" is given only if there is one outside of the item and its parts.
 - The notice suggests a separate order only if a whole visible row, with all its parts, could ship sooner that way.
 - If checkout stops because of a part, the message names the item and then the part, such as `Oak Side Table (Walnut Top)`.
+
+Emails to the store, such as the one about a new order, show each line with its own availability, so that you make the right part.
 
 Only the display changes. Units are counted and [stored](orders.md#what-is-saved-at-checkout) for each line, and the admin order screen, the REST API and webhooks show every line with its own availability.
 

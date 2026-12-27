@@ -30,7 +30,7 @@ add_filter(
 /*
  * Items made of parts, as another plugin sells them. "part_of" with an item is the cart key of the item that it belongs to,
  * and the order lines remember it. With the option "cwcc_test_hidden_parts" the rows of parts are not shown, and the
- * function says which rows belong together. Its values: "yes"; "shown": the rows are shown all the same, as by a template that
+ * function says which rows belong together. Emails to the store list them all the same. Its values: "yes"; "shown": the rows are shown all the same, as by a template that
  * does not ask; or something that the function must not return.
  */
 add_filter(
@@ -81,7 +81,9 @@ if ( get_option( 'cwcc_test_hidden_parts' ) ) {
 		foreach ( array( 'cart_item', 'checkout_cart_item', 'widget_cart_item' ) as $place ) {
 			add_filter( "woocommerce_{$place}_visible", static fn( $visible, $row ) => $visible && ! isset( $row['part_of'] ), 10, 2 );
 		}
-		add_filter( 'woocommerce_order_item_visible', static fn( $visible, $item ) => $visible && ! $item->get_meta( '_test_part_of' ), 10, 2 );
+		$is_for_store = false;
+		add_action( 'woocommerce_email_order_details', static function ( $order, $sent_to_admin ) use ( &$is_for_store ): void { $is_for_store = $sent_to_admin; }, 0, 2 );
+		add_filter( 'woocommerce_order_item_visible', static function ( $visible, $item ) use ( &$is_for_store ) { return $visible && ( $is_for_store || ! $item->get_meta( '_test_part_of' ) ); }, 10, 2 );
 	}
 }
 
