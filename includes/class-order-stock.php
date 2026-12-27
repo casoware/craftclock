@@ -1344,12 +1344,12 @@ final class Order_Stock {
 		}
 
 		$totals = array();
-		$names  = array();
+		$items  = array();
 		$units  = array();
 		foreach ( $lines as $key => $line ) {
-			$id            = $line['product']->get_id();
-			$names[ $id ]  = $line['item']->get_name();
-			$totals[ $id ] = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
+			$id             = $line['product']->get_id();
+			$items[ $id ][] = $line['item'];
+			$totals[ $id ]  = self::pair( ( $totals[ $id ]['ready'] ?? 0 ) + $splits[ $key ]['ready'], ( $totals[ $id ]['made_to_order'] ?? 0 ) + $splits[ $key ]['made_to_order'] );
 			// Also for an item without a mode: it can have lost it, or got the product tag, since the page was shown.
 			$units[ $id ] = null === $shown['units'] ? PHP_INT_MAX : $shown['units'][ $id ] ?? 0;
 		}
@@ -1360,10 +1360,10 @@ final class Order_Stock {
 			$is_more        = $total['made_to_order'] > $units[ $id ];
 			$has_other_unit = $has_other_unit || $is_more;
 			if ( $is_more || ( $has_other_time && $total['made_to_order'] > 0 ) ) {
-				$changes[] = array( $names[ $id ], $total );
+				$changes[] = array( $items[ $id ], $total );
 			}
 		}
-		return self::describe_changes( $changes, ! $has_other_unit );
+		return self::describe_changes( $order, $changes, ! $has_other_unit );
 	}
 
 	/**
@@ -1387,26 +1387,27 @@ final class Order_Stock {
 					}
 					self::set_promise( $line['item'], $line['product'], $split, Plugin::get_lead_time() );
 					$line['item']->save();
-					$changes[] = array( $line['item']->get_name(), $split );
+					$changes[] = array( array( $line['item'] ), $split );
 				}
 				return $changes;
 			}
 		);
 		Plugin::flag_order( $order, false, true );
 		Stock::forget_cart_allocation();
-		return self::describe_changes( $changes );
+		return self::describe_changes( $order, $changes );
 	}
 
 	/**
-	 * @param array $changes      Name and new split of each changed item.
-	 * @param bool  $is_time_only Whether only the lead time is another one.
+	 * @param \WC_Order $order        Order.
+	 * @param array     $changes      Lines and new split of each changed item.
+	 * @param bool      $is_time_only Whether only the lead time is another one.
 	 * @return string Message for the shopper, '' when nothing changed.
 	 */
-	private static function describe_changes( array $changes, bool $is_time_only = false ): string {
+	private static function describe_changes( \WC_Order $order, array $changes, bool $is_time_only = false ): string {
 		if ( ! $changes ) {
 			return '';
 		}
-		$texts = array_map( static fn( array $change ): string => $change[0] . ': ' . Plugin::describe_split( $change[1], Plugin::get_lead_time() ), $changes );
+		$texts = array_map( static fn( array $change ): string => self::name_lines( $order, $change[0] ) . ': ' . Plugin::describe_split( $change[1], Plugin::get_lead_time() ), $changes );
 		return sprintf(
 			$is_time_only
 				/* translators: %s: items with their new lead time, such as "Oak Side Table: Made to Order (2-3 Weeks)". */
@@ -1415,6 +1416,40 @@ final class Order_Stock {
 				: __( 'Availability has changed. %s. Please check your order and place it again.', 'casoware-craftclock' ),
 			implode( '; ', $texts )
 		);
+	}
+
+	/**
+	 * Name an item with all its lines. Lines that the shopper sees have the same name.
+	 *
+	 * @param \WC_Order_Item_Product[] $items Order lines of one item.
+	 */
+	private static function name_lines( \WC_Order $order, array $items ): string {
+		$names = array();
+		foreach ( $items as $item ) {
+			$own  = $item->get_name();
+			$name = self::name_line( $order, $item, $own );
+
+			$names[ $name === $own ? '' : $name ] = $name;
+		}
+		return implode( ', ', $names );
+	}
+
+	/**
+	 * Name an order line so that the shopper recognizes it. For a part whose line another plugin does not show, that takes
+	 * the name of the line that stands for it.
+	 *
+	 * @param string $name Name of the item.
+	 */
+	private static function name_line( \WC_Order $order, \WC_Order_Item_Product $item, string $name ): string {
+		foreach ( $order->get_items() as $main ) {
+			foreach ( array_slice( Plugin::get_shown_rows( $main ), 1 ) as $part ) {
+				if ( $part->get_id() === $item->get_id() ) {
+					/* translators: 1: name of an item, 2: name of a part that belongs to it. */
+					return sprintf( __( '%1$s (%2$s)', 'casoware-craftclock' ), $main->get_name(), $name );
+				}
+			}
+		}
+		return $name;
 	}
 
 	/**
@@ -1474,7 +1509,7 @@ final class Order_Stock {
 			// WooCommerce checks this only for orders whose payment failed before.
 			if ( Stock::is_uncounted( $line['product'] ) ) {
 				/* translators: %s: product name. */
-				throw new \Exception( esc_html( sprintf( __( '“%s” is out of stock, so this order cannot be paid for.', 'casoware-craftclock' ), $line['product']->get_name() ) ) );
+				throw new \Exception( esc_html( sprintf( __( '“%s” is out of stock, so this order cannot be paid for.', 'casoware-craftclock' ), self::name_line( $order, $line['item'], $line['product']->get_name() ) ) ) );
 			}
 			if ( Stock::is_bucket( $line['product'] ) ) {
 				$id            = $line['product']->get_id();
@@ -1506,11 +1541,11 @@ final class Order_Stock {
 		foreach ( array_filter( $order->get_items(), array( __CLASS__, 'is_outdated' ) ) as $item ) {
 			$split = self::decide_line( $order, $item );
 			if ( $split['made_to_order'] > 0 ) {
-				$changes[] = array( $item->get_name(), $split );
+				$changes[] = array( array( $item ), $split );
 			}
 		}
 		if ( $changes ) {
-			return self::describe_changes( $changes );
+			return self::describe_changes( $order, $changes );
 		}
 
 		$promised = array();
@@ -1553,7 +1588,7 @@ final class Order_Stock {
 				: max( 0, Stock::read_quantities( $product )['ready'] - (int) wc_get_held_stock_quantity( $product, $order->get_id() ) );
 			if ( $wanted[ $product->get_stock_managed_by_id() ] > $free ) {
 				/* translators: 1: product name, 2: number of units. */
-				throw new \Exception( esc_html( sprintf( __( 'There are not enough units of “%1$s” for this order. Available: %2$d.', 'casoware-craftclock' ), $product->get_name(), $free ) ) );
+				throw new \Exception( esc_html( sprintf( __( 'There are not enough units of “%1$s” for this order. Available: %2$d.', 'casoware-craftclock' ), self::name_line( $order, $line['item'], $product->get_name() ), $free ) ) );
 			}
 		}
 	}
@@ -1894,7 +1929,7 @@ final class Order_Stock {
 	 *
 	 * @param \WC_Order_Item $item Order line.
 	 */
-	private static function is_outdated( $item ): bool {
+	public static function is_outdated( $item ): bool {
 		return ( self::is_replaced( $item ) || ( null !== self::get_stored_promise( $item ) && null === self::get_promise( $item ) ) ) && $item->get_order() instanceof \WC_Order;
 	}
 

@@ -87,6 +87,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - The page counts the units of the shopper's own unpaid order as theirs. When they place another order instead, `Order_Stock::release_older_order()` ends the hold of the first, so that the checkout agrees with the page.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
+- Another plugin can hide the rows of parts and say which rows a visible row stands for. All use of that goes through `Plugin::get_shown_rows()` and is for display only: cart and checkout rows, the details that order pages and emails print, and the names in checkout messages. Allocation, holds and stored promises count every line, and the REST API, webhooks and the admin order screen show every line as it is stored.
 - No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it. This includes every REST write of a signed-in user without a WooCommerce API key, for example from a phone app.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 

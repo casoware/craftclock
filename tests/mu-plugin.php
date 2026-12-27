@@ -28,6 +28,64 @@ add_filter(
 );
 
 /*
+ * Items made of parts, as another plugin sells them. "part_of" with an item is the cart key of the item that it belongs to,
+ * and the order lines remember it. With the option "cwcc_test_hidden_parts" the rows of parts are not shown, and the
+ * function says which rows belong together. Its values: "yes"; "shown": the rows are shown all the same, as by a template that
+ * does not ask; or something that the function must not return.
+ */
+add_filter(
+	'woocommerce_add_cart_item_data',
+	static fn( array $data ): array => isset( $_REQUEST['part_of'] ) ? $data + array( 'part_of' => sanitize_key( $_REQUEST['part_of'] ) ) : $data
+);
+add_action(
+	'woocommerce_checkout_create_order_line_item',
+	static function ( $item, $key, $values ): void {
+		$mains = array_column( WC()->cart->get_cart(), 'part_of' );
+		if ( isset( $values['part_of'] ) ) {
+			$item->add_meta_data( '_test_part_of', $values['part_of'], true );
+		} elseif ( in_array( $key, $mains, true ) ) {
+			$item->add_meta_data( '_test_key', $key, true );
+		}
+	},
+	10,
+	3
+);
+if ( get_option( 'cwcc_test_hidden_parts' ) ) {
+	add_action(
+		'plugins_loaded',
+		static function (): void {
+			function cwchoice_shown_rows( $row ): array|string|null {
+				$bad = array(
+					'null'    => null,
+					'text'    => 'nonsense',
+					'mixed'   => array( $row, 'nonsense' ),
+					'foreign' => array( $row, is_array( $row ) ? array( 'key' => 'elsewhere' ) + $row : new WC_Order_Item_Product() ),
+					'keyless' => array( is_array( $row ) ? array_diff_key( $row, array( 'key' => 0 ) ) : $row ),
+					'other'   => array_slice( is_array( $row ) ? array_values( WC()->cart->get_cart() ) : array_values( $row->get_order()->get_items() ), -1 ),
+				);
+				$how = get_option( 'cwcc_test_hidden_parts' );
+				if ( array_key_exists( $how, $bad ) ) {
+					return $bad[ $how ];
+				}
+				if ( is_array( $row ) ) {
+					$key = $row['key'] ?? '';
+					return isset( $row['part_of'] ) ? array() : array( $row, ...array_values( array_filter( WC()->cart->get_cart(), static fn( array $part ): bool => ( $part['part_of'] ?? null ) === $key ) ) );
+				}
+				$key = $row->get_meta( '_test_key' );
+				return $row->get_meta( '_test_part_of' ) ? array() : array( $row, ...array_values( array_filter( $row->get_order()->get_items(), static fn( $part ): bool => '' !== $key && $key === $part->get_meta( '_test_part_of' ) ) ) );
+			}
+		},
+		20
+	);
+	if ( 'yes' === get_option( 'cwcc_test_hidden_parts' ) ) {
+		foreach ( array( 'cart_item', 'checkout_cart_item', 'widget_cart_item' ) as $place ) {
+			add_filter( "woocommerce_{$place}_visible", static fn( $visible, $row ) => $visible && ! isset( $row['part_of'] ), 10, 2 );
+		}
+		add_filter( 'woocommerce_order_item_visible', static fn( $visible, $item ) => $visible && ! $item->get_meta( '_test_part_of' ), 10, 2 );
+	}
+}
+
+/*
  * Two requests that meet at a certain point, for cases about races. Headers: "X-Test-Wait: 1" starts a second later,
  * "X-Test-Pause: _qty" stops for two seconds right before that value of an order line is written, and "X-Test-Pause: stock"
  * right after WooCommerce has changed the first count.
