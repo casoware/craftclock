@@ -293,15 +293,11 @@
 	line-height: 1.5;
 }
 
-.cwcc-dialog ul,
-.cwcc-questions {
-	max-height: 40vh;
-	overflow-y: auto;
-}
-
 .cwcc-dialog ul {
 	list-style: disc;
 	margin: 12px 0;
+	max-height: 40vh;
+	overflow-y: auto;
 	padding-left: 20px;
 }
 

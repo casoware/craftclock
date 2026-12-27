@@ -4,7 +4,9 @@
 #        tests/run.sh up            start a store and keep it
 #        tests/run.sh test [name]   run cases (whose name contains "name") on a kept store
 #        tests/run.sh down          remove a kept store
+# With NOTIFIER=<unpacked folder of Back In Stock Notifier>, the case back-in-stock-notifier runs, too.
 set -euo pipefail
+[[ -z "${NOTIFIER:-}" ]] || NOTIFIER="$(cd "$NOTIFIER" && pwd)"
 cd "$(dirname "$0")"
 
 export CRAFTCLOCK_TEST_NAME="${CRAFTCLOCK_TEST_NAME:-craftclock-test}"
@@ -27,13 +29,31 @@ up() {
 	git -C .. archive --prefix=craftclock-1.0.0/ "$release_1_0_0" casoware-craftclock.php includes assets | dc exec -T cli tar -x -C wp-content/plugins
 }
 
+# The other cases have a stand-in for it. Mail stays in the store, and requests to other sites are blocked.
+add_notifier() {
+	tar -c -C "$(dirname "$NOTIFIER")" "$(basename "$NOTIFIER")" | dc exec -T cli tar -x -C wp-content/plugins
+	in_cli wp config set WP_HTTP_BLOCK_EXTERNAL true --raw
+	in_cli wp config set WP_ACCESSIBLE_HOSTS store.example.com
+	in_cli wp plugin activate back-in-stock-notifier-for-woocommerce
+}
+remove_notifier() {
+	in_cli wp plugin deactivate back-in-stock-notifier-for-woocommerce
+	in_cli wp config delete WP_HTTP_BLOCK_EXTERNAL
+	in_cli wp config delete WP_ACCESSIBLE_HOSTS
+}
+
 run_cases() {
 	local passed=0 failed=0 cases=0 skipped=0 file name output p f
 	in_cli sh -c ': > wp-content/debug.log'
 	for file in cases/*"${1:-}"*.php; do
 		[[ -e "$file" ]] || { echo "No case matches '${1:-}'." >&2; return 1; }
 		name="$(basename "$file" .php)"
+		if [[ "$name" == back-in-stock-notifier ]]; then
+			[[ -n "${NOTIFIER:-}" ]] || { echo "SKIP $name (NOTIFIER is not set)"; continue; }
+			add_notifier >/dev/null
+		fi
 		output="$(in_cli wp eval-file "$plugin/tests/run-case.php" "$name" 2>&1)" || true
+		[[ "$name" != back-in-stock-notifier ]] || remove_notifier >/dev/null
 		if grep -q '^@@ skip$' <<<"$output"; then
 			((skipped += 1))
 			continue

@@ -87,7 +87,7 @@ final class Adjustments {
 								'made_to_order_quantity' => $field( array( 'integer', 'null' ), __( 'The same for units that can be made to order, only for items whose availability is "buckets".', 'casoware-craftclock' ) ),
 								'request_id'             => $field( 'string', __( 'Your own ID for this change: 1 to 100 letters, digits and - _ . : characters. The same ID never changes stock twice.', 'casoware-craftclock' ) ),
 								'allow_negative'         => $field( 'boolean', __( 'Let stock_quantity go below 0.', 'casoware-craftclock' ), array( 'default' => false ) ),
-								'tell_waiting_customers' => $field( 'boolean', __( 'Request: true tells the customers who wait for the item, if it can be bought, false does not. Left out, they are told when the item goes from sold out to available.', 'casoware-craftclock' ) ),
+								'tell_waiting_customers' => $field( 'boolean', __( 'Request: true tells the customers who wait for the item, if it can be bought, false does not. Left out, a person is asked in the admin first when the item goes from sold out to available.', 'casoware-craftclock' ) ),
 								'waiting_customers'      => $field( array( 'integer', 'null' ), __( 'How many customers wait to hear that they can buy the item. Null when no other plugin counts them.', 'casoware-craftclock' ), array( 'readonly' => true ) ),
 								'state'                  => $field( 'string', __( 'What a shopper who buys the item on its own gets now.', 'casoware-craftclock' ), array( 'readonly' => true ) ),
 								'stock_status'           => $field( 'string', __( 'WooCommerce stock status.', 'casoware-craftclock' ), array( 'readonly' => true ) ),

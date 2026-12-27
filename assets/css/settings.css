@@ -85,7 +85,38 @@
 	display: none;
 }
 
+/* Items that wait for an answer. */
+.cwcc-waiting {
+	max-width: 960px;
+}
+
+.cwcc-waiting td {
+	vertical-align: middle;
+}
+
 @media (max-width: 782px) {
+	.cwcc-waiting thead {
+		display: none;
+	}
+
+	.cwcc-waiting tr {
+		display: block;
+		padding: 8px 0;
+	}
+
+	.cwcc-waiting td {
+		display: block;
+		padding: 3px 10px;
+	}
+
+	.cwcc-waiting td:empty {
+		display: none;
+	}
+
+	.cwcc-waiting td[data-label]::before {
+		content: attr(data-label) ": ";
+	}
+
 	.cwcc-settings .form-table th {
 		padding-bottom: 0;
 		width: auto;

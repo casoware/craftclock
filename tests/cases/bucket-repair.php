@@ -6,7 +6,7 @@ defined( 'ABSPATH' ) || exit;
 
 global $wpdb;
 $status  = static fn( WC_Product $item ): string => reload_product( $item )->get_stock_status();
-$asked   = static fn( WC_Product $item ): array => get_post_meta( $item->get_id(), '_cwcc_waiting_question' );
+$asked   = static fn( WC_Product $item ): int => count( get_post_meta( $item->get_id(), '_cwcc_waiting_question' ) );
 $visit   = static function (): int {
 	try {
 		return (int) ( new Shopper() )->get( '/' )['status'];
@@ -64,18 +64,18 @@ foreach ( array( 'before', 'after' ) as $when ) {
 		wp_cache_flush();
 		check( "killed $when saving, '$option': not done", array( true, $option ), array( is_file( $saves ), get_option( 'cwcc_supported' ) ) );
 		$finish();
-		check( "killed $when saving, '$option': all repaired, all asked, nobody told", array( 'yes', false, array( 'instock', 'instock', 'instock' ), array( array( '0' ), array( '0' ), array( '0' ) ), array() ), array( get_option( 'cwcc_supported' ), get_option( 'cwcc_repair' ), array_map( $status, $items ), array_map( $asked, $items ), told() ) );
+		check( "killed $when saving, '$option': all repaired, all asked, nobody told", array( 'yes', false, array( 'instock', 'instock', 'instock' ), array( 1, 1, 1 ), array() ), array( get_option( 'cwcc_supported' ), get_option( 'cwcc_repair' ), array_map( $status, $items ), array_map( $asked, $items ), told() ) );
 	}
 }
 
 /* ---- An item that fails every time ---- */
 foreach ( array( 'killed' => 'posix_kill( getmypid(), 9 );', 'exception' => 'throw new Exception( "Broken" );' ) as $how => $code ) {
-	foreach ( array( 'before' => array( 'outofstock', array() ), 'after' => array( 'instock', array( '0' ) ) ) as $when => $want ) {
+	foreach ( array( 'before' => array( 'outofstock', 0 ), 'after' => array( 'instock', 1 ) ) as $when => $want ) {
 		$items = $broken( 3 );
 		$on_save( $when, "if ( \$id === {$items[1]->get_id()} ) { file_put_contents( \$log, '.', FILE_APPEND ); $code }" );
 		$start();
 		$needed = $finish();
-		check( "always $how $when saving: tried three times, the others are repaired", array( true, 3, array( 'instock', $want[0], 'instock' ), array( array( '0' ), $want[1], array( '0' ) ), array() ), array( $needed < 7, filesize( $saves ), array_map( $status, $items ), array_map( $asked, $items ), told() ) );
+		check( "always $how $when saving: tried three times, the others are repaired", array( true, 3, array( 'instock', $want[0], 'instock' ), array( 1, $want[1], 1 ), array() ), array( $needed < 7, filesize( $saves ), array_map( $status, $items ), array_map( $asked, $items ), told() ) );
 	}
 }
 $items = $broken( 1 );
@@ -102,7 +102,7 @@ for ( $i = 0; $i < 12 && 'yes' !== get_option( 'cwcc_supported' ); $i++ ) {
 $log = array_map( static fn( string $line ): array => explode( ' ', $line ), file( $saves, FILE_IGNORE_NEW_LINES ) );
 check( 'visitors at the same time: every item once', array( 'yes', array_map( static fn( $item ) => (string) $item->get_id(), $items ) ), array( get_option( 'cwcc_supported' ), array_column( $log, 1 ) ) );
 check( 'and every request a part', true, max( array_count_values( array_column( $log, 0 ) ) ) <= 3 );
-check( 'all asked', array_fill( 0, 8, array( '0' ) ), array_map( $asked, $items ) );
+check( 'all asked', array_fill( 0, 8, 1 ), array_map( $asked, $items ) );
 $add_code();
 
 /* ---- The database needs longer than the time for a part ---- */
@@ -123,7 +123,7 @@ set_waiting( $parent, 2 );
 $wpdb->query( "UPDATE $wpdb->postmeta SET meta_value = 'outofstock' WHERE meta_key = '_stock_status' AND post_id IN ({$parent->get_id()}, {$all[0]->get_id()})" );
 $start();
 $finish();
-check( 'the product of a variation: asked, nobody told', array( 'instock', 'instock', array( '0' ), array() ), array( $status( $all[0] ), $status( $parent ), $asked( $parent ), told() ) );
+check( 'the product of a variation: asked, nobody told', array( 'instock', 'instock', 1, array() ), array( $status( $all[0] ), $status( $parent ), $asked( $parent ), told() ) );
 
 /* ---- Not sold before it is repaired ---- */
 $add_code( "add_action( 'init', function () { remove_action( 'wp_loaded', array( 'Casoware\\CraftClock\\Stock', 'repair_when_supported' ) ); } );" );

@@ -78,9 +78,11 @@ $all   = array(
 	'banner_style'              => $style,
 	'hide_stock_line'           => false,
 	'option_status'             => false,
+	'restock_emails'            => 'send',
 );
 check( 'the list is complete', array(), array_diff_key( Settings::defaults(), $all ) );
 
+update_option( 'cwcc_test_integration', 'yes' ); // The tab "restock" is there only with it.
 foreach ( array(
 	// Tab, changes in the form, what differs afterwards.
 	'general, nothing changed'      => array( 'general', array(), array() ),
@@ -88,6 +90,8 @@ foreach ( array(
 	'product, nothing changed'      => array( 'product', array(), array() ),
 	'notice, nothing changed'       => array( 'notice', array(), array() ),
 	'placements, nothing changed'   => array( 'placements', array(), array() ),
+	'restock, nothing changed'      => array( 'restock', array(), array() ),
+	'restock'                       => array( 'restock', array( '[restock_emails]' => 'ask' ), array( 'restock_emails' => 'ask' ) ),
 	'general'                       => array( 'general', array( '[lead_time]' => '3 Days', '[show_in_stock]' => '1' ), array( 'lead_time' => '3 Days', 'show_in_stock' => true ) ),
 	'availability'                  => array( 'availability', array( '[ready_text]' => '' ), array( 'ready_text' => '' ) ),
 	'product'                       => array( 'product', array( '[banner_mixed_text]' => '', '[banner_style_mode]' => 'custom', '[hide_stock_line]' => '1' ), array( 'banner_mixed_text' => '', 'banner_style_mode' => 'custom', 'hide_stock_line' => true ) ),
@@ -100,6 +104,8 @@ foreach ( array(
 	check( "$name: same tab", true, str_contains( $location, "tab=$tab" ) );
 }
 
+delete_option( 'cwcc_test_integration' );
+check( 'no plugin that keeps customers: no tab', false, str_contains( $manager->get( '/wp-admin/admin.php?page=casoware-craftclock&tab=restock' )['body'], 'Restock emails' ) );
 update_option( 'cwcc_settings', array( 'show_in_stock' => true ) + $all );
 $save( 'general', array( '[show_in_stock]' => null ) );
 check( 'a checkbox can be cleared', false, $stored()['show_in_stock'] );

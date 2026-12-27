@@ -1,6 +1,6 @@
 /*
- * Product editor: ask before saving whether the customers who wait for an item are told. Loaded only if somebody waits.
- * A save without an answer is safe: the server tells nobody then and asks after it.
+ * Product editor and order screen: ask before saving whether the customers who wait for an item are told. Loaded only if
+ * somebody waits. A save without an answer is safe: the server tells nobody then and puts the item on its list.
  */
 (function ($) {
 	'use strict';
@@ -13,7 +13,147 @@
 		var given = null; // The answer for the product that is being submitted: { items, fields: name => value }.
 		var held = null; // While a question about variation panels is open: { answered, saved }, two Deferreds.
 
-		/* ---- Which waiting customers a save is about ---- */
+		/* ---- The question ---- */
+
+		function createDialog() {
+			var $dialog = $('<dialog class="cwcc-dialog" aria-labelledby="cwcc-dialog-title" aria-describedby="cwcc-dialog-text"></dialog>');
+			$dialog.append(
+				$('<h2 id="cwcc-dialog-title" tabindex="-1"></h2>').text(texts.title),
+				$('<div id="cwcc-dialog-text"></div>').append($('<p></p>').text(texts.intro), '<ul></ul>', $('<p></p>').text(texts.no)),
+				$('<div class="cwcc-dialog-buttons"></div>').append(
+					'<button type="button" class="button" value="yes"></button>',
+					'<button type="button" class="button" value="no"></button>',
+					'<button type="button" class="button" value=""></button>'
+				)
+			);
+			return $dialog.appendTo(document.body)[0];
+		}
+
+		/* Call back with the fields for the answer, or with null when the user cancels. Buttons: yes, no, cancel. */
+		function ask(items, buttons, callback) {
+			var $list;
+			var answer = null;
+
+			dialog = dialog || createDialog();
+			$list = $(dialog).find('ul').empty();
+			$.each(items, function (i, item) {
+				var text = (1 === item.waiting ? texts.one : texts.many).replace('%1$s', function () { return item.name; }).replace('%2$s', item.waiting);
+				$('<li></li>').text(text + (item.offer && texts[item.offer.state] ? ' (' + texts[item.offer.state] + ')' : '')).appendTo($list);
+			});
+			$(dialog).find('button').each(function (i) {
+				$(this).text(buttons[i]);
+			});
+			$(dialog).off('.cwcc').on('click.cwcc', 'button', function () {
+				answer = this.value;
+				dialog.close();
+			}).one('close.cwcc', function () { // Also after the Escape key.
+				var fields = {};
+				if (answer) {
+					fields[data.answerField] = answer;
+					fields[data.itemsField] = $.map(items, function (item) { return item.id; }).join(',');
+				}
+				callback(answer ? fields : null);
+			});
+			dialog.showModal();
+			$(dialog).find('h2').trigger('focus'); // No button is preselected.
+		}
+
+		function addToForm(fields) {
+			$.each(fields, function (name, text) {
+				$(form).find('input[type="hidden"][name="' + name + '"]').remove();
+				$('<input type="hidden">').attr('name', name).val(text).appendTo(form);
+			});
+		}
+
+		function submitForm(button) {
+			if (button) {
+				form.requestSubmit(button);
+			} else {
+				form.requestSubmit();
+			}
+		}
+
+		if (data.lines) {
+			watchOrder();
+			return;
+		}
+
+		/* ---- Order screen: a refund, or the status Cancelled ---- */
+
+		/* The items that come back with these lines, each once. */
+		function findReturned(isReturned) {
+			var found = {};
+			$.each(data.lines, function (line, items) {
+				if (isReturned(line)) {
+					$.each(items, function (i, item) {
+						found[item.id] = item;
+					});
+				}
+			});
+			return $.map(found, function (item) { return item; });
+		}
+
+		/*
+		 * Both events run before WooCommerce's own handlers. After an answer the same click or submit runs again, and
+		 * WooCommerce does the rest: it confirms the refund, sends it and saves the order. If anything fails here, the
+		 * event goes on without an answer.
+		 */
+		function watchOrder() {
+			var isAsked = false; // While the event runs again.
+
+			function askFirst(event, items, buttons, repeat) {
+				if (!items.length) {
+					return;
+				}
+				ask(items, buttons, function (fields) {
+					if (fields) {
+						isAsked = true;
+						try {
+							repeat(fields);
+						} finally {
+							isAsked = false;
+						}
+					}
+				});
+				event.preventDefault(); // Only once the question is there.
+				event.stopImmediatePropagation();
+			}
+
+			document.addEventListener('click', function (event) {
+				var button = $(event.target).closest('#woocommerce-order-items button.do-api-refund, #woocommerce-order-items button.do-manual-refund')[0];
+				if (isAsked || !button || !$('#restock_refunded_items').is(':checked:enabled')) {
+					return;
+				}
+				askFirst(event, findReturned(function (line) {
+					return parseFloat($('tr[data-order_item_id="' + line + '"] input.refund_order_item_qty').val()) > 0;
+				}), texts.refund, function (fields) {
+					var add = function (event, request, options) {
+						if (/(^|&)action=woocommerce_refund_line_items(&|$)/.test(String(options.data || ''))) {
+							options.data += '&' + $.param(fields);
+						}
+					};
+					$(document).on('ajaxSend', add);
+					try {
+						button.click(); // WooCommerce sends its request before this returns, or not at all.
+					} finally {
+						$(document).off('ajaxSend', add);
+					}
+				});
+			}, true);
+
+			form = document.getElementById('order') || form; // With orders stored as posts it is the form of the post.
+			document.addEventListener('submit', function (event) {
+				if (isAsked || !form || event.target !== form || 'wc-cancelled' !== $('#order_status').val()) {
+					return;
+				}
+				askFirst(event, findReturned(function () { return true; }), texts.cancel, function (fields) {
+					addToForm(fields);
+					submitForm(event.submitter);
+				});
+			}, true);
+		}
+
+		/* ---- Product editor: which waiting customers a save is about ---- */
 
 		function value($scope, selector) {
 			return $scope.find(selector).first().val() || '';
@@ -143,48 +283,6 @@
 			return found;
 		}
 
-		/* ---- The question ---- */
-
-		function createDialog() {
-			var $dialog = $('<dialog class="cwcc-dialog" aria-labelledby="cwcc-dialog-title" aria-describedby="cwcc-dialog-text"></dialog>');
-			$dialog.append(
-				$('<h2 id="cwcc-dialog-title" tabindex="-1"></h2>').text(texts.title),
-				$('<div id="cwcc-dialog-text"></div>').append($('<p></p>').text(texts.intro), '<ul></ul>', $('<p></p>').text(texts.no)),
-				$('<div class="cwcc-dialog-buttons"></div>').append(
-					$('<button type="button" class="button" value="yes"></button>').text(texts.yesButton),
-					$('<button type="button" class="button" value="no"></button>').text(texts.noButton),
-					$('<button type="button" class="button" value=""></button>').text(texts.cancelButton)
-				)
-			);
-			return $dialog.appendTo(document.body)[0];
-		}
-
-		/* Call back with the fields for the answer, or with null when the user cancels. */
-		function ask(items, callback) {
-			var $list;
-			var answer = null;
-
-			dialog = dialog || createDialog();
-			$list = $(dialog).find('ul').empty();
-			$.each(items, function (i, item) {
-				var text = (1 === item.waiting ? texts.one : texts.many).replace('%1$s', function () { return item.name; }).replace('%2$s', item.waiting);
-				$('<li></li>').text(text + (texts[item.offer.state] ? ' (' + texts[item.offer.state] + ')' : '')).appendTo($list);
-			});
-			$(dialog).off('.cwcc').on('click.cwcc', 'button', function () {
-				answer = this.value;
-				dialog.close();
-			}).one('close.cwcc', function () { // Also after the Escape key.
-				var fields = {};
-				if (answer) {
-					fields[data.answerField] = answer;
-					fields[data.itemsField] = $.map(items, function (item) { return item.id; }).join(',');
-				}
-				callback(answer ? fields : null);
-			});
-			dialog.showModal();
-			$(dialog).find('h2').trigger('focus'); // No button is preselected.
-		}
-
 		/* Whether the answer that was given for the product is about these items, as they are now. */
 		function isAnswered(items) {
 			var known = given ? $.map(given.items, JSON.stringify) : [];
@@ -207,20 +305,13 @@
 			}
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			ask(items, function (fields) {
+			ask(items, texts.buttons, function (fields) {
 				if (!fields) {
 					return;
 				}
 				given = { items: items, fields: fields };
-				$.each(fields, function (name, text) {
-					$(form).find('input[type="hidden"][name="' + name + '"]').remove();
-					$('<input type="hidden">').attr('name', name).val(text).appendTo(form);
-				});
-				if (button) {
-					form.requestSubmit(button);
-				} else {
-					form.requestSubmit();
-				}
+				addToForm(fields);
+				submitForm(button);
 			});
 		}, true);
 
@@ -282,7 +373,7 @@
 			}
 
 			held = { answered: $.Deferred(), saved: $.Deferred() };
-			ask(items, function (fields) {
+			ask(items, texts.buttons, function (fields) {
 				var current = held;
 				if (fields) {
 					current.answered.resolve(fields);
@@ -313,7 +404,7 @@
 		/* ---- After a save that does not load the page again ---- */
 
 		$(document).on('ajaxComplete', function (event, request, options) {
-			if (!isAction(options, 'inline-save|woocommerce_save_variations|woocommerce_bulk_edit_variations')) {
+			if (!isAction(options, 'woocommerce_save_variations|woocommerce_bulk_edit_variations')) {
 				return;
 			}
 			if (given && isAction(options, 'woocommerce_save_variations') && 200 === request.status) {
@@ -321,16 +412,8 @@
 			}
 			given = null;
 			$.post(window.ajaxurl, { action: data.action, security: data.nonce, product_id: data.product }).done(function (response) {
-				var asked = $('.cwcc-waiting-customers [name="items"]').val();
-				if (!response || !response.success) {
-					return;
-				}
-				data.items = response.data.items;
-				$('.cwcc-waiting-customers').remove();
-				$('.wp-header-end').first().after(response.data.notice);
-				if ($('.cwcc-waiting-customers [name="items"]').val() !== asked) {
-					// It can be far away from what was saved. Quick edit fades in and takes the focus first.
-					window.setTimeout(function () { $('.cwcc-waiting-customers').trigger('focus'); }, 600);
+				if (response && response.success) {
+					data.items = response.data;
 				}
 			});
 		});

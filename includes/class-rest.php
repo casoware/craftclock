@@ -79,7 +79,7 @@ final class Rest {
 						),
 						// No context, so it is not part of a response.
 						'tell_waiting_customers' => array(
-							'description' => __( 'Only in a request. true: tell the waiting customers, if the item can be bought. false: do not. Left out: they are told when the item goes from sold out to available.', 'casoware-craftclock' ),
+							'description' => __( 'Only in a request. true: tell the waiting customers, if the item can be bought. false: do not. Left out: when the item goes from sold out to available, a person is asked in the admin first.', 'casoware-craftclock' ),
 							'type'        => 'boolean',
 							'context'     => array(),
 						),

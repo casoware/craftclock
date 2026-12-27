@@ -27,6 +27,7 @@ final class Settings {
 		'product'      => array( 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text', 'banner_style_mode', 'banner_style', 'hide_stock_line', 'option_status' ),
 		'notice'       => array( 'global_title', 'global_text', 'global_style' ),
 		'placements'   => array( 'areas', 'admin_summary_enabled', 'admin_summary_text' ),
+		'restock'      => array( 'restock_emails' ), // Only while a plugin that keeps waiting customers is connected.
 	);
 
 	/**
@@ -113,6 +114,7 @@ final class Settings {
 			),
 			'hide_stock_line'           => true,
 			'option_status'             => true,
+			'restock_emails'            => 'ask',
 		);
 	}
 
@@ -243,7 +245,7 @@ final class Settings {
 		add_submenu_page(
 			self::MENU_SLUG,
 			__( 'Casoware CraftClock', 'casoware-craftclock' ),
-			'CraftClock',
+			'CraftClock' . Waiting_Customers::get_menu_count(),
 			self::CAPABILITY,
 			self::PAGE_SLUG,
 			array( __CLASS__, 'render_settings_page' ),
@@ -284,7 +286,7 @@ final class Settings {
 	 * @param string $tab Tab, or empty for the first one.
 	 * @return string
 	 */
-	private static function get_url( string $tab = '' ): string {
+	public static function get_url( string $tab = '' ): string {
 		return admin_url( 'admin.php?page=' . self::PAGE_SLUG . ( '' === $tab ? '' : '&tab=' . $tab ) );
 	}
 
@@ -362,6 +364,7 @@ final class Settings {
 		$output['banner_style']             = self::sanitize_style( $input['banner_style'] ?? array(), $defaults['banner_style'] );
 		$output['hide_stock_line']          = ! empty( $input['hide_stock_line'] );
 		$output['option_status']            = ! empty( $input['option_status'] );
+		$output['restock_emails']           = 'send' === ( $input['restock_emails'] ?? '' ) ? 'send' : 'ask';
 
 		foreach ( self::AREAS as $area ) {
 			$raw = isset( $input['areas'][ $area ] ) && is_array( $input['areas'][ $area ] )
@@ -400,7 +403,6 @@ final class Settings {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only chooses what is shown.
 		$current = isset( $_GET['tab'] ) && is_string( $_GET['tab'] ) ? sanitize_key( $_GET['tab'] ) : '';
-		$current = isset( self::TABS[ $current ] ) ? $current : 'general';
 		$labels  = array(
 			'general'      => __( 'General', 'casoware-craftclock' ),
 			'availability' => __( 'Availability', 'casoware-craftclock' ),
@@ -408,6 +410,10 @@ final class Settings {
 			'notice'       => __( 'Notice', 'casoware-craftclock' ),
 			'placements'   => __( 'Placements', 'casoware-craftclock' ),
 		);
+		if ( has_filter( 'cwcc_waiting_customers' ) ) {
+			$labels['restock'] = __( 'Restock emails', 'casoware-craftclock' );
+		}
+		$current = isset( $labels[ $current ] ) ? $current : 'general';
 		?>
 		<div class="wrap cwcc-settings">
 			<h1><?php esc_html_e( 'Casoware CraftClock', 'casoware-craftclock' ); ?></h1>
@@ -422,6 +428,12 @@ final class Settings {
 				<?php endforeach; ?>
 			</nav>
 
+			<?php
+			if ( 'restock' === $current ) {
+				Waiting_Customers::render_list();
+			}
+			?>
+
 			<?php // The browser cannot show what is wrong with a number in a hidden field, and would not save without a word. The server limits numbers. ?>
 			<form method="post" action="options.php" novalidate>
 				<?php settings_fields( self::OPTION_GROUP ); ?>
@@ -433,6 +445,7 @@ final class Settings {
 					'product'      => self::render_product_tab( self::get_all() ),
 					'notice'       => self::render_notice_tab( self::get_all() ),
 					'placements'   => self::render_placements_tab( self::get_all() ),
+					'restock'      => self::render_restock_tab( self::get_all() ),
 				};
 				submit_button();
 				?>
@@ -614,6 +627,34 @@ final class Settings {
 			</table>
 		</section>
 		<?php
+	}
+
+	private static function render_restock_tab( array $settings ): void {
+		?>
+		<table class="form-table" role="presentation">
+			<?php
+			self::render_group_row(
+				'cwcc-restock-emails',
+				__( 'Before customers are told that an item is back', 'casoware-craftclock' ),
+				__( 'Ask me: no email goes out without your answer, whatever brings the units back. Where nobody can be asked at once, the item waits in the list above. Otherwise the notifier decides alone, and there are no questions and no list.', 'casoware-craftclock' ),
+				static function () use ( $settings ): void {
+					self::render_choice(
+						'[restock_emails]',
+						array(
+							'ask'  => __( 'Ask me', 'casoware-craftclock' ),
+							'send' => __( 'Send as the notifier does', 'casoware-craftclock' ),
+						),
+						$settings['restock_emails']
+					);
+				}
+			);
+			?>
+		</table>
+		<?php
+		$connected = Back_In_Stock_Notifier::describe();
+		if ( '' !== $connected ) {
+			echo '<p class="description">' . esc_html( $connected ) . '</p>';
+		}
 	}
 
 	/**
