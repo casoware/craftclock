@@ -1,4 +1,5 @@
 // Take the screenshots used in the docs. Runs inside the "capture" container.
+import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
 
@@ -191,6 +192,7 @@ await shoot(
 // Wide enough for all columns of the table.
 await admin.setViewportSize({ width: 1600, height: 2600 });
 
+writeFileSync('/site/wp-content/uploads/demo-waiting', '');
 await edit('Patch Cable', 'cwcc_bulk_tab');
 await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
@@ -291,5 +293,22 @@ await shoot(
 	['#woocommerce-order-data', '#woocommerce-order-items', '#woocommerce-order-notes'].map((id) => admin.locator(id)),
 	8
 );
+
+// The list of restock emails that are held back. Units that another program adds put both lengths on it.
+await edit('Patch Cable', 'inventory_options');
+await admin.evaluate(async () => {
+	const send = (path, options = {}) =>
+		fetch(`/wp-json/wc/v3/products${path}`, {
+			...options,
+			headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': window.wpApiSettings.nonce },
+		}).then((response) => response.json());
+	const [cable] = await send('?slug=patch-cable');
+	for (const variation of await send(`/${cable.id}/variations`)) {
+		const units = { 'CABLE-3m': 6, 'CABLE-5m': 12 }[variation.sku];
+		if (units) await send(`/${cable.id}/variations/${variation.id}`, { method: 'PUT', body: JSON.stringify({ stock_quantity: units }) });
+	}
+});
+await openTab('restock');
+await shoot(admin, 'settings-restock', [tabs.locator('a').first(), tabs.locator('a').last(), admin.locator('.cwcc-waiting'), admin.locator('.cwcc-settings form').last()]);
 
 await browser.close();

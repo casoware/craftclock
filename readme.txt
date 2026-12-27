@@ -28,6 +28,7 @@ For stores that make some products to order. Tag a product `made-to-order`, set 
 * The shortcode `[cwcc_lead_time]`, which prints the current lead time anywhere.
 * An availability banner for product pages, the shortcode `[cwcc_availability_banner]`, which follows the chosen variation and quantity.
 * The status of each choice in the variation dropdown.
+* With Back In Stock Notifier: a question before customers are told that an item is back, also after refunds and cancelled orders.
 
 Works with the Cart and Checkout blocks, the classic cart and checkout, High-Performance Order Storage and variable products. Variations follow the tag on their parent product unless they have their own setting.
 
@@ -66,7 +67,11 @@ An order with only in-stock items takes units from stock. Once the order needs a
 
 = Can other plugins send back-in-stock mails when I only add made-to-order units? =
 
-Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. If the plugin is connected to CraftClock, you are asked with every save whether the waiting customers are told. If not, check its mail text or pause it before you add made-to-order units. The documentation shows developers how to connect one.
+Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. With Back In Stock Notifier, CraftClock asks you before anybody is told: when you save, refund or cancel, or later in a list under Casoware > CraftClock > Restock emails. With another plugin, check its mail text or pause it before you add made-to-order units. The documentation shows developers how to connect one.
+
+= Can Back In Stock Notifier mail without asking me? =
+
+Yes. Set "Send as the notifier does" under Casoware > CraftClock > Restock emails.
 
 = What happens to those items if the plugin is turned off? =
 

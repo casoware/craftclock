@@ -22,10 +22,10 @@ add_filter( 'pre_wp_mail', static function ( $sent, $mail ) {
 }, 10, 2 );
 PHP
 
-# Stand in for a plugin that keeps customers who wait for an item.
+# Stand in for a plugin that keeps customers who wait for an item. capture.mjs turns it on for the pictures that need it.
 cat > wp-content/mu-plugins/demo-waiting-customers.php <<'PHP'
 <?php
-add_filter( 'cwcc_waiting_customers', static function ( $count, $id ) {
+is_file( WP_CONTENT_DIR . '/uploads/demo-waiting' ) && add_filter( 'cwcc_waiting_customers', static function ( $count, $id ) {
 	return $count + ( array( 'CABLE-3m' => 14, 'CABLE-5m' => 3 )[ get_post_meta( $id, '_sku', true ) ] ?? 0 );
 }, 10, 2 );
 PHP

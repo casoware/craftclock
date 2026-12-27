@@ -18,7 +18,8 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `includes/class-admin.php` | Product editor fields, bulk table, badges, per-line counts on the order screen |
 | `includes/class-rest.php` | The `casoware_craftclock` REST field |
 | `includes/class-adjustments.php` | The REST route for relative stock changes, and the table of their request IDs |
-| `includes/class-waiting-customers.php` | Asks the merchant whether customers who wait for an item are told; the hooks for plugins that keep them |
+| `includes/class-waiting-customers.php` | Asks whether customers who wait for an item are told, before a save or in the list on the settings screen; the hooks for plugins that keep them |
+| `includes/class-back-in-stock-notifier.php` | Connects Back In Stock Notifier with those hooks. All names of that plugin stay in this class. |
 | `includes/class-product-page.php` | What a product and its variations are on their page, for the banner, the dropdown and the script; the status in the variation dropdown |
 | `includes/class-availability-banner.php` | The shortcode `cwcc_availability_banner`, and hiding the stock text it repeats |
 | `includes/class-sellable-simple.php`, `class-sellable-variation.php` | Product classes that let the classic cart sell from both counts |
@@ -27,7 +28,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `assets/js/product.js` | Product page text that follows the chosen quantity |
 | `assets/js/admin.js`, `assets/css/admin.css` | Product editor and admin badges |
 | `assets/css/settings.css` | Settings screen, including which fields are hidden |
-| `assets/js/waiting-customers.js` | The question before saving. Loaded only when customers wait. |
+| `assets/js/waiting-customers.js` | The question before saving a product, refunding or cancelling an order. Loaded only when customers wait. |
 | `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
 | `bin/build-zip.sh` | Builds the installable zip |
 | `tests/` | Disposable test store in Docker and its test cases |
@@ -90,7 +91,8 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
 - Another plugin can hide the rows of parts and say which rows a visible row stands for. All use of that goes through `Plugin::get_shown_rows()` and is for display only: cart and checkout rows, the paragraph about ordering separately, the details that order pages and emails to the customer print, and the names in checkout messages. Emails to the store print every line as it is stored. Allocation, holds and stored promises count every line, and the REST API, webhooks and the admin order screen show every line as it is stored.
-- No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it. This includes every REST write of a signed-in user without a WooCommerce API key, for example from a phone app.
+- With the setting on Ask me, nobody who waits for an item is told without an answer, whatever changed the stock: a save, an order, an API client or a job. An answer counts for one request. What cannot ask before saving holds the message back and puts the item on the list, in that moment and not at the end of the request. An entry decides nothing: it is a question for everybody who may edit products, and of two answers only one removes it.
+- The question on the order screen never blocks, repeats or changes a refund or a cancellation. If it fails, they go on without an answer. WooCommerce sends its own request.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 
 ## Names that must not change
@@ -105,7 +107,8 @@ Existing sites store or depend on these:
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
 | Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
 | Admin pages | `casoware`, the menu that all Casoware plugins share: each one adds it only if it is not there yet, and removes it for a user who can open none of its entries. `casoware-craftclock`, the settings screen |
-| Meta for an open question | `_cwcc_waiting_question` |
+| Meta for an open question | `_cwcc_waiting_question` (one row, with `since` and maybe `order` or `api`) |
+| Option with what does not work with Back In Stock Notifier | `cwcc_notifier_problem` |
 | Hooks for other plugins | `cwcc_waiting_customers`, `cwcc_may_tell_waiting_customers`, `cwcc_tell_waiting_customers`, including their arguments |
 | REST field | `casoware_craftclock`, including its fields |
 | REST route | `wc-casoware-craftclock/v1/adjustments`, including its fields. WooCommerce accepts API keys only for namespaces that start with `wc-`. |

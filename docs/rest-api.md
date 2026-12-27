@@ -96,16 +96,16 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 
 ## Waiting customers
 
-A plugin that tells customers when a sold-out item is back can be [connected to CraftClock](availability.md#customers-who-are-waiting). Then:
+With Back In Stock Notifier, or another [connected plugin](restock-emails.md#connect-another-plugin), you decide about [restock emails](restock-emails.md) here, too:
 
 | Field in `casoware_craftclock` | Meaning |
 |---|---|
 | `waiting_customers` | Read only. How many customers wait to hear that they can buy the item. `null` when no plugin counts them. |
-| `tell_waiting_customers` | Only in a request, and it counts for that request only. `true`: tell them, if the item can be bought. `false`: do not tell them; they stay on the list. |
+| `tell_waiting_customers` | Only in a request, and it counts for that request only. `true`: tell them, if the item can be bought. `false`: do not tell them, and ask nobody; they keep waiting. |
 
-If a request signed with a **WooCommerce API key** leaves out `tell_waiting_customers`, they are told when `stock_status` changes from `outofstock` to `instock`, also when you only added made-to-order units, and not otherwise.
+If a request leaves out `tell_waiting_customers` and `stock_status` changes from `outofstock` to `instock`, also when you only added made-to-order units, nobody is told. The item goes on [the list](restock-emails.md#the-list) in the admin, where a person decides. With the setting **Send as the notifier does** they are told instead.
 
-To let a person decide, write with `false` first and ask if `waiting_customers` in the response is above 0. After a yes, send `true` on its own:
+To let a person decide in your own system, write with `false` first and ask if `waiting_customers` in the response is above 0. After a yes, send `true` on its own:
 
 ```json
 { "casoware_craftclock": { "tell_waiting_customers": true } }
@@ -114,9 +114,10 @@ To let a person decide, write with `false` first and ask if `waiting_customers` 
 [Adjustments](#adjust) have both fields, too.
 
 - A plugin that is not connected cannot be held back: it acts on every change to `instock`.
-- Every other request of a user who is signed in counts as made by a merchant: from a phone app, with an application password, or with the login of a browser. Without `tell_waiting_customers` nobody is told. The question then waits in the admin for that user. `true` and `false` work the same for all.
+- `false` does not take an item off the list that is on it because of an earlier change.
+- Units added to an item that is still `instock` put it on the list only in requests without a **WooCommerce API key**: from a phone app, with an application password, or with the login of a browser.
 - `true` on a variable product also reaches the variations that use the product's own stock. Variations with their own stock need their own `true`.
-- Requests for orders are never held back.
+- Requests for orders have no `tell_waiting_customers`. If a cancelled or refunded order brings a sold-out item back, the item goes on the list.
 
 ## Adjust
 
@@ -180,7 +181,7 @@ If you get no answer, or an answer you cannot use, send the same adjustment with
 
 - A repeat gets the first answer with `"repeated": true`. Its counts are those after the first request, not today's.
 - The same `request_id` with another item, number, `allow_negative` or `tell_waiting_customers` is an error, and nothing changes.
-- A repeat never tells waiting customers again. If the first request broke off after it had started to tell them, those who still wait are not told, and the question waits in the admin.
+- A repeat never tells waiting customers again. If the first request broke off after it had started to tell them, those who still wait are not told, and the item goes on the list in the admin.
 - An adjustment that was refused does not use up its `request_id`.
 - The store remembers a `request_id` for 30 days. After that it counts as new.
 

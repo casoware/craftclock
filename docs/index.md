@@ -12,6 +12,7 @@ CraftClock marks WooCommerce products as made to order and tells shoppers how lo
 - **A line under each cart item.** `Made to Order: 2-3 Weeks` for made-to-order items, and optionally `Availability: In Stock` for everything else.
 - **An order-level notice.** Your title and message in the cart, checkout, order confirmation and emails, shown only when the order contains a made-to-order item. Each place can have its own text and colors, or be switched off.
 - **A summary line on the admin order screen.**
+- **A question before [restock emails](restock-emails.md).** With Back In Stock Notifier, no customer is told that an item is back before you say so.
 - **A snapshot on every order.** The availability and lead time quoted at checkout are saved on the order. Changing the lead time later does not change what existing orders say.
 
 It does not change prices, taxes, shipping rates or order totals. It changes stock only for items set to [In stock first, then made to order](availability.md#in-stock-first-then-made-to-order).

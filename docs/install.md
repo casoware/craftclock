@@ -22,7 +22,7 @@ The plugin checks its GitHub releases through WordPress's own update system. A n
 
 ## Remove
 
-If a plugin that tells waiting customers is [connected to CraftClock](availability.md#connect-another-plugin), activate the connection first and CraftClock last. Turning CraftClock on can make items available again, and it asks before anybody is told. While CraftClock is off, the other plugin decides alone.
+While CraftClock is off, Back In Stock Notifier sends its [restock emails](restock-emails.md) without a question. Turning CraftClock on again can make items available, and it asks before anybody is told.
 
 Deactivating the plugin removes its labels and notices. Deleting it leaves the settings and the data stored on orders in the database, so a later reinstall picks up where you left off.
 

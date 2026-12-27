@@ -2,7 +2,7 @@
 
 The settings are under **Casoware → CraftClock** in the admin menu. **Settings** under the plugin's name on the Plugins screen opens them too. Administrators and shop managers can open and save them (the `manage_woocommerce` capability).
 
-![Admin menu with the CraftClock entry under Casoware selected, next to the title and the five tabs of its settings screen](images/settings-menu.png)
+![Admin menu with the CraftClock entry under Casoware selected, next to the title and the tabs of its settings screen](images/settings-menu.png)
 
 | Tab | Holds |
 |---|---|
@@ -11,6 +11,7 @@ The settings are under **Casoware → CraftClock** in the admin menu. **Settings
 | [Product page](#product-page) | The availability banner and the variation dropdown |
 | [Notice](#notice) | Title, message and look of the made-to-order notice |
 | [Placements](#placements) | Where the notice appears, and what differs there |
+| [Restock emails](restock-emails.md) | Items whose customers wait for your answer, and whether you are asked. Only while Back In Stock Notifier is active. |
 
 **Save Changes** saves the tab you are on. Save before you go to another tab.
 

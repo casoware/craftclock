@@ -236,64 +236,12 @@ A payment that your store has already received cannot be stopped, see [Limits](#
 
 ## Customers who are waiting
 
-Some stores have a plugin that keeps a list of customers who want to hear when a sold-out item is back. If that plugin is [connected to CraftClock](#connect-another-plugin), you decide with every save whether they are told. Without such a plugin nothing changes in your store.
-
-![Question before saving: two variations with the number of customers who wait for each, and the buttons Save and tell them, Save, don't tell them, and Cancel](images/waiting-customers.png)
-
-You are asked when customers wait for an item, it can be bought after the save, and the save made it available or raised one of its two numbers. Changing an item without a count from **On backorder** to **In stock** also asks.
-
-- **Save and tell them** tells the customers of all items in the list.
-- **Save, don't tell them** counts for this save only. The customers stay on the list, and the next save that adds units asks again.
-- **Cancel** saves nothing.
-
-Quick edit, bulk edit, the bulk actions for variations, the product import and a **phone app** cannot ask before they save. They tell nobody, and a notice in the admin asks you afterwards:
-
-- **Tell them now** tells them. If the item is sold out again by then, or nobody is waiting any more, nobody is told.
-- **Not now** keeps them on the list, and you are asked again with the next units.
-
-The notice waits until you answer. It belongs to the user who saved the item, and other users do not see it. It appears on the admin pages of WordPress and the products list, but not on **WooCommerce > Home** and in **Analytics**, which hide notices. When a scheduled product goes live, its author is asked. If the author may not edit it, everyone who can edit products is asked. They are also asked when CraftClock is turned on again and that makes items available. This happens a few items at a time with the next page views, and an item is not sold until its turn. If several variations in a question have the same name, their ID is added.
-
-If somebody bought the item while you had the page open, WooCommerce may refuse your new quantity. Nobody is told then, even after **Save and tell them**. A message above the product says so. Check the quantity and save again.
-
-You are not asked when units come back from a cancelled or refunded order, or when a system with a WooCommerce API key changes the numbers. The customers are then told whenever a sold-out item becomes available, as the other plugin does by itself. Such a system can [decide this too](rest-api.md#waiting-customers).
-
-### Connect another plugin
-
-For developers. CraftClock keeps no list of customers and sends nothing. The plugin that does, or a small one between the two, needs these hooks:
-
-| Hook | Use |
-|---|---|
-| Filter `cwcc_waiting_customers` `( int $count, int $product_id )` | Add the number of customers who wait for this product or variation. Without a function on this filter, all of this is off. |
-| Filter `cwcc_may_tell_waiting_customers` `( bool $may, int $product_id )` | Ask it before you tell anybody because of a change of stock. It gives `false` after a no and while a merchant still has to answer, `true` after a yes, and otherwise the value you passed. |
-| Action `cwcc_tell_waiting_customers` `( int $product_id )` | Tell them now. Runs after a yes when the stock status did not change, so that nothing else would tell them. |
-
-```php
-add_filter( 'cwcc_waiting_customers', fn( $count, $id ) => $count + my_count_waiting( $id ), 10, 2 );
-add_action( 'cwcc_tell_waiting_customers', 'my_send_mails' );
-
-foreach ( array( 'product', 'variation' ) as $type ) {
-	add_action(
-		"woocommerce_{$type}_set_stock_status",
-		function ( $id, $status ) {
-			if ( 'instock' === $status && apply_filters( 'cwcc_may_tell_waiting_customers', true, $id ) ) {
-				my_send_mails( $id );
-			}
-		},
-		20,
-		2
-	);
-}
-```
-
-- WooCommerce's stock status actions always run, whatever the answer is. Ask the filter during the action, not in a later job.
-- Count only customers you would tell, so that the number is right and the question ends once they were told.
-- The filter is called often. Answer it from memory, or with a fast query.
-- `cwcc_may_tell_waiting_customers` returns what you passed when CraftClock is off, so your code needs no check for it.
+If your store uses Back In Stock Notifier, you are asked before customers who wait for a sold-out item are told that it is back, whether the units are in stock or can only be made. See [Restock emails](restock-emails.md).
 
 ## Things to check
 
 !!! warning "Back-in-stock mails"
-    WooCommerce has one status, "in stock", for units on the shelf and units that can be made. When you raise **Can be made to order** on an item that was sold out, its status changes to in stock. A plugin that mails everyone who asked to be told when the item is back acts on that change, although nothing is on the shelf. If the plugin is [connected to CraftClock](#connect-another-plugin), you are [asked first](#customers-who-are-waiting). If not, check its mail text or pause it before you add made-to-order units.
+    WooCommerce has one status, "in stock", for units on the shelf and units that can be made. When you raise **Can be made to order** on an item that was sold out, its status changes to in stock. A plugin that mails everyone who asked to be told when the item is back acts on that change, although nothing is on the shelf. With [Back In Stock Notifier](restock-emails.md) you are asked first. With any other plugin that is not [connected](restock-emails.md#connect-another-plugin), check its mail text or pause it before you add made-to-order units.
 
 - WooCommerce's **Out of stock threshold** applies to an "in stock first" item only when **Can be made to order** is 0.
 - WooCommerce's "out of stock" email is sent when both numbers are used up. The "low stock" email still follows the number on the shelf.
