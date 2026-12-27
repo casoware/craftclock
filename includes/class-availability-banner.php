@@ -145,7 +145,7 @@ final class Availability_Banner {
 	 * What the script needs to know about an item from Product_Page::get_item().
 	 */
 	private static function get_script_item( array $item ): array {
-		return array_filter( $item );
+		return array_filter( array_diff_key( $item, array( 'status' => 0 ) ) );
 	}
 
 	private static function enqueue_style(): void {

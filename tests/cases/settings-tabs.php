@@ -77,6 +77,7 @@ $all   = array(
 	'banner_style_mode'         => 'global',
 	'banner_style'              => $style,
 	'hide_stock_line'           => false,
+	'option_status'             => false,
 );
 check( 'the list is complete', array(), array_diff_key( Settings::defaults(), $all ) );
 
@@ -104,9 +105,9 @@ $save( 'general', array( '[show_in_stock]' => null ) );
 check( 'a checkbox can be cleared', false, $stored()['show_in_stock'] );
 
 // Saved before the product page had settings: they start with their defaults, and saving another tab keeps those.
-update_option( 'cwcc_settings', array_filter( $all, static fn( string $key ): bool => ! preg_match( '/^(banner_|hide_stock_line)/', $key ), ARRAY_FILTER_USE_KEY ) );
+update_option( 'cwcc_settings', array_filter( $all, static fn( string $key ): bool => ! preg_match( '/^(banner_|hide_stock_line|option_status)/', $key ), ARRAY_FILTER_USE_KEY ) );
 $save( 'general', array() );
-check( 'older settings', array( '🚚', 5, true ), array( $stored()['banner_in_stock_icon'], $stored()['banner_style']['padding_vertical'], $stored()['hide_stock_line'] ) );
+check( 'older settings', array( '🚚', 5, true, true ), array( $stored()['banner_in_stock_icon'], $stored()['banner_style']['padding_vertical'], $stored()['hide_stock_line'], $stored()['option_status'] ) );
 
 // From code, without a tab: the whole option, as before there were tabs.
 $whole = Settings::sanitize_settings( array( 'lead_time' => '5 Days' ) );

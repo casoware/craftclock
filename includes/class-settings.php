@@ -24,7 +24,7 @@ final class Settings {
 	private const TABS = array(
 		'general'      => array( 'tag_slug', 'lead_time', 'made_to_order_label', 'show_in_stock', 'availability_label', 'in_stock_value' ),
 		'availability' => array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text', 'mixed_text', 'restock_made_to_order_to' ),
-		'product'      => array( 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text', 'banner_style_mode', 'banner_style', 'hide_stock_line' ),
+		'product'      => array( 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text', 'banner_style_mode', 'banner_style', 'hide_stock_line', 'option_status' ),
 		'notice'       => array( 'global_title', 'global_text', 'global_style' ),
 		'placements'   => array( 'areas', 'admin_summary_enabled', 'admin_summary_text' ),
 	);
@@ -112,6 +112,7 @@ final class Settings {
 				)
 			),
 			'hide_stock_line'           => true,
+			'option_status'             => true,
 		);
 	}
 
@@ -360,6 +361,7 @@ final class Settings {
 		$output['banner_style_mode']        = 'global' === ( $input['banner_style_mode'] ?? '' ) ? 'global' : 'custom';
 		$output['banner_style']             = self::sanitize_style( $input['banner_style'] ?? array(), $defaults['banner_style'] );
 		$output['hide_stock_line']          = ! empty( $input['hide_stock_line'] );
+		$output['option_status']            = ! empty( $input['option_status'] );
 
 		foreach ( self::AREAS as $area ) {
 			$raw = isset( $input['areas'][ $area ] ) && is_array( $input['areas'][ $area ] )
@@ -531,6 +533,19 @@ final class Settings {
 					__( 'Stock text', 'casoware-craftclock' ),
 					__( 'The text under the price would say the same twice. “Out of stock” and backorder texts always stay, and so does the text on product pages without a banner.', 'casoware-craftclock' ),
 					static fn() => self::render_checkbox( 'hide_stock_line', __( 'Hide it where a banner says in stock or made to order', 'casoware-craftclock' ), $settings['hide_stock_line'] )
+				);
+				?>
+			</table>
+		</section>
+		<section class="cwcc-area" aria-labelledby="cwcc-dropdown">
+			<h2 id="cwcc-dropdown"><?php esc_html_e( 'Variation dropdown', 'casoware-craftclock' ); ?></h2>
+			<table class="form-table" role="presentation">
+				<?php
+				self::render_group_row(
+					'cwcc-option-status',
+					__( 'Status', 'casoware-craftclock' ),
+					__( 'For example “2 m · In Stock”. Only when the variations differ. With several dropdowns, only in the first one whose choice alone decides. Themes that replace the dropdown with buttons may not show it.', 'casoware-craftclock' ),
+					static fn() => self::render_checkbox( 'option_status', __( 'Show in each choice whether it is in stock or made to order', 'casoware-craftclock' ), $settings['option_status'] )
 				);
 				?>
 			</table>

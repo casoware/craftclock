@@ -8,7 +8,7 @@ The settings are under **Casoware → CraftClock** in the admin menu. **Settings
 |---|---|
 | [General](#general) | Product tag, lead time, and the words shown on items |
 | [Availability](#availability) | Texts and refunds for items with their own availability |
-| [Product page](#product-page) | The availability banner |
+| [Product page](#product-page) | The availability banner and the variation dropdown |
 | [Notice](#notice) | Title, message and look of the made-to-order notice |
 | [Placements](#placements) | Where the notice appears, and what differs there |
 
@@ -62,9 +62,9 @@ The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and 
 
 ## Product page
 
-![Product page tab: icon and text for each state of the banner, its formatting, and the switch for the stock text](images/settings-product.png)
+![Product page tab: icon and text for each state of the banner, its formatting, and the switches for the stock text and the variation dropdown](images/settings-product.png)
 
-These are for the [availability banner](storefront.md#availability-banner), which appears where you put the shortcode `[cwcc_availability_banner]`.
+These are for the [availability banner](storefront.md#availability-banner), which appears where you put the shortcode `[cwcc_availability_banner]`, and for the [variation dropdown](storefront.md#variation-dropdown).
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -74,6 +74,7 @@ These are for the [availability banner](storefront.md#availability-banner), whic
 | Variations differ | 📦 `Some lengths ship immediately. Make a selection below.` | Icon and text before a variation is chosen, when some are in stock and some are made to order. |
 | Formatting | Own | **Use global** gives the banner the look of the [notice](#formatting). **Own** has the same fields. The defaults differ from those of the notice only in padding (5 px) and margin (5 px and 15 px). |
 | Stock text | on | Hides the text under the price where a banner says in stock or made to order. “Out of stock” and backorder texts always stay, and so does the text on product pages without a banner. |
+| Status | on | Adds the status to the choices of the variation dropdown when the variations differ. It uses **In-stock field value** and **Made-to-order label** from the [General](#general) tab, and WooCommerce's “Out of stock”. |
 
 A state whose text is empty has no banner. An empty icon leaves only the text. The default texts are for cables: **change them if you sell something else.** The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and `{lead_time_suffix}` work in all of them.
 

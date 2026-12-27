@@ -21,12 +21,18 @@ All texts, icons and colors [can be changed](settings.md#product-page).
 
 It works for products that follow the made-to-order tag and for those with their own [availability](availability.md). When a shopper chooses a variation, the banner says what that variation is. When the quantity is more than what is in stock, it changes to made to order and says how many ship immediately.
 
-![The same page with a length that is made to order. The banner gives the lead time](images/product-banner-made-to-order.png){ width="600" }
+![The same page with a length that is made to order. The banner gives the lead time, and the dropdown says 3 m · Made to Order](images/product-banner-made-to-order.png){ width="600" }
 
 - The stock text under the price would repeat the banner, so it is hidden there. “Out of stock” and backorder texts always stay. [A setting](settings.md#product-page) shows both.
 - The shortcode also runs inside other shortcodes. In a list of products it says what each product is before anything is chosen.
 - In a block theme, the excerpt block runs this shortcode, but no others.
-- If a cache serves the page, the banner is as old as the page. Cart and checkout always use the current stock.
+- If a cache serves the page, the banner and the statuses in the dropdown are as old as the page. Cart and checkout always use the current stock.
+
+### Variation dropdown
+
+When the variations of a product differ, each choice says what it is, for one unit: `1 m · In Stock`, `3 m · Made to Order`, `5 m · Out of stock`. With several dropdowns, such as color and length, the status is in the first one whose choice alone decides. If only the combination decides, there is none. The names in the cart, in orders and in emails stay as they are.
+
+The **Add to Cart + Options** block shows its choices without the status, and themes that replace the dropdown with buttons or swatches may not show it.
 
 ## Cart
 
