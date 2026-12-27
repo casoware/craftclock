@@ -769,40 +769,40 @@ final class Stock {
 	}
 
 	/**
-	 * Product page text of items with a mode.
+	 * Product page text of items with a mode, and of items that the product tag makes made to order.
 	 *
 	 * @param string      $text    WooCommerce's text.
 	 * @param \WC_Product $product Product.
 	 * @return string
 	 */
 	public static function availability_text( $text, $product ) {
-		$mode = $product instanceof \WC_Product ? self::get_mode( $product ) : '';
 		// The variations of a variable product can differ, so only they have a text.
-		if ( '' === $mode || ! $product->is_in_stock() || $product->is_type( 'variable' ) ) {
+		if ( ! $product instanceof \WC_Product || ! $product->is_in_stock() || $product->is_type( array( 'variable', 'grouped', 'external' ) ) ) {
 			return $text;
 		}
 
+		$mode      = self::get_mode( $product );
 		$is_bucket = self::is_bucket( $product );
 		$ready     = $is_bucket ? self::get_free_quantities( $product, self::get_own_order_id() )['ready'] : 0;
-		if ( $is_bucket ? $ready < 1 && self::get_made_to_order_quantity( $product ) > 0 : self::is_made_to_order( $product ) ) {
+		if ( $is_bucket ? $ready < 1 && self::get_made_to_order_quantity( $product ) > 0 : self::is_made_to_order( $product ) && ( '' !== $mode || ! $product->is_on_backorder( 1 ) ) ) {
 			// No fallback to WooCommerce's text, which would say "in stock".
 			return Settings::get_product_text( 'made_to_order_text' );
 		}
 
-		$own_text = $product->is_on_backorder( 1 ) ? '' : Settings::get_product_text( 'ready_text' );
+		$own_text = '' === $mode || $product->is_on_backorder( 1 ) ? '' : Settings::get_product_text( 'ready_text' );
 		return '' === $own_text ? $text : $own_text;
 	}
 
 	/**
 	 * The Cart block and product blocks say "N left in stock" when few units are left. That is wrong while more
-	 * can be made. Only the function that decides about this badge gets another threshold.
+	 * can be made, and for units that all have to be made. Only the function that decides about this badge gets another threshold.
 	 *
 	 * @param mixed       $amount  Threshold, '' for the default.
 	 * @param \WC_Product $product Product.
 	 * @return mixed
 	 */
 	public static function hide_low_stock_badge( $amount, $product ) {
-		if ( ! self::is_bucket( $product ) || self::get_made_to_order_quantity( $product ) < 1 ) {
+		if ( self::is_bucket( $product ) ? self::get_made_to_order_quantity( $product ) < 1 : ! self::is_made_to_order( $product ) ) {
 			return $amount;
 		}
 		$callers = array_column( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 ), 'function' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace

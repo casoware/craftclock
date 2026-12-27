@@ -693,6 +693,12 @@ final class Admin {
 			return $html;
 		}
 
+		// The tag alone changes what "In stock" says, and no other status.
+		$is_tagged = '' === Stock::get_mode( $product ) && Stock::has_tag( $product );
+		if ( $is_tagged && ! $product->is_type( 'variable' ) && ( ! $product->is_type( array( 'simple', 'variation' ) ) || ! $product->is_in_stock() || $product->is_on_backorder() ) ) {
+			return $html;
+		}
+
 		$on_shelf = true; // Whether "In stock" is right.
 		if ( $product->is_type( 'variable' ) ) {
 			$totals = self::variation_totals( $product );
@@ -706,6 +712,8 @@ final class Admin {
 				$warning  = self::get_product_stock_warning( $product );
 				$badge   .= '' === $warning ? '' : '<br>' . self::badge( 'warning', __( 'Product stock is used up', 'casoware-craftclock' ), $warning );
 				$on_shelf = $totals['ready'] > 0 || $totals['buckets'] < $totals['all'];
+			} elseif ( $is_tagged && ( ! $product->is_in_stock() || $product->is_on_backorder() ) ) {
+				return $html;
 			} elseif ( $totals['made_to_order'] > 0 && $totals['made_to_order'] === $totals['all'] ) {
 				$badge    = self::badge( 'made_to_order', self::made_to_order_text( $totals['limit'] ) );
 				$on_shelf = false;
@@ -715,7 +723,7 @@ final class Admin {
 			} else {
 				return $html;
 			}
-		} elseif ( in_array( Stock::get_mode( $product ), array( 'made_to_order', 'buckets' ), true ) ) {
+		} elseif ( $is_tagged || in_array( Stock::get_mode( $product ), array( 'made_to_order', 'buckets' ), true ) ) {
 			$badge    = self::badge_html( $product );
 			$on_shelf = Stock::is_bucket( $product ) && $product->get_stock_quantity() > 0;
 		} else {
@@ -746,6 +754,7 @@ final class Admin {
 		$shown = Stock::get_mode( $product );
 		$limit = true === $product->managing_stock() ? wc_stock_amount( $product->get_stock_quantity() ) : null; // Not the stock of the whole product.
 		if ( 'follow' !== $mode || ! $product->is_type( 'variation' ) ) {
+			$mode = 'follow' === $mode && Stock::has_tag( $product ) ? 'made_to_order' : $mode;
 			return self::badge( $mode, 'made_to_order' === $mode ? self::made_to_order_text( $limit ) : self::product_modes()[ $mode ] );
 		}
 		if ( 'made_to_order' === $shown ) {
@@ -770,6 +779,7 @@ final class Admin {
 		$counted  = self::is_stock_management_on();
 		$shared   = $counted && true === $product->get_manage_stock( 'edit' );
 		$followed = Stock::get_own_mode( $product );
+		$followed = 'follow' === $followed && Stock::has_tag( $product ) ? 'made_to_order' : $followed;
 		$totals   = array(
 			'all'           => count( $children ),
 			'buckets'       => 0,
