@@ -1304,7 +1304,7 @@ final class Order_Stock {
 	/**
 	 * Mail for a pool that has fewer units than before: when it passes a threshold, and not again for every order after that.
 	 */
-	private static function send_pool_mail( int $product_id, int $before, int $after ): void {
+	public static function send_pool_mail( int $product_id, int $before, int $after ): void {
 		$product = wc_get_product( $product_id );
 		if ( ! $product ) {
 			return;

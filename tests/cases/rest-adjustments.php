@@ -83,8 +83,9 @@ check( 'item with one count, made to order', $invalid, $error( $adjust( $plain, 
 check( 'item without a count', $invalid, $error( $adjust( simple_product(), array( 'stock_quantity' => 1 ) ) ) );
 list( $parent, $all ) = variable_product( array( 'manage_stock' => true, 'stock_quantity' => 5 ) );
 check( 'variation that uses the stock of its product', $invalid, $error( $adjust( $all[0], array( 'stock_quantity' => 1 ) ) ) );
-check( 'variable product', $invalid, $error( $adjust( $parent, array( 'stock_quantity' => 1 ) ) ) );
-check( 'their stock', 5, reload_product( $parent )->get_stock_quantity() );
+check( 'which says where the number is', true, str_contains( $adjust( $all[0], array( 'stock_quantity' => 1 ) )['error']['message'], "product {$parent->get_id()}" ) );
+check( 'variable product', array( 6, null ), array_slice( array_values( $adjust( $parent, array( 'stock_quantity' => 1 ) ) ), 2, 2 ) );
+check( 'their stock', 6, reload_product( $parent )->get_stock_quantity() );
 check( 'no such product', array( 'casoware_craftclock_not_found', 404 ), $error( $adjust( 99999999, array( 'stock_quantity' => 1 ) ) ) );
 list( , $all ) = variable_product( array(), array( '1 m', '2 m' ) );
 set_buckets( $all[0], 1, 1 );

@@ -221,6 +221,10 @@ final class Stock {
 			throw new \InvalidArgumentException( esc_html__( 'The made-to-order quantity must be 0 or more.', 'casoware-craftclock' ) );
 		}
 
+		if ( null !== $made_to_order_quantity && 'buckets' === $mode && $product->is_type( 'variable' ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'What a variable product can make is its stock quantity.', 'casoware-craftclock' ) );
+		}
+
 		if ( 'follow' === $mode ) {
 			$product->delete_meta_data( self::MODE_META );
 		} elseif ( null !== $mode ) {

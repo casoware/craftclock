@@ -27,7 +27,7 @@ $response = rest_api(
 );
 $items = $response['json']['update'];
 check( 'status', 200, $response['status'] );
-check( 'first', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $items[0]['casoware_craftclock'] );
+check( 'first', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $items[0]['casoware_craftclock'] );
 check( 'second', array( $b, 'casoware_craftclock_invalid', 400 ), array( $items[1]['id'], $items[1]['error']['code'], $items[1]['error']['data']['status'] ) );
 check( 'third', 'made_to_order', $items[2]['casoware_craftclock']['state'] );
 $second = reload_product( $b );

@@ -82,8 +82,8 @@ final class Adjustments {
 						'items' => array(
 							'type'       => 'object',
 							'properties' => array(
-								'id'                     => $field( 'integer', __( 'Simple product or variation.', 'casoware-craftclock' ) ),
-								'stock_quantity'         => $field( 'integer', __( 'Request: units to add, or to remove when negative. Response: the count after it.', 'casoware-craftclock' ) ),
+								'id'                     => $field( 'integer', __( 'Product or variation that manages its own stock.', 'casoware-craftclock' ) ),
+								'stock_quantity'         => $field( 'integer', __( 'Request: units to add, or to remove when negative. Response: the count after it. For a variable product whose availability is "buckets" these are the units that can be made.', 'casoware-craftclock' ) ),
 								'made_to_order_quantity' => $field( array( 'integer', 'null' ), __( 'The same for units that can be made to order, only for items whose availability is "buckets".', 'casoware-craftclock' ) ),
 								'request_id'             => $field( 'string', __( 'Your own ID for this change: 1 to 100 letters, digits and - _ . : characters. The same ID never changes stock twice.', 'casoware-craftclock' ) ),
 								'allow_negative'         => $field( 'boolean', __( 'Let stock_quantity go below 0.', 'casoware-craftclock' ), array( 'default' => false ) ),
@@ -211,7 +211,7 @@ final class Adjustments {
 		}
 		// A number that is too large would become the ID of another item.
 		if ( ! rest_is_integer( $values['id'] ?? null ) || ! filter_var( $values['id'], FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ) ) ) {
-			return __( 'id must be the ID of a simple product or variation.', 'casoware-craftclock' );
+			return __( 'id must be the ID of a product or variation.', 'casoware-craftclock' );
 		}
 		if ( ! is_string( $values['request_id'] ?? null ) || ! preg_match( '/\A[A-Za-z0-9_.:-]{1,100}\z/', $values['request_id'] ) ) {
 			return __( 'request_id is required: 1 to 100 letters, digits and - _ . : characters.', 'casoware-craftclock' );
@@ -271,11 +271,20 @@ final class Adjustments {
 		if ( ! self::may_edit( $product ) ) {
 			return self::cannot_edit();
 		}
-		if ( ! $product->is_type( array( 'simple', 'variation' ) ) ) {
-			return self::invalid( __( 'id must be a simple product or variation.', 'casoware-craftclock' ) );
+		if ( ! $product->is_type( array( 'simple', 'variation', 'variable' ) ) ) {
+			return self::invalid( __( 'id must be a simple or variable product or a variation.', 'casoware-craftclock' ) );
+		}
+		$shared_id = Stock::get_shared_id( $product ) ?: ( Stock::is_pool( $product ) ? $product->get_id() : 0 );
+		if ( 0 !== $change['made_to_order'] && $shared_id && null === Rest::get_quantity( $product ) ) {
+			/* translators: %d: product ID. */
+			return self::invalid( sprintf( __( 'The units that can be made are the stock_quantity of product %d. Adjust that instead.', 'casoware-craftclock' ), $shared_id ) );
 		}
 		if ( 0 !== $change['made_to_order'] && null === Rest::get_quantity( $product ) ) {
 			return self::invalid( __( 'made_to_order_quantity can only be changed on an item whose availability is buckets.', 'casoware-craftclock' ) );
+		}
+		if ( 'parent' === $product->managing_stock() ) {
+			/* translators: %d: product ID. */
+			return self::invalid( sprintf( __( 'The variation does not manage its own stock. It uses the stock_quantity of product %d. Adjust that instead.', 'casoware-craftclock' ), $product->get_parent_id() ) );
 		}
 		if ( true !== $product->managing_stock() ) {
 			return self::invalid( __( 'The item does not manage its own stock.', 'casoware-craftclock' ) );
@@ -455,7 +464,10 @@ final class Adjustments {
 		} else {
 			$product->save();
 		}
-		if ( min( $change['ready'], $change['made_to_order'] ) < 0 ) {
+		if ( Stock::is_pool( $product ) ) {
+			$units = Stock::read_quantities( $product )['ready'];
+			Order_Stock::send_pool_mail( $product->get_id(), $units - $change['ready'], $units );
+		} elseif ( min( $change['ready'], $change['made_to_order'] ) < 0 ) {
 			Order_Stock::send_stock_mail( $product, $change['ready'] < 0 );
 		}
 	}
