@@ -171,6 +171,17 @@
 	display: block;
 }
 
+/* The number of the product, in the rows that share it. */
+#cwcc_bulk_availability td .cwcc-pool-count {
+	font-size: 13px;
+}
+
+.woocommerce_variation .cwcc-pool-count {
+	display: block;
+	font-weight: 600;
+	padding: 4px 0;
+}
+
 /* A number that means something else since the mode was changed. */
 #woocommerce-product-data .cwcc-stock-check {
 	color: #8a5a00;
@@ -179,6 +190,7 @@
 
 #woocommerce-product-data .form-field .cwcc-stock-help,
 #woocommerce-product-data .form-field .cwcc-shared-stock,
+#woocommerce-product-data .form-field .cwcc-pool-help,
 #woocommerce-product-data .form-field .cwcc-stock-check {
 	clear: both;
 	display: block;

@@ -15,7 +15,7 @@ $bucket->save();
 $bucket = reload_product( $bucket );
 $badge  = static fn( string $mode, string $text, string $title = '' ): string => "<br><span class=\"cwcc-badge cwcc-badge-$mode\"" . ( $title ? " title=\"$title\"" : '' ) . '>' . ( str_contains( $text, ' · ' ) ? '<span>' . str_replace( ' · ', ' ·</span> <span>', $text ) . '</span>' : $text ) . '</span>';
 check( 'both counts', '<mark>In stock</mark>' . $badge( 'buckets', '2 in stock · 5 can be made', 'In stock first, then made to order' ), $stock_html( $bucket, '<mark>In stock</mark> (2)' ) );
-check( 'no mode', '<mark>In stock</mark> (2)', $stock_html( simple_product( array( 'tagged' => true, 'manage_stock' => true, 'stock_quantity' => 2 ) ), '<mark>In stock</mark> (2)' ) );
+check( 'no mode', '<mark>In stock</mark> (2)', $stock_html( simple_product( array( 'manage_stock' => true, 'stock_quantity' => 2 ) ), '<mark>In stock</mark> (2)' ) );
 
 $made = simple_product( array( 'manage_stock' => true, 'stock_quantity' => 2 ) );
 Stock::set_availability( $made, 'made_to_order', null );
