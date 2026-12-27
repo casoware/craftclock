@@ -22,6 +22,8 @@ Another plugin can sell an item together with parts that are cart and order line
 
 - `Made to Order` with the lead time if any unit of the item or of its parts is made to order. Otherwise `In Stock`.
 - A note about a part starts with the name of that part, such as `Walnut Top: Only 1 available to ship immediately`.
+- The reason "this order contains other made-to-order items" is given only if there is one outside of the item and its parts.
+- The notice suggests a separate order only if a whole visible row, with all its parts, could ship sooner that way.
 - If checkout stops because of a part, the message names the item and then the part, such as `Oak Side Table (Walnut Top)`.
 
 Only the display changes. Units are counted and [stored](orders.md#what-is-saved-at-checkout) for each line, and the admin order screen, the REST API and webhooks show every line with its own availability.

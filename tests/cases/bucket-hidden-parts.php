@@ -129,8 +129,41 @@ $both = static function ( int $quantity, WC_Product $part, int $units ) use ( $f
 };
 $made = array( 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks' );
 check( 'the main row has some of each', array( array( 'In Stock: 1', 'Made to Order: 5 (2-3 Weeks)' ), array( 'Availability: 1 In Stock, 5 Made to Order', 'Production Lead Time: 2-3 Weeks' ) ), $both( 6, $leg, 1 ) );
-check( 'and its part is made', array( array( 'Made to Order: 2-3 Weeks', 'Note: Only 2 available to ship immediately', 'Note: Walnut Top: Made to order because this order contains other made-to-order items' ), $made ), $both( 6, $top, 1 ) );
-check( 'the part has some of each', array( array( 'Made to Order: 2-3 Weeks', 'Note: Made to order because this order contains other made-to-order items', 'Note: Walnut Top: Only 1 available to ship immediately' ), $made ), $both( 1, $top, 6 ) );
+check( 'and its part is made', array( array( 'Made to Order: 2-3 Weeks', 'Note: Only 2 available to ship immediately' ), $made ), $both( 6, $top, 1 ) );
+check( 'the part has some of each', array( array( 'Made to Order: 2-3 Weeks', 'Note: Walnut Top: Only 1 available to ship immediately' ), $made ), $both( 1, $top, 6 ) );
+
+// A row and its parts are one thing for the shopper. Ordering separately helps only if a whole row could ship sooner, and the
+// reason for a switched row is given only if it is not the row's own part.
+$separate = 'To get them sooner, please place a separate order for them.';
+$switched = 'Made to order because this order contains other made-to-order items';
+$told     = static function ( array ...$mains ) use ( $fill, $cart, $main, $top, $separate ): array {
+	set_buckets( $main, 2, 5 );
+	set_buckets( $top, 1, 5 );
+	$shopper = $fill( ...$mains );
+	$data    = $shopper->cart()['extensions']['casoware-craftclock'];
+	$found   = array_map(
+		static fn( string $text ): bool => str_contains( visible_text( $text ), $separate ),
+		array( $data['cart_text'], $data['checkout_text'], $shopper->get( '/classic-cart/' )['body'], $shopper->get( '/classic-checkout/' )['body'] )
+	);
+	return array( array_values( array_filter( $cart( $shopper ) ) ), array_unique( $found ) );
+};
+$base = simple_product( array( 'name' => 'Marble Base' ) );
+Stock::set_availability( $base, 'made_to_order', null );
+$base->save();
+$ready    = array( 'Availability: In Stock' );
+$is_made  = array( 'Made to Order: 2-3 Weeks' );
+$own_part = array( $main, 1, array( array( $base, 1 ) ) );
+check( 'its own part is made', array( array( $is_made ), array( false ) ), $told( $own_part ) );
+check( 'the same for a main row that never switches', array( array( $is_made ), array( false ) ), $told( array( $table_main, 1, array( array( $base, 1 ) ) ) ) );
+check( 'and an item in stock', array( array( $is_made, $ready ), array( true ) ), $told( $own_part, array( $mug, 1, array() ) ) );
+check( 'and another item that has to be made', array( array( array( ...$is_made, "Note: $switched" ), $is_made ), array( false ) ), $told( $own_part, array( $base, 1, array() ) ) );
+check( 'all of it is ready, another item is made', array( array( array( ...$is_made, "Note: $switched" ), $is_made ), array( true ) ), $told( array( $main, 1, array( array( $top, 1 ) ) ), array( $base, 1, array() ) ) );
+check( 'a ready row and its switched part', array( array( array( ...$is_made, "Note: Walnut Top: $switched" ), $is_made ), array( true ) ), $told( array( $table_main, 1, array( array( $top, 1 ) ) ), array( $base, 1, array() ) ) );
+check( 'too few units together with the same item outside', array( array( array( ...$is_made, 'Note: Only 1 available to ship immediately' ), array( ...$is_made, "Note: $switched", 'Note: Walnut Top: Only 1 available to ship immediately' ) ), array( false ) ), $told( array( $top, 1, array() ), array( $main, 1, array( array( $top, 1 ) ) ) ) );
+$hide( '' );
+check( 'function missing: as before', array( array( array( ...$is_made, "Note: $switched" ), $is_made ), array( true ) ), $told( $own_part ) );
+$hide();
+
 set_settings( array( 'show_in_stock' => false ) );
 set_buckets( $top, 1, 5 );
 check( 'lines in stock are off', array( array(), array() ), $cart( $fill( array( $main, 1, array( array( $top, 1 ) ) ) ) ) );

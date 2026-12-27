@@ -855,10 +855,15 @@ final class Plugin {
 	 * @return string[]
 	 */
 	private static function get_row_notes( array $rows, array $infos ): array {
-		$notes = array();
+		$notes      = array();
+		$is_own_way = null;
 		foreach ( $rows as $i => $row ) {
 			$reason = $infos[ $i ]['split']['reason'] ?? '';
-			$note   = '' === $reason ? '' : self::get_line_note( $row['data'], $reason );
+			if ( 'switched' === $reason ) {
+				$is_own_way ??= self::is_made_to_order_by_itself( $rows );
+				$reason       = $is_own_way ? '' : $reason; // The shopper sees no other item that could be the reason.
+			}
+			$note = '' === $reason ? '' : self::get_line_note( $row['data'], $reason );
 			// The other items of the order are the reason for all rows alike.
 			if ( '' === $note || ( $i > 0 && 'switched' === $reason && 'switched' === ( $infos[0]['split']['reason'] ?? '' ) ) ) {
 				continue;
@@ -870,18 +875,46 @@ final class Plugin {
 	}
 
 	/**
-	 * Add that ordering separately is faster, when something in the cart could ship sooner in an order of its own.
+	 * Whether the units of a row in the cart have to be made, and not only because of other items.
+	 *
+	 * @param array|null $split Split from Stock::allocate_cart().
+	 */
+	private static function has_to_be_made( ?array $split ): bool {
+		return $split && $split['made_to_order'] > 0 && 'switched' !== $split['reason'];
+	}
+
+	/**
+	 * Whether everything that makes the cart made to order is in rows that are shown as one. All rows of one item share its
+	 * units, so each of them counts when these are too few.
+	 *
+	 * @param array[] $rows Rows from get_shown_rows().
+	 */
+	private static function is_made_to_order_by_itself( array $rows ): bool {
+		$splits = Stock::allocate_cart();
+		$cart   = WC()->cart ? WC()->cart->get_cart() : array();
+		$get_id = static fn( $key ): int => $cart[ $key ]['data']->get_id();
+		$ids    = array_map( $get_id, array_keys( array_filter( $splits, array( __CLASS__, 'has_to_be_made' ) ) ) );
+		$others = array_map( $get_id, array_diff( array_keys( $splits ), array_column( $rows, 'key' ) ) );
+		return ! array_intersect( $ids, $others );
+	}
+
+	/**
+	 * Add that ordering separately is faster, when something in the cart could ship sooner in an order of its own. A row that
+	 * stands for hidden parts can do that only together with all of them.
 	 */
 	private static function with_mixed_text( string $text ): string {
 		if ( ! self::cart_has_mode() ) {
 			return $text;
 		}
 
+		$splits        = Stock::allocate_cart();
+		$cart          = WC()->cart->get_cart();
 		$made_to_order = false;
 		$in_stock      = false;
-		foreach ( Stock::allocate_cart() as $split ) {
+		foreach ( $splits as $key => $split ) {
+			$rows          = self::get_shown_rows( $cart[ $key ] );
 			$made_to_order = $made_to_order || $split['made_to_order'] > 0;
-			$in_stock      = $in_stock || 0 === $split['made_to_order'] || 'switched' === $split['reason'];
+			$in_stock      = $in_stock || ( $rows && ! array_filter( $rows, static fn( array $row ): bool => self::has_to_be_made( $splits[ $row['key'] ?? $key ] ?? null ) ) );
 		}
 		return $made_to_order && $in_stock ? trim( $text . "\n\n" . Settings::get_product_text( 'mixed_text' ) ) : $text;
 	}
