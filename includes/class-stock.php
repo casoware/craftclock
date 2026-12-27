@@ -2,7 +2,8 @@
 /**
  * Availability modes, and the two counts of items in stock buckets.
  *
- * WooCommerce's stock quantity is what is ready to ship. The plugin adds how many more can be made to order.
+ * WooCommerce's stock quantity is what is ready to ship. The plugin adds how many more can be made to order. For the
+ * variations of a product that shares this number, it is the stock quantity of the product: the pool.
  * Order_Stock takes units for orders and returns them.
  *
  * @package Casoware\CraftClock
@@ -16,6 +17,12 @@ final class Stock {
 	const MODE_META     = '_cwcc_availability';
 	const QUANTITY_META = '_cwcc_made_to_order_quantity';
 	const MODES         = array( 'ready', 'made_to_order', 'buckets' );
+
+	/**
+	 * How "buckets" is stored on a variable product, whose quantity is the pool then. "buckets" itself was never possible
+	 * there and means nothing, for products that got it from an import or as a simple product.
+	 */
+	private const POOL_MODE = 'shared';
 
 	/** The first WooCommerce version with everything this class needs to keep items from being oversold. */
 	const MINIMUM_WOOCOMMERCE = '11.3.1';
@@ -33,6 +40,9 @@ final class Stock {
 	/** Order that WooCommerce is placing a stock hold for. */
 	private static int $holding_order_id = 0;
 
+	/** Products that share no number any more once they are saved, by ID. */
+	private static array $leaving = array();
+
 	/** Allocation of the cart, and the lines it was made for. */
 	private static ?array $cart_allocation = null;
 
@@ -45,11 +55,14 @@ final class Stock {
 		add_filter( 'woocommerce_product_is_in_stock', array( __CLASS__, 'refuse_uncounted' ), 20, 2 );
 		add_action( 'wp_loaded', array( __CLASS__, 'repair_when_supported' ) );
 		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'forget_cart_allocation' ) );
+		add_action( 'woocommerce_after_product_object_save', array( __CLASS__, 'update_variations' ) );
+		add_filter( 'woocommerce_product_variation_get_backorders', array( __CLASS__, 'refuse_backorders' ), 20, 2 );
 
 		// Cart and checkout limits.
 		add_filter( 'woocommerce_order_hold_stock_minutes', array( __CLASS__, 'remember_holding_order' ), PHP_INT_MAX, 2 );
 		add_action( 'woocommerce_order_note_added', array( __CLASS__, 'forget_holding_order' ) );
 		add_filter( 'woocommerce_query_for_reserved_stock', array( __CLASS__, 'count_made_to_order_units' ), 20, 3 );
+		add_action( 'woocommerce_check_cart_items', array( __CLASS__, 'check_cart' ), 20 );
 		add_filter( 'woocommerce_quantity_input_max', array( __CLASS__, 'max_quantity' ), 20, 2 );
 		add_filter( 'woocommerce_cart_product_not_enough_stock_message', array( __CLASS__, 'not_enough_message' ), 20, 2 );
 		add_filter( 'woocommerce_cart_product_not_enough_stock_already_in_cart_message', array( __CLASS__, 'not_enough_message' ), 20, 2 );
@@ -76,6 +89,9 @@ final class Stock {
 	 */
 	public static function get_own_mode( \WC_Product $product ): string {
 		$mode = $product->get_meta( self::MODE_META );
+		if ( $product->is_type( 'variable' ) ) {
+			$mode = array( self::POOL_MODE => 'buckets', 'buckets' => 'follow' )[ $mode ] ?? $mode;
+		}
 		return in_array( $mode, self::MODES, true ) ? $mode : 'follow';
 	}
 
@@ -87,37 +103,95 @@ final class Stock {
 		if ( ! self::is_supported() ) {
 			return '';
 		}
+		if ( self::get_pool_id( $product ) ) {
+			return 'buckets';
+		}
 		$mode = self::get_own_mode( $product );
 
 		if ( 'follow' === $mode && $product->is_type( 'variation' ) ) {
 			$parent = wc_get_product( $product->get_parent_id() );
 			$mode   = $parent ? self::get_own_mode( $parent ) : $mode;
-			// A product's quantity cannot be shared by its variations.
 			return in_array( $mode, array( 'follow', 'buckets' ), true ) ? '' : $mode;
 		}
 
-		return 'follow' === $mode || ( 'buckets' === $mode && ! self::supports_buckets( $product ) ) ? '' : $mode;
+		return 'follow' === $mode || ( 'buckets' === $mode && ! self::sells_from_own_counts( $product ) ) ? '' : $mode;
+	}
+
+	/**
+	 * Whether the stock quantity of this product is a pool: units that can be made, for its variations.
+	 */
+	public static function is_pool( \WC_Product $product ): bool {
+		return self::is_supported() && $product->is_type( 'variable' ) && 'buckets' === self::get_own_mode( $product );
+	}
+
+	/**
+	 * The product whose quantity is the "can be made" count of a variation, 0 when it has none or its own. These are the
+	 * variations that follow. One that is always made to order and counts nothing itself is the same as one that follows.
+	 */
+	public static function get_pool_id( \WC_Product $product ): int {
+		if ( ! $product->is_type( 'variation' ) || ! self::has_pool_meta( $product->get_parent_id() ) ) {
+			return 0;
+		}
+		$mode = self::get_own_mode( $product );
+		return 'follow' === $mode || ( 'made_to_order' === $mode && true !== $product->get_manage_stock( 'edit' ) ) ? $product->get_parent_id() : 0;
+	}
+
+	/**
+	 * The product whose pool an item takes any units from. Unlike get_pool_id() also for a variation that is sold as in
+	 * stock only and counts nothing itself: it counts down the product's quantity, as WooCommerce does.
+	 */
+	public static function get_shared_id( \WC_Product $product ): int {
+		return self::get_pool_id( $product ) ?: ( 'parent' === $product->managing_stock() && self::has_pool_meta( $product->get_parent_id() ) ? $product->get_parent_id() : 0 );
+	}
+
+	/**
+	 * Whether all units of an item come from the pool, because it has no count of its own.
+	 */
+	public static function has_pool_only( \WC_Product $product ): bool {
+		return true !== $product->managing_stock() && self::get_shared_id( $product );
 	}
 
 	/**
 	 * Whether the item sells from the two counts.
 	 */
 	public static function is_bucket( \WC_Product $product ): bool {
-		return self::has_bucket_mode( $product ) && true === $product->managing_stock();
+		return self::has_bucket_mode( $product ) && self::is_counted( $product );
 	}
 
 	/**
 	 * Whether the item should sell from the two counts but nothing is counted, see refuse_uncounted().
 	 */
 	public static function is_uncounted( \WC_Product $product ): bool {
-		return self::has_bucket_mode( $product ) && true !== $product->managing_stock();
+		return self::has_bucket_mode( $product ) && ! self::is_counted( $product );
 	}
 
 	/**
-	 * Units that can still be made to order.
+	 * Units that are ready to ship: WooCommerce's stock quantity, unless that is the pool.
+	 */
+	public static function get_ready_quantity( \WC_Product $product ): int {
+		return self::has_pool_only( $product ) ? 0 : (int) $product->get_stock_quantity();
+	}
+
+	/**
+	 * Units that can still be made to order, from the pool or the item's own count.
 	 */
 	public static function get_made_to_order_quantity( \WC_Product $product ): int {
+		$pool_id = self::get_pool_id( $product );
+		return $pool_id ? self::get_pool_quantity( $pool_id ) : self::get_own_quantity( $product );
+	}
+
+	/**
+	 * The item's own "can be made to order" count, whether or not it is used.
+	 */
+	public static function get_own_quantity( \WC_Product $product ): int {
 		return max( 0, (int) $product->get_meta( self::QUANTITY_META ) );
+	}
+
+	/**
+	 * Units in the pool of a product. WooCommerce's stock can be below zero, which is the same as none.
+	 */
+	public static function get_pool_quantity( int $product_id ): int {
+		return max( 0, (int) get_post_meta( $product_id, '_stock', true ) );
 	}
 
 	/**
@@ -141,7 +215,7 @@ final class Stock {
 			throw new \InvalidArgumentException( esc_html__( 'Unknown availability.', 'casoware-craftclock' ) );
 		}
 		if ( 'buckets' === $mode && ! self::supports_buckets( $product ) ) {
-			throw new \InvalidArgumentException( esc_html__( '“In stock first, then made to order” needs a simple product or a variation.', 'casoware-craftclock' ) );
+			throw new \InvalidArgumentException( esc_html__( '“In stock first, then made to order” needs a simple or variable product or a variation.', 'casoware-craftclock' ) );
 		}
 		if ( null !== $made_to_order_quantity && $made_to_order_quantity < 0 ) {
 			throw new \InvalidArgumentException( esc_html__( 'The made-to-order quantity must be 0 or more.', 'casoware-craftclock' ) );
@@ -150,7 +224,7 @@ final class Stock {
 		if ( 'follow' === $mode ) {
 			$product->delete_meta_data( self::MODE_META );
 		} elseif ( null !== $mode ) {
-			$product->update_meta_data( self::MODE_META, $mode );
+			$product->update_meta_data( self::MODE_META, 'buckets' === $mode && $product->is_type( 'variable' ) ? self::POOL_MODE : $mode );
 		}
 
 		if ( 'buckets' === $mode ) {
@@ -160,7 +234,7 @@ final class Stock {
 		}
 
 		// An unchanged value is not written, so it cannot undo a sale that happened meanwhile.
-		if ( null !== $made_to_order_quantity && self::get_made_to_order_quantity( $product ) !== $made_to_order_quantity ) {
+		if ( null !== $made_to_order_quantity && self::get_own_quantity( $product ) !== $made_to_order_quantity ) {
 			$product->update_meta_data( self::QUANTITY_META, $made_to_order_quantity );
 		}
 	}
@@ -173,7 +247,7 @@ final class Stock {
 			return 'out_of_stock';
 		}
 		if ( self::is_bucket( $product ) ) {
-			if ( $product->get_stock_quantity() > 0 ) {
+			if ( self::get_ready_quantity( $product ) > 0 ) {
 				return 'ready_to_ship';
 			}
 			return self::get_made_to_order_quantity( $product ) > 0 ? 'made_to_order' : 'out_of_stock';
@@ -185,7 +259,8 @@ final class Stock {
 	 * Decide for a whole cart or order how many units of each line are ready to ship and how many are made to order.
 	 *
 	 * An order ships as a whole. Once it contains a made-to-order unit, its items in stock buckets are made to order
-	 * too, as far as they can be, and the ready units stay for shoppers who buy only those.
+	 * too, as far as they can be, and the ready units stay for shoppers who buy only those. Variations that share a pool
+	 * get units for what their shelf does not have first. Only what is left of the pool replaces ready units.
 	 *
 	 * @param array $lines            Lines with "product" (\WC_Product) and "quantity". A line with "split" (ready and
 	 *                                made_to_order) keeps it, and only counts for the rest of the order. Its units are
@@ -199,7 +274,6 @@ final class Stock {
 		$result        = array();
 		$buckets       = array();
 		$wanted        = array();
-		$kept          = array();
 		$made_to_order = false;
 
 		foreach ( $lines as $key => $line ) {
@@ -213,10 +287,6 @@ final class Stock {
 				continue;
 			}
 
-			if ( isset( $line['split'] ) && empty( $line['is_taken'] ) ) {
-				$kept[ $product->get_id() ][] = $line['split'];
-			}
-
 			$made           = isset( $line['split'] ) ? $line['split']['made_to_order'] : ( self::is_made_to_order( $product ) ? $quantity : 0 );
 			$made_to_order  = $made_to_order || $made > 0;
 			$result[ $key ] = array(
@@ -227,20 +297,51 @@ final class Stock {
 		}
 
 		$free = array();
+		$left = array(); // Units that can be made, by the product that counts them.
 		foreach ( $buckets as $id => $product ) {
 			$free[ $id ] = self::get_free_quantities( $product, $exclude_order_id );
-			foreach ( $free[ $id ] as $count => $units ) {
-				$free[ $id ][ $count ] = max( 0, $units - array_sum( array_column( $kept[ $id ] ?? array(), $count ) ) );
+			$source      = self::get_pool_id( $product ) ?: $id;
+			// All variations see the same number, apart from one that owes units of its own.
+			$left[ $source ] = max( $left[ $source ] ?? 0, $free[ $id ]['made_to_order'] );
+		}
+		foreach ( $lines as $line ) {
+			$id     = $line['product']->get_id();
+			$source = self::get_shared_id( $line['product'] ) ?: $id;
+			if ( ! isset( $left[ $source ] ) || ! empty( $line['is_taken'] ) || ( ! isset( $line['split'] ) && isset( $free[ $id ] ) ) ) {
+				continue;
 			}
-			$made_to_order = $made_to_order || $wanted[ $id ] > $free[ $id ]['ready'];
+			// This line keeps its units: the others get what it leaves.
+			$split = $line['split'] ?? array( 'ready' => (int) $line['quantity'], 'made_to_order' => 0 );
+			$made  = $split['made_to_order'] + ( self::has_pool_only( $line['product'] ) ? $split['ready'] : 0 );
+
+			$left[ $source ] = max( 0, $left[ $source ] - $made );
+			if ( isset( $free[ $id ] ) ) {
+				$free[ $id ]['ready'] = max( 0, $free[ $id ]['ready'] - $split['ready'] );
+			}
+		}
+
+		$made = array_fill_keys( array_keys( $free ), 0 );
+		$give = static function ( int $id, int $units ) use ( &$made, &$left, $free, $buckets ): void {
+			$source          = self::get_pool_id( $buckets[ $id ] ) ?: $id;
+			$units           = max( 0, min( $units, $free[ $id ]['made_to_order'] - $made[ $id ], $left[ $source ] ) );
+			$made[ $id ]     += $units;
+			$left[ $source ] -= $units;
+		};
+		$short = array_filter( array_map( static fn( int $id ): int => max( 0, $wanted[ $id ] - $free[ $id ]['ready'] ), array_combine( array_keys( $free ), array_keys( $free ) ) ) );
+		foreach ( $short as $id => $units ) {
+			$give( $id, $units );
+		}
+		if ( $made_to_order || $short ) {
+			foreach ( $short + $free as $id => $units ) {
+				$give( $id, $wanted[ $id ] - $made[ $id ] );
+			}
 		}
 
 		$ready   = array();
 		$reasons = array();
 		foreach ( $free as $id => $units ) {
-			$made = $made_to_order ? min( $wanted[ $id ], $units['made_to_order'] ) : 0;
 			// Units that neither count covers are never called ready. WooCommerce does not sell them.
-			$ready[ $id ]   = min( $wanted[ $id ] - $made, $units['ready'] );
+			$ready[ $id ]   = min( $wanted[ $id ] - $made[ $id ], $units['ready'] );
 			$reasons[ $id ] = $wanted[ $id ] <= $units['ready'] ? 'switched' : ( $units['ready'] > 0 ? 'limited' : '' );
 		}
 
@@ -289,6 +390,72 @@ final class Stock {
 	}
 
 	/**
+	 * WooCommerce compares each item of the cart with its own number. Variations that share a pool can each be covered, and
+	 * not all of them together.
+	 */
+	public static function check_cart(): void {
+		$lines = array();
+		foreach ( WC()->cart ? WC()->cart->get_cart() : array() as $item ) {
+			if ( $item['data'] instanceof \WC_Product && self::get_shared_id( $item['data'] ) ) {
+				$lines[] = array(
+					'product'  => $item['data'],
+					'quantity' => $item['quantity'],
+				);
+			}
+		}
+		$short = self::find_shortage( $lines, self::get_own_order_id() );
+		if ( ! $short ) {
+			return;
+		}
+		// WooCommerce has its own message for an item that is short alone.
+		$id    = $lines[ $short['key'] ]['product']->get_stock_managed_by_id();
+		$alone = array_filter( $lines, static fn( array $line ): bool => $line['product']->get_stock_managed_by_id() === $id );
+		if ( ! self::find_shortage( $alone, self::get_own_order_id() ) ) {
+			wc_add_notice( esc_html( self::get_shortage_message( $lines[ $short['key'] ]['product']->get_name(), $short['available'] ) ), 'error' );
+		}
+	}
+
+	/**
+	 * @param string $name      Name of the item.
+	 * @param int    $available Units there are for it.
+	 */
+	public static function get_shortage_message( string $name, int $available ): string {
+		/* translators: 1: product name, 2: number of units. */
+		return sprintf( __( 'There are not enough units of “%1$s” for this order. Available: %2$d.', 'casoware-craftclock' ), $name, $available );
+	}
+
+	/**
+	 * The first line that the two counts do not cover together with the lines before it.
+	 *
+	 * @param array $lines            Lines with "product" and "quantity", of items that sell from two counts or share a pool.
+	 * @param int   $exclude_order_id Order whose own hold does not count.
+	 * @return array{key:int|string,available:int}|null Units there are for the item of that line. Null when there are enough.
+	 */
+	public static function find_shortage( array $lines, int $exclude_order_id ): ?array {
+		$free   = array();
+		$wanted = array();
+		$used   = array();
+		foreach ( $lines as $key => $line ) {
+			$product         = $line['product'];
+			$id              = $product->get_id();
+			$source          = self::get_shared_id( $product ) ?: $id;
+			$free[ $id ]   ??= self::get_free_quantities( $product, $exclude_order_id );
+			$wanted[ $id ]   = ( $wanted[ $id ] ?? 0 ) + (int) $line['quantity'];
+
+			$used[ $source ][ $id ] = max( 0, $wanted[ $id ] - $free[ $id ]['ready'] );
+
+			$others = array_sum( array_diff_key( $used[ $source ], array( $id => 0 ) ) );
+			if ( $used[ $source ][ $id ] > max( 0, $free[ $id ]['made_to_order'] - $others ) ) {
+				return array(
+					'key'       => $key,
+					'available' => $free[ $id ]['ready'] + max( 0, $free[ $id ]['made_to_order'] - $others ),
+				);
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Counts or holds changed in this request.
 	 */
 	public static function forget_cart_allocation(): void {
@@ -298,27 +465,45 @@ final class Stock {
 	/**
 	 * Units of each count that no other unfinished order was promised.
 	 *
-	 * @param \WC_Product $product          Item in stock buckets.
+	 * @param \WC_Product $product          Item in stock buckets, or one that sells units of a pool as ready.
 	 * @param int         $exclude_order_id Order whose own hold does not count.
 	 * @return array{ready:int,made_to_order:int}
 	 */
 	public static function get_free_quantities( \WC_Product $product, int $exclude_order_id = 0 ): array {
+		if ( self::has_pool_only( $product ) ) {
+			return array(
+				'ready'         => 0,
+				'made_to_order' => max( 0, self::get_free_pool( self::get_shared_id( $product ), $exclude_order_id ) ),
+			);
+		}
 		// Holds first: an order that takes its units in between is then subtracted twice instead of not at all.
-		$held  = Order_Stock::get_held_quantities( $product->get_id(), $exclude_order_id );
+		$held  = Order_Stock::get_held_quantities( $product, $exclude_order_id );
 		$units = self::read_quantities( $product );
 		$ready = $units['ready'] - $held['ready'];
-		$made  = $units['made_to_order'] - $held['made_to_order'];
+		// A pool below zero is empty, and no reason to keep ready units back.
+		$made = max( 0, $units['made_to_order'] ) - $held['others'] - $held['made_to_order'];
 
 		// An order that holds units but has no split yet gets ready ones first.
 		$from_ready = min( $held['unknown'], max( 0, $ready ) );
 		$ready     -= $from_ready;
 		$made      -= $held['unknown'] - $from_ready;
 
-		// What one count lacks for the orders before this one comes from the other.
+		// What one count lacks for the orders before this one comes from the other. What the pool lacks for other variations
+		// does not come from this one.
+		$lack = max( -$held['made_to_order'] - $held['unknown'], min( 0, $made ) );
 		return array(
-			'ready'         => max( 0, $ready + min( 0, $made ) ),
+			'ready'         => max( 0, $ready + $lack ),
 			'made_to_order' => max( 0, $made + min( 0, $ready ) ),
 		);
+	}
+
+	/**
+	 * Units of a pool that other orders leave, for all variations together.
+	 */
+	private static function get_free_pool( int $product_id, int $exclude_order_id ): int {
+		$product = wc_get_product( $product_id );
+		$held    = $product ? Order_Stock::get_held_quantities( $product, $exclude_order_id )['others'] : 0; // Holds first, as in get_free_quantities().
+		return max( 0, (int) $GLOBALS['wpdb']->get_var( self::ready_query( $product_id ) ) ) - $held; // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	}
 
 	/**
@@ -376,7 +561,7 @@ final class Stock {
 	/**
 	 * Both counts from the database, past every cache.
 	 *
-	 * @return array{ready:int,made_to_order:int}
+	 * @return array{ready:int,made_to_order:int} What can be made is below 0 when a pool is.
 	 */
 	public static function read_quantities( \WC_Product $product ): array {
 		return array_map( 'intval', self::read_exact_quantities( $product ) );
@@ -389,9 +574,10 @@ final class Stock {
 	 */
 	public static function read_exact_quantities( \WC_Product $product ): array {
 		global $wpdb;
+		$pool_id = self::get_pool_id( $product );
 		return array(
-			'ready'         => wc_stock_amount( (float) $wpdb->get_var( self::ready_query( $product->get_stock_managed_by_id() ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-			'made_to_order' => (int) $wpdb->get_var( self::made_to_order_query( $product->get_id() ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			'ready'         => $pool_id && self::has_pool_only( $product ) ? 0 : wc_stock_amount( (float) $wpdb->get_var( self::ready_query( $product->get_stock_managed_by_id() ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			'made_to_order' => (int) $wpdb->get_var( $pool_id ? self::ready_query( $pool_id ) : self::made_to_order_query( $product->get_id() ) ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		);
 	}
 
@@ -408,19 +594,27 @@ final class Stock {
 	/**
 	 * Change both counts, and what an order line says about them, in one statement. The database does all of it or nothing,
 	 * so units cannot move without their record, nor twice. Then save the product, so that status, caches, parent and
-	 * webhooks follow. The made-to-order count never goes below zero.
+	 * webhooks follow. The made-to-order count never goes below zero, apart from a pool by as many units as the caller says.
 	 *
 	 * @param int                         $product_id    Product or variation.
 	 * @param int|float                   $ready         Units to add to WooCommerce's stock, or to remove when negative.
 	 * @param int                         $made_to_order The same for units that can be made to order.
 	 * @param \WC_Order_Item_Product|null $item          Saved order line, without changes that still have to be saved.
 	 * @param array<string,int|float|string> $values     New values in the meta of the line, by key.
+	 * @param int                         $pool_id       Product whose pool the made-to-order units belong to, 0 for the item's own count.
+	 * @param int                         $missing       How many of the units taken from the pool do not have to be there.
 	 * @return \WC_Product|null The product with its new counts. Null when there were fewer made-to-order units than asked
 	 *                          for, or the line does not have the numbers any more that $item has. Nothing changed then.
 	 * @throws Busy When the database reported an error. Nothing changed then either.
 	 */
-	public static function change_quantities( int $product_id, int|float $ready, int $made_to_order, ?\WC_Order_Item_Product $item = null, array $values = array() ): ?\WC_Product {
+	public static function change_quantities( int $product_id, int|float $ready, int $made_to_order, ?\WC_Order_Item_Product $item = null, array $values = array(), int $pool_id = 0, int $missing = 0 ): ?\WC_Product {
 		global $wpdb;
+
+		$stock_id = $ready ? wc_get_product( $product_id )->get_stock_managed_by_id() : 0;
+		if ( $stock_id && $stock_id === $pool_id ) { // The item has lost its own count since, so there is one number to change.
+			$made_to_order += (int) $ready;
+			$ready          = 0;
+		}
 
 		$tables = array();
 		$sets   = array();
@@ -433,14 +627,18 @@ final class Stock {
 		};
 
 		if ( $ready ) {
-			$stock_id = wc_get_product( $product_id )->get_stock_managed_by_id();
 			add_post_meta( $stock_id, '_stock', 0, true ); // There has to be a row to change.
-			$count  = $add( $wpdb->postmeta, 'post_id', $stock_id, '_stock' );
-			$number = self::get_number_sql( $count );
-			// Stored as 7 and not as 7.000000, which a decimal would give.
-			$sets[] = $wpdb->prepare( "$count = TRIM( TRAILING '.' FROM TRIM( TRAILING '0' FROM CAST( $number + %f AS DECIMAL(30,6) ) ) )", $ready ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$sets[] = self::get_sum_sql( $add( $wpdb->postmeta, 'post_id', $stock_id, '_stock' ), $ready );
 		}
-		if ( $made_to_order ) {
+		if ( $made_to_order && $pool_id ) {
+			add_post_meta( $pool_id, '_stock', 0, true );
+			$count  = $add( $wpdb->postmeta, 'post_id', $pool_id, '_stock' );
+			$number = self::get_number_sql( $count );
+			$sets[] = self::get_sum_sql( $count, $made_to_order );
+			if ( $made_to_order < 0 ) {
+				$wheres[] = $wpdb->prepare( "$number + %d >= LEAST( 0, $number )", $missing + $made_to_order ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			}
+		} elseif ( $made_to_order ) {
 			add_post_meta( $product_id, self::QUANTITY_META, 0, true );
 			$count    = $add( $wpdb->postmeta, 'post_id', $product_id, self::QUANTITY_META );
 			$number   = 'TRUNCATE( ' . self::get_number_sql( $count ) . ', 0 )';
@@ -470,6 +668,9 @@ final class Stock {
 				$item->read_meta_data( true );
 			}
 			self::forget_caches( $product_id );
+			if ( $pool_id ) {
+				self::forget_caches( $pool_id );
+			}
 		}
 		if ( false === $changed ) {
 			throw new Busy();
@@ -485,10 +686,25 @@ final class Stock {
 		if ( $ready ) {
 			// WooCommerce's function does everything that belongs to a stock change. The count is written already, so add 0.
 			wc_update_product_stock( $product, 0, 'increase' );
-		} elseif ( $made_to_order ) {
+		} elseif ( $made_to_order && ! $pool_id ) {
 			$product->save();
 		}
+		if ( $made_to_order && $pool_id ) {
+			wc_update_product_stock( $pool_id, 0, 'increase' ); // Saves the product, and that updates its variations.
+			$product = wc_get_product( $product_id );
+		}
 		return $product;
+	}
+
+	/**
+	 * SQL that adds to a stock quantity. Stored as 7 and not as 7.000000, which a decimal would give.
+	 *
+	 * @param string    $column Column, safe to use in SQL.
+	 * @param int|float $units  Units to add, or to remove when negative.
+	 */
+	private static function get_sum_sql( string $column, int|float $units ): string {
+		global $wpdb;
+		return $wpdb->prepare( "$column = TRIM( TRAILING '.' FROM TRIM( TRAILING '0' FROM CAST( " . self::get_number_sql( $column ) . ' + %f AS DECIMAL(30,6) ) ) )', $units ); // phpcs:ignore WordPress.DB.PreparedSQL
 	}
 
 	/**
@@ -514,7 +730,7 @@ final class Stock {
 			'WC_Product_Simple'    => Sellable_Simple::class,
 			'WC_Product_Variation' => Sellable_Variation::class,
 		);
-		return isset( $classes[ $class_name ] ) && self::has_bucket_meta( (int) $product_id ) ? $classes[ $class_name ] : $class_name;
+		return isset( $classes[ $class_name ] ) && self::has_two_counts( (int) $product_id ) ? $classes[ $class_name ] : $class_name;
 	}
 
 	/**
@@ -524,7 +740,17 @@ final class Stock {
 	 * @param \WC_Product $product Product about to be saved.
 	 */
 	public static function prepare_save( $product ): void {
-		if ( ! self::has_bucket_mode( $product ) ) {
+		if ( self::get_pool_id( $product ) ) {
+			// Its own setting for backorders does not count, see refuse_backorders().
+			$ready = true === $product->get_manage_stock( 'edit' ) ? (float) $product->get_stock_quantity( 'edit' ) : 0;
+			$product->set_stock_status( $ready > self::get_no_stock_amount() || self::get_pool_quantity( $product->get_parent_id() ) > 0 ? 'instock' : 'outofstock' );
+			return;
+		}
+		$is_pool = self::is_pool( $product );
+		if ( ! $is_pool && $product->is_type( 'variable' ) && self::has_pool_meta( $product->get_id() ) ) {
+			self::$leaving[ $product->get_id() ] = true;
+		}
+		if ( ! $is_pool && ! self::has_bucket_mode( $product ) ) {
 			return;
 		}
 		if ( true !== $product->get_manage_stock( 'edit' ) ) {
@@ -535,10 +761,161 @@ final class Stock {
 			$product->set_backorders( 'no' );
 			$product->validate_props();
 		}
+		if ( $is_pool ) {
+			// The number says nothing about ready units of the variations.
+			$product->set_stock_status( self::is_any_in_stock( $product ) ? 'instock' : 'outofstock' );
+			self::skip_status_of_variations( $product );
+			return;
+		}
 		// WooCommerce marks an item without ready units as out of stock.
 		if ( 'instock' !== $product->get_stock_status( 'edit' ) && self::get_quantity_to_save( $product ) > 0 ) {
 			$product->set_stock_status( 'instock' );
 		}
+	}
+
+	/**
+	 * Whether a shopper can buy any variation of a product with a pool, once the product is saved.
+	 */
+	private static function is_any_in_stock( \WC_Product $product ): bool {
+		$pool = array_key_exists( 'stock_quantity', $product->get_changes() ) || ! $product->get_id() ? (float) $product->get_stock_quantity( 'edit' ) : (float) self::read_quantities( $product )['ready'];
+		$rows = $product->get_id() ? self::read_variations( $product->get_id() ) : array();
+		foreach ( $rows as $row ) {
+			if ( 'publish' === $row->post_status && 'outofstock' !== ( self::get_status_to_set( $row, $pool ) ?? $row->status ) ) {
+				return true;
+			}
+		}
+		return ! $rows && $pool > 0;
+	}
+
+	/**
+	 * What decides about the stock of each variation of a product, in one query: a product can have hundreds.
+	 *
+	 * @return object[] Rows with ID, post_status, mode, managed, stock, backorders and status.
+	 */
+	public static function read_variations( int $product_id ): array {
+		global $wpdb;
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT variation.ID, variation.post_status,
+					MAX( CASE WHEN meta.meta_key = %s THEN meta.meta_value END ) AS mode,
+					MAX( CASE WHEN meta.meta_key = '_manage_stock' THEN meta.meta_value END ) AS managed,
+					MAX( CASE WHEN meta.meta_key = '_stock' THEN meta.meta_value END ) AS stock,
+					MAX( CASE WHEN meta.meta_key = '_backorders' THEN meta.meta_value END ) AS backorders,
+					MAX( CASE WHEN meta.meta_key = '_stock_status' THEN meta.meta_value END ) AS status
+				FROM {$wpdb->posts} variation LEFT JOIN {$wpdb->postmeta} meta ON meta.post_id = variation.ID
+				WHERE variation.post_parent = %d AND variation.post_type = 'product_variation' AND variation.post_status IN ( 'publish', 'private' )
+				GROUP BY variation.ID, variation.post_status",
+				self::MODE_META,
+				$product_id
+			)
+		);
+	}
+
+	/**
+	 * The status a variation gets from its product's pool.
+	 *
+	 * @param object     $row  From read_variations().
+	 * @param float|null $pool Units in the pool, null when the product has none any more.
+	 * @return string|null Null when the pool has nothing to do with it.
+	 */
+	private static function get_status_to_set( object $row, ?float $pool ): ?string {
+		$is_counted = 'yes' === $row->managed;
+		$follows    = ! in_array( $row->mode, self::MODES, true );
+		if ( $is_counted && ! $follows ) {
+			return null;
+		}
+		if ( $is_counted && (float) $row->stock > self::get_no_stock_amount() ) {
+			return 'instock';
+		}
+		if ( null === $pool ) {
+			// WooCommerce does it for those without a count.
+			return ! $is_counted ? null : ( in_array( $row->backorders, array( 'yes', 'notify' ), true ) ? 'onbackorder' : 'outofstock' );
+		}
+		return $pool > 0 && 'buckets' !== $row->mode ? 'instock' : 'outofstock';
+	}
+
+	/**
+	 * WooCommerce gives the status of a product that counts stock to all its variations without a count. A product with a
+	 * pool can be in stock because of the ready units of one variation, so update_variations() does it instead.
+	 */
+	private static function skip_status_of_variations( \WC_Product $product ): void {
+		$hide = static fn( $manage, $asked ) => $asked === $product ? false : $manage;
+		$skip = static function ( $id, $saved = null ) use ( $hide, $product ): void {
+			if ( $saved === $product ) {
+				add_filter( 'woocommerce_product_get_manage_stock', $hide, PHP_INT_MAX, 2 );
+			}
+		};
+		$done = static function ( $saved ) use ( &$done, $skip, $hide, $product ): void {
+			if ( $saved === $product ) {
+				remove_action( 'woocommerce_update_product', $skip, PHP_INT_MAX );
+				remove_filter( 'woocommerce_product_get_manage_stock', $hide, PHP_INT_MAX );
+				remove_action( 'woocommerce_after_product_object_save', $done, 1 );
+			}
+		};
+		add_action( 'woocommerce_update_product', $skip, PHP_INT_MAX, 2 ); // The last action before WooCommerce does that.
+		add_action( 'woocommerce_after_product_object_save', $done, 1 );
+	}
+
+	/**
+	 * After a product with a pool was saved: write the status of the variations it changes, and of no others.
+	 *
+	 * @param \WC_Product $product Saved product.
+	 */
+	public static function update_variations( $product ): void {
+		$id = $product instanceof \WC_Product ? $product->get_id() : 0;
+		if ( ! $id || ( ! self::is_pool( $product ) && ! isset( self::$leaving[ $id ] ) ) ) {
+			return;
+		}
+		$pool = self::is_pool( $product ) ? (float) self::read_quantities( $product )['ready'] : null;
+		unset( self::$leaving[ $id ] );
+
+		$changed = array();
+		foreach ( self::read_variations( $id ) as $row ) {
+			$status = self::get_status_to_set( $row, $pool );
+			if ( null !== $status && $status !== $row->status ) {
+				$changed[ (int) $row->ID ] = $status;
+			}
+		}
+		foreach ( $changed as $variation_id => $status ) {
+			self::write_status( $variation_id, $status );
+		}
+		if ( $changed ) {
+			wc_delete_product_transients( $id );
+		}
+		foreach ( $changed as $variation_id => $status ) {
+			/** This action is documented in WooCommerce: includes/data-stores/class-wc-product-data-store-cpt.php */
+			do_action( 'woocommerce_variation_set_stock_status', $variation_id, $status, wc_get_product( $variation_id ) );
+		}
+	}
+
+	/**
+	 * Everywhere WooCommerce keeps the stock status of a variation, without saving the rest of it.
+	 */
+	private static function write_status( int $variation_id, string $status ): void {
+		global $wpdb;
+		update_post_meta( $variation_id, '_stock_status', $status );
+		$wpdb->update( $wpdb->wc_product_meta_lookup, array( 'stock_status' => $status ), array( 'product_id' => $variation_id ) );
+		if ( 'outofstock' === $status ) {
+			wp_set_post_terms( $variation_id, array( 'outofstock' ), 'product_visibility', true );
+		} else {
+			wp_remove_object_terms( $variation_id, 'outofstock', 'product_visibility' );
+		}
+		self::forget_caches( $variation_id );
+		$lookup = 'Automattic\WooCommerce\Internal\ProductAttributesLookup\LookupDataStore'; // For filters by attribute.
+		if ( class_exists( $lookup ) ) {
+			wc_get_container()->get( $lookup )->on_product_changed( wc_get_product( $variation_id ), array( 'stock_status' => $status ) );
+		}
+	}
+
+	/**
+	 * Backorders have no limit. A variation that follows a product with a pool never uses them, whatever it is set to.
+	 *
+	 * @param string      $backorders no, notify or yes.
+	 * @param \WC_Product $product    Variation.
+	 * @return string
+	 */
+	public static function refuse_backorders( $backorders, $product ) {
+		return 'no' !== $backorders && self::is_supported() && self::get_shared_id( $product ) ? 'no' : $backorders;
 	}
 
 	/**
@@ -584,7 +961,7 @@ final class Stock {
 		if ( $in_stock && ! self::is_supported() ) {
 			return 'buckets' !== self::get_own_mode( $product ) || true !== $product->managing_stock() || $product->backorders_allowed() || $product->get_stock_quantity() > 0;
 		}
-		return $in_stock && ! self::is_uncounted( $product ) && ( 'no' === $product->get_backorders( 'edit' ) || ! self::has_bucket_mode( $product ) );
+		return $in_stock && ! self::is_uncounted( $product ) && ( 'no' === $product->get_backorders( 'edit' ) || self::get_pool_id( $product ) || ! self::has_bucket_mode( $product ) );
 	}
 
 	/**
@@ -616,7 +993,8 @@ final class Stock {
 
 	/**
 	 * While the plugin was off or WooCommerce was too old, stock management and backorders of an item could be changed,
-	 * and saved items without ready units were marked as out of stock. Save the items this happened to, and no others.
+	 * and saved items without ready units were marked as out of stock. Save the items this happened to, and no others, and
+	 * products with a pool, whose variations it can have happened to.
 	 *
 	 * The request can end at any point. What it was at is written down first, so that the next one tries it again, and
 	 * goes on without it when it fails every time. An item that is still wrong is not sold, see refuse_uncounted().
@@ -638,11 +1016,12 @@ final class Stock {
 				LEFT JOIN {$wpdb->postmeta} quantity ON quantity.post_id = mode.post_id AND quantity.meta_key = %s
 				LEFT JOIN {$wpdb->postmeta} status ON status.post_id = mode.post_id AND status.meta_key = '_stock_status'
 				LEFT JOIN {$wpdb->postmeta} backorders ON backorders.post_id = mode.post_id AND backorders.meta_key = '_backorders'
-				WHERE mode.meta_key = %s AND mode.meta_value = 'buckets' AND mode.post_id > %d
-				AND ( COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )
+				WHERE mode.meta_key = %s AND mode.meta_value IN ( 'buckets', %s ) AND mode.post_id > %d
+				AND ( mode.meta_value <> 'buckets' OR COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )
 				ORDER BY mode.post_id LIMIT %d",
 				self::QUANTITY_META,
 				self::MODE_META,
+				self::POOL_MODE,
 				$at['item'],
 				$limit
 			)
@@ -689,7 +1068,7 @@ final class Stock {
 
 	private static function repair_item( int $id ): void {
 		$product = wc_get_product( $id );
-		if ( $product && self::has_bucket_mode( $product ) ) {
+		if ( $product && ( self::has_bucket_mode( $product ) || self::is_pool( $product ) ) ) {
 			$product->save();
 			\WC_Post_Data::do_deferred_product_sync(); // The product of a variation, too, rather than at the end of the request.
 		}
@@ -718,6 +1097,10 @@ final class Stock {
 	 * that "stock + made to order - held >= wanted" in the cart, the Store API, on the pay page and for holds. Units that
 	 * a paid order could not take yet are held too.
 	 *
+	 * With a pool the units that other variations need of it count too. For the cart and the pay page the result is exact.
+	 * While a hold is placed the database counts holds, and not what each order was promised, which Order_Stock::promise()
+	 * compares right after that.
+	 *
 	 * @param string $query            Query for the units held by orders.
 	 * @param int    $product_id       Product ID.
 	 * @param int    $exclude_order_id Order whose hold does not count.
@@ -727,19 +1110,33 @@ final class Stock {
 		global $wpdb;
 		$product_id = (int) $product_id;
 
-		$product   = self::has_bucket_meta( $product_id ) ? wc_get_product( $product_id ) : null;
-		$is_bucket = $product && self::is_bucket( $product );
-		$due       = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
+		$product    = self::has_two_counts( $product_id ) || self::has_pool_meta( $product_id ) ? wc_get_product( $product_id ) : null;
+		$is_bucket  = $product && self::is_bucket( $product );
+		$pool_id    = $product ? ( self::is_pool( $product ) ? $product_id : self::get_pool_id( $product ) ) : 0;
+		$is_holding = self::$holding_order_id && self::$holding_order_id === (int) $exclude_order_id;
+		if ( $pool_id && ! $is_holding ) {
+			$free = $pool_id === $product_id ? self::get_free_pool( $pool_id, (int) $exclude_order_id ) : array_sum( self::get_free_quantities( $product, (int) $exclude_order_id ) );
+			return 'SELECT ( ' . self::ready_query( $product_id ) . $wpdb->prepare( ' ) - %d', $free );
+		}
+
+		$due = Order_Stock::get_due_query( $product_id, (int) $exclude_order_id );
 		// Units of any item can be due: it can have been put on a line, or have had two counts before. Asked first, so that
 		// holds of other items never wait for orders that are being written.
-		if ( ! $is_bucket && ! (float) $wpdb->get_var( $due ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		if ( ! $is_bucket && ! $pool_id && ! (float) $wpdb->get_var( $due ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			return $query;
 		}
 
 		// When it places a hold, WooCommerce ends the whole query with this clause so that it reads what other
 		// checkouts just wrote. The clause does not reach nested queries. What is due does not need it: the database locks
 		// what an INSERT reads from other tables, and a hold is one. So it can wait while an order with due units is written.
-		$lock = self::$holding_order_id && self::$holding_order_id === (int) $exclude_order_id ? ' LOCK IN SHARE MODE' : '';
+		$lock = $is_holding ? ' LOCK IN SHARE MODE' : '';
+		if ( $pool_id ) {
+			$used = Order_Stock::get_held_pool_query( $pool_id, $product_id, (int) $exclude_order_id );
+			// Two shoppers with different variations wait for each other here: they both lock the number of the product.
+			return $pool_id === $product_id
+				? "SELECT ( $query$lock ) + $used"
+				: 'SELECT - GREATEST( 0, GREATEST( 0, ( ' . self::ready_query( $pool_id ) . " FOR UPDATE ) ) - ( $used ) ) + ( $query$lock ) + ( $due )";
+		}
 		$made = $is_bucket ? ' - ( ' . self::made_to_order_query( $product_id ) . "$lock )" : '';
 		return "SELECT ( $query$lock ) + ( $due )$made";
 	}
@@ -790,6 +1187,9 @@ final class Stock {
 		}
 
 		$own_text = '' === $mode || $product->is_on_backorder( 1 ) ? '' : Settings::get_product_text( 'ready_text' );
+		if ( '' === $own_text && ! $is_bucket && self::get_shared_id( $product ) ) {
+			return __( 'In stock', 'casoware-craftclock' ); // The number is not that of ready units.
+		}
 		return '' === $own_text ? $text : $own_text;
 	}
 
@@ -802,7 +1202,7 @@ final class Stock {
 	 * @return mixed
 	 */
 	public static function hide_low_stock_badge( $amount, $product ) {
-		if ( self::is_bucket( $product ) ? self::get_made_to_order_quantity( $product ) < 1 : ! self::is_made_to_order( $product ) ) {
+		if ( self::is_bucket( $product ) ? self::get_made_to_order_quantity( $product ) < 1 : ! self::is_made_to_order( $product ) && ! self::get_shared_id( $product ) ) {
 			return $amount;
 		}
 		$callers = array_column( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 ), 'function' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
@@ -820,25 +1220,58 @@ final class Stock {
 	}
 
 	private static function supports_buckets( \WC_Product $product ): bool {
-		return $product->is_type( array( 'simple', 'variation' ) );
+		return $product->is_type( array( 'simple', 'variation', 'variable' ) );
+	}
+
+	private static function sells_from_own_counts( \WC_Product $product ): bool {
+		return 'buckets' === self::get_own_mode( $product ) && $product->is_type( array( 'simple', 'variation' ) );
 	}
 
 	private static function has_bucket_mode( \WC_Product $product ): bool {
-		return self::is_supported() && 'buckets' === self::get_own_mode( $product ) && self::supports_buckets( $product );
+		return self::is_supported() && ( self::sells_from_own_counts( $product ) || self::get_pool_id( $product ) );
 	}
 
 	/**
-	 * Quick check without loading the product.
+	 * Whether WooCommerce counts the stock of an item with two counts, and of the product with its pool.
+	 */
+	private static function is_counted( \WC_Product $product ): bool {
+		$pool_id = self::get_pool_id( $product );
+		return $pool_id ? $product->managing_stock() && 'yes' === get_post_meta( $pool_id, '_manage_stock', true ) : true === $product->managing_stock();
+	}
+
+	/**
+	 * Quick check without loading the product: whether it has "buckets" itself.
 	 */
 	public static function has_bucket_meta( int $product_id ): bool {
 		return $product_id > 0 && self::is_supported() && 'buckets' === get_post_meta( $product_id, self::MODE_META, true );
 	}
 
 	/**
+	 * The same for a product with a pool.
+	 */
+	public static function has_pool_meta( int $product_id ): bool {
+		return $product_id > 0 && self::is_supported() && self::POOL_MODE === get_post_meta( $product_id, self::MODE_META, true );
+	}
+
+	/**
+	 * The same for every item that can sell from two counts, its own or the pool of its product.
+	 */
+	public static function has_two_counts( int $product_id ): bool {
+		return self::has_bucket_meta( $product_id ) || ( self::is_supported() && 'product_variation' === get_post_type( $product_id ) && 'ready' !== get_post_meta( $product_id, self::MODE_META, true ) && self::has_pool_meta( (int) wp_get_post_parent_id( $product_id ) ) );
+	}
+
+	/**
+	 * WooCommerce calls an item with this many units out of stock.
+	 */
+	private static function get_no_stock_amount(): int {
+		return absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) );
+	}
+
+	/**
 	 * Ready and made-to-order units together, including units held by orders.
 	 */
 	private static function get_total( \WC_Product $product ): int {
-		return (int) $product->get_stock_quantity() + self::get_made_to_order_quantity( $product );
+		return self::get_ready_quantity( $product ) + self::get_made_to_order_quantity( $product );
 	}
 
 	/**

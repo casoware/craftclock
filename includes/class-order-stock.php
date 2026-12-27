@@ -6,6 +6,8 @@
  * other lines. A line has:
  * - the promise: ready and made-to-order units the shopper was told at checkout,
  * - what it has taken: units it currently holds from each count. "_reduced_stock" is their sum, as in WooCommerce,
+ * - the pool that made-to-order units came from, if they were not the item's own. They go back there, whatever the item
+ *   is set to by then,
  * - the item both are about. The store can put another item on the line, and the units still belong to the old one,
  * - what is due: a change of the units that somebody else or the database did not let through. It is done later.
  *
@@ -15,6 +17,7 @@
 namespace Casoware\CraftClock;
 
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
+use Automattic\WooCommerce\Utilities\OrderUtil;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,6 +27,9 @@ final class Order_Stock {
 	const READY_TAKEN_META         = '_cwcc_ready_taken';
 	const MADE_TO_ORDER_TAKEN_META = '_cwcc_made_to_order_taken';
 	const PRODUCT_META             = '_cwcc_product_id';
+
+	/** Product whose pool the made-to-order units of a line came from. A line without it took them from the item's own count. */
+	const POOL_META = '_cwcc_made_to_order_from';
 
 	/**
 	 * What is due, as "line ID:units the line is for:units to return for refunds". The second is empty when only refunds are
@@ -73,6 +79,9 @@ final class Order_Stock {
 
 	/** Taken stock that may need mail: product ID => ready units taken. */
 	private static array $to_announce = array();
+
+	/** The same for pools: product ID => units before the first change and after the last one. */
+	private static array $pools_to_announce = array();
 
 	/**
 	 * Initialize hooks.
@@ -440,7 +449,8 @@ final class Order_Stock {
 		}
 		foreach ( $lines as $line ) {
 			if ( Stock::is_uncounted( $line['product'] ) ) {
-				$line['product']->save(); // Turns counting on again, so that these units are counted too.
+				// Turns counting on again, so that these units are counted too.
+				wc_get_product( Stock::get_pool_id( $line['product'] ) ?: $line['product']->get_id() )->save();
 			}
 		}
 
@@ -619,28 +629,38 @@ final class Order_Stock {
 				$notes[ __( 'Stock taken:', 'casoware-craftclock' ) ][] = $change['note'];
 
 				self::$to_announce[ $product->get_id() ] = ( self::$to_announce[ $product->get_id() ] ?? 0 ) + $change['taken']['ready'];
+				if ( $change['pool_id'] && $change['taken']['made_to_order'] ) {
+					self::$pools_to_announce[ $change['pool_id'] ] = array(
+						'before' => self::$pools_to_announce[ $change['pool_id'] ]['before'] ?? $change['before']['made_to_order'],
+						'after'  => $change['after']['made_to_order'],
+					);
+				}
+				$count = Stock::has_pool_only( $product ) ? 'made_to_order' : 'ready'; // The number that WooCommerce would have changed.
 				/** This action is documented in WooCommerce: includes/wc-stock-functions.php */
 				do_action(
 					'woocommerce_reduce_order_item_stock',
 					$change['item'],
 					array(
 						'product' => $product,
-						'from'    => $change['before']['ready'],
-						'to'      => $change['after']['ready'],
+						'from'    => $change['before'][ $count ],
+						'to'      => $change['after'][ $count ],
 					),
 					$order
 				);
 			} elseif ( ! empty( $change['refunded'] ) && $product ) {
+				$count = Stock::has_pool_only( $product ) ? 'made_to_order' : 'ready';
 				/** This filter is documented in WooCommerce: includes/wc-order-functions.php */
-				self::add_note( $order, apply_filters( 'woocommerce_refund_restock_note', __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $change['note'], $change['before']['ready'], $change['after']['ready'], $order, $product ) );
+				self::add_note( $order, apply_filters( 'woocommerce_refund_restock_note', __( 'Stock returned:', 'casoware-craftclock' ) . ' ' . $change['note'], $change['before'][ $count ], $change['after'][ $count ], $order, $product ) );
 				/** This action is documented in WooCommerce: includes/wc-order-functions.php */
-				do_action( 'woocommerce_restock_refunded_item', $product->get_id(), $change['before']['ready'], $change['after']['ready'], $order, $product );
+				do_action( 'woocommerce_restock_refunded_item', $product->get_id(), $change['before'][ $count ], $change['after'][ $count ], $order, $product );
 			} elseif ( ! isset( $change['before'] ) ) {
 				$notes[ __( 'Stock adjusted:', 'casoware-craftclock' ) ][] = $change['note']; // The units are of an item that the line does not have any more.
 			} else {
 				$notes[ __( 'Stock returned:', 'casoware-craftclock' ) ][] = $change['note'];
+
+				$count = $product && Stock::has_pool_only( $product ) ? 'made_to_order' : 'ready';
 				/** This action is documented in WooCommerce: includes/wc-stock-functions.php */
-				do_action( 'woocommerce_restore_order_item_stock', $change['item'], $change['after']['ready'], $change['before']['ready'], $order );
+				do_action( 'woocommerce_restore_order_item_stock', $change['item'], $change['after'][ $count ], $change['before'][ $count ], $order );
 			}
 		}
 		foreach ( $notes as $label => $texts ) {
@@ -937,6 +957,12 @@ final class Order_Stock {
 			return array( 'note' => implode( ' ', array_filter( $notes ) ) ) + $result;
 		}
 
+		if ( $change > 0 && $taken['made_to_order'] > 0 && self::get_pool_id( $item ) !== Stock::get_pool_id( $product ) ) {
+			// The item takes its units from another count by now, and a line has room for one. Take all of them from there.
+			$notes[] = self::return_all( $item )['note'];
+			$change  = array_sum( $taken ) + $change;
+			$taken   = self::pair( 0, 0 );
+		}
 		if ( $change > 0 ) {
 			$promise = self::get_stored_promise( $item ) ?? self::get_line( $order, $item )['split'] ?? $taken;
 			$open    = self::pair( max( 0, $promise['ready'] - $taken['ready'] ), max( 0, $promise['made_to_order'] - $taken['made_to_order'] ) );
@@ -1262,11 +1288,38 @@ final class Order_Stock {
 	 * Stock mail for the units an order took. Sent after the hold is released, because sending can take a while.
 	 */
 	public static function announce(): void {
-		$taken             = self::$to_announce;
-		self::$to_announce = array();
+		$taken                   = self::$to_announce;
+		$pools                   = self::$pools_to_announce;
+		self::$to_announce       = array();
+		self::$pools_to_announce = array();
 
 		foreach ( $taken as $product_id => $ready_taken ) {
 			self::send_stock_mail( wc_get_product( $product_id ), $ready_taken > 0 );
+		}
+		foreach ( $pools as $product_id => $units ) {
+			self::send_pool_mail( $product_id, $units['before'], $units['after'] );
+		}
+	}
+
+	/**
+	 * Mail for a pool that has fewer units than before: when it passes a threshold, and not again for every order after that.
+	 */
+	private static function send_pool_mail( int $product_id, int $before, int $after ): void {
+		$product = wc_get_product( $product_id );
+		if ( ! $product ) {
+			return;
+		}
+		/* These actions are documented in WooCommerce: includes/wc-stock-functions.php */
+		foreach ( array(
+			'woocommerce_no_stock'  => absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) ),
+			'woocommerce_low_stock' => absint( wc_get_low_stock_amount( $product ) ),
+		) as $action => $amount ) {
+			if ( $after <= $amount ) {
+				if ( $before > $amount ) {
+					do_action( $action, $product );
+				}
+				return;
+			}
 		}
 	}
 
@@ -1277,12 +1330,24 @@ final class Order_Stock {
 	 * @param bool        $is_ready_lower Whether ready units are among those that are gone.
 	 */
 	public static function send_stock_mail( \WC_Product $product, bool $is_ready_lower ): void {
+		if ( Stock::has_pool_only( $product ) ) {
+			return; // Its number is the pool, see send_pool_mail().
+		}
 		$quantity = Stock::read_quantities( $product );
 		$made     = Stock::is_bucket( $product ) ? $quantity['made_to_order'] : 0;
+		$low      = wc_get_low_stock_amount( $product );
+		if ( Stock::get_pool_id( $product ) ) {
+			if ( $quantity['ready'] < 1 && $made > 0 ) {
+				return; // Nothing is short: the pool serves it.
+			}
+			// The threshold of the product is about the pool.
+			$own = $product->get_low_stock_amount( 'edit' );
+			$low = (int) ( '' === $own || null === $own ? get_option( 'woocommerce_notify_low_stock_amount', 2 ) : $own );
+		}
 		/* These actions are documented in WooCommerce: includes/wc-stock-functions.php */
 		if ( $made < 1 && $quantity['ready'] <= absint( get_option( 'woocommerce_notify_no_stock_amount', 0 ) ) ) {
 			do_action( 'woocommerce_no_stock', $product );
-		} elseif ( $is_ready_lower && $quantity['ready'] <= wc_get_low_stock_amount( $product ) ) {
+		} elseif ( $is_ready_lower && $quantity['ready'] <= $low ) {
 			do_action( 'woocommerce_low_stock', $product );
 		}
 	}
@@ -1512,7 +1577,7 @@ final class Order_Stock {
 				throw new \Exception( esc_html( sprintf( __( '“%s” is out of stock, so this order cannot be paid for.', 'casoware-craftclock' ), self::name_line( $order, $line['item'], $line['product']->get_name() ) ) ) );
 			}
 			if ( Stock::is_bucket( $line['product'] ) ) {
-				$id            = $line['product']->get_id();
+				$id            = $line['product']->get_stock_managed_by_id();
 				$wanted[ $id ] = ( $wanted[ $id ] ?? 0 ) + $line['quantity'];
 			}
 		}
@@ -1548,16 +1613,19 @@ final class Order_Stock {
 			return self::describe_changes( $order, $changes );
 		}
 
-		$promised = array();
+		$ready = array();
+		$made  = array();
 		foreach ( array_intersect_key( self::get_lines( $order ), $lines ) as $line ) {
 			if ( self::has_to_be_made_now( $line ) ) {
 				return self::promise_again( $order );
 			}
 			if ( Stock::is_bucket( $line['product'] ) ) {
 				$id              = $line['product']->get_id();
-				$promised[ $id ] = self::pair( ( $promised[ $id ]['ready'] ?? 0 ) + ( $line['split']['ready'] ?? 0 ), ( $promised[ $id ]['made_to_order'] ?? 0 ) + ( $line['split']['made_to_order'] ?? 0 ) );
+				$source          = Stock::get_pool_id( $line['product'] ) ?: $id;
+				$ready[ $id ]    = ( $ready[ $id ] ?? 0 ) + ( $line['split']['ready'] ?? 0 );
+				$made[ $source ] = ( $made[ $source ] ?? 0 ) + ( $line['split']['made_to_order'] ?? 0 );
 				$free            = Stock::get_free_quantities( $line['product'], $order->get_id() );
-				if ( $promised[ $id ]['ready'] > $free['ready'] || $promised[ $id ]['made_to_order'] > $free['made_to_order'] ) {
+				if ( $ready[ $id ] > $free['ready'] || $made[ $source ] > $free['made_to_order'] ) {
 					return self::promise_again( $order );
 				}
 			}
@@ -1573,23 +1641,24 @@ final class Order_Stock {
 	 * @throws \Exception When there are not enough units.
 	 */
 	private static function check_supply( \WC_Order $order, array $lines ): void {
-		$wanted = array();
-		foreach ( $lines as $line ) {
+		$lines   = array_filter( $lines, array( __CLASS__, 'has_supply' ) );
+		$counted = array_filter( $lines, static fn( array $line ): bool => Stock::is_bucket( $line['product'] ) || Stock::get_shared_id( $line['product'] ) );
+		$short   = Stock::find_shortage( $counted, $order->get_id() );
+		$wanted  = array();
+		foreach ( array_diff_key( $lines, $counted ) as $key => $line ) {
 			$id            = $line['product']->get_stock_managed_by_id();
+			$free          = max( 0, Stock::read_quantities( $line['product'] )['ready'] - (int) wc_get_held_stock_quantity( $line['product'], $order->get_id() ) );
 			$wanted[ $id ] = ( $wanted[ $id ] ?? 0 ) + $line['quantity'];
+			if ( $wanted[ $id ] > $free ) {
+				$short ??= array(
+					'key'       => $key,
+					'available' => $free,
+				);
+			}
 		}
-		foreach ( $lines as $line ) {
-			$product = $line['product'];
-			if ( ! self::has_supply( $line ) ) {
-				continue;
-			}
-			$free = Stock::is_bucket( $product )
-				? array_sum( Stock::get_free_quantities( $product, $order->get_id() ) )
-				: max( 0, Stock::read_quantities( $product )['ready'] - (int) wc_get_held_stock_quantity( $product, $order->get_id() ) );
-			if ( $wanted[ $product->get_stock_managed_by_id() ] > $free ) {
-				/* translators: 1: product name, 2: number of units. */
-				throw new \Exception( esc_html( sprintf( __( 'There are not enough units of “%1$s” for this order. Available: %2$d.', 'casoware-craftclock' ), self::name_line( $order, $line['item'], $product->get_name() ), $free ) ) );
-			}
+		if ( $short ) {
+			$line = $lines[ $short['key'] ];
+			throw new \Exception( esc_html( Stock::get_shortage_message( self::name_line( $order, $line['item'], $line['product']->get_name() ), $short['available'] ) ) );
 		}
 	}
 
@@ -1619,17 +1688,19 @@ final class Order_Stock {
 	 * @param array  $plan     Units to take from each count.
 	 * @param string $first    Count to take units from that are not in the plan.
 	 * @param array  $values   Other numbers to store on the line, by meta key.
-	 * @return array{taken:array,before:array,after:array,note:string,product:\WC_Product} The product has its new counts.
+	 * @return array{taken:array,before:array,after:array,note:string,pool_id:int,product:\WC_Product} The product has its new counts.
 	 * @throws Busy When the units cannot be taken now. Nothing changed then.
 	 */
 	private static function take( \WC_Order $order, \WC_Order_Item_Product $item, \WC_Product $product, int $quantity, array $plan, string $first = 'ready', array $values = array() ): array {
 		if ( ! $item->get_id() ) {
 			$item->save();
 		}
-		$had = self::get_taken( $item );
+		$had       = self::get_taken( $item );
+		$pool_id   = Stock::is_bucket( $product ) ? Stock::get_pool_id( $product ) : 0;
+		$pool_only = $pool_id && Stock::has_pool_only( $product );
 
 		// Without a hold nothing is set aside for this order, so leave what others were promised.
-		$is_held = array_sum( array_intersect_key( $plan, self::pair( 0, 0 ) ) ) >= $quantity && self::get_held_quantity( $order->get_id(), $product->get_id() ) > 0;
+		$is_held = array_sum( array_intersect_key( $plan, self::pair( 0, 0 ) ) ) >= $quantity && self::get_held_quantity( $order->get_id(), $product->get_stock_managed_by_id() ) > 0;
 
 		$tries = 0;
 		do {
@@ -1648,12 +1719,20 @@ final class Order_Stock {
 			$made  = min( $quantity - $ready, $free['made_to_order'] );
 			// The order exists already, so WooCommerce's count goes below zero for the rest, as it does by itself.
 			$missing = $quantity - $ready - $made;
-			$taken   = self::pair( $ready + $missing, $made );
+			$taken   = $pool_only ? self::pair( 0, $made + $missing ) : self::pair( $ready + $missing, $made );
 			// A count that could not be read seems to be 0.
 			if ( ++$tries > 6 || count( $GLOBALS['EZSQL_ERROR'] ?? array() ) > $errors || self::get_taken( $item ) !== $had ) {
 				throw new Busy();
 			}
-			$changed = Stock::change_quantities( $product->get_id(), -$taken['ready'], -$made, $item, $values + self::describe_taken( $item, self::pair( $had['ready'] + $taken['ready'], $had['made_to_order'] + $made ) ) );
+			$changed = Stock::change_quantities(
+				$product->get_id(),
+				-$taken['ready'],
+				-$taken['made_to_order'],
+				$item,
+				$values + self::describe_taken( $item, self::pair( $had['ready'] + $taken['ready'], $had['made_to_order'] + $taken['made_to_order'] ), $pool_id ),
+				$pool_id,
+				$pool_only ? $missing : 0
+			);
 		} while ( ! $changed );
 
 		$after = self::pair( $before['ready'] - $taken['ready'], $before['made_to_order'] - $taken['made_to_order'] );
@@ -1673,7 +1752,7 @@ final class Order_Stock {
 			$note .= ' ' . sprintf( __( 'Units are missing: this order needs %d more than there are.', 'casoware-craftclock' ), $missing );
 		}
 
-		return compact( 'taken', 'before', 'after', 'note' ) + array( 'product' => $changed );
+		return compact( 'taken', 'before', 'after', 'note', 'pool_id' ) + array( 'product' => $changed );
 	}
 
 	/**
@@ -1703,6 +1782,7 @@ final class Order_Stock {
 		$item->delete_meta_data( '_reduced_stock' );
 		$item->delete_meta_data( self::READY_TAKEN_META );
 		$item->delete_meta_data( self::MADE_TO_ORDER_TAKEN_META );
+		$item->delete_meta_data( self::POOL_META );
 		$item->save();
 		return $change;
 	}
@@ -1724,16 +1804,27 @@ final class Order_Stock {
 		$left  = self::pair( $taken['ready'] - $ready, $taken['made_to_order'] - $made );
 		$moved = 'ready' === Settings::get( 'restock_made_to_order_to' ) ? min( $made, $refunded ) : 0;
 
+		$pool_id = self::get_pool_id( $item );
+		$is_gone = $pool_id === $product->get_id(); // The variation was deleted. Only the pool can get units back.
+		$moved   = $is_gone || Stock::has_pool_only( $product ) ? 0 : $moved;
 		$before  = Stock::read_quantities( $product );
-		$changed = Stock::change_quantities( $product->get_id(), $ready + $moved, $made - $moved, $item, $values + self::describe_taken( $item, $left ) );
+		$changed = Stock::change_quantities( $product->get_id(), $is_gone ? 0 : $ready + $moved, $made - $moved, $item, $values + self::describe_taken( $item, $left, $pool_id ), $pool_id );
 		if ( ! $changed ) {
 			throw new Busy();
 		}
 		$after = self::pair( $before['ready'] + $ready + $moved, $before['made_to_order'] + $made - $moved );
+		if ( $pool_id !== Stock::get_pool_id( $product ) || Stock::has_pool_only( $product ) ) {
+			$after = Stock::read_quantities( $changed ); // The units came from another count than the one the item has now.
+		}
+		$note = self::describe_change( $product, $before, $after );
+		if ( $pool_id && $pool_id !== Stock::get_pool_id( $product ) ) {
+			/* translators: 1: number of units, 2: product name. */
+			$note = trim( ( $is_gone ? '' : $note . ' ' ) . sprintf( __( '%1$d made-to-order units went back to %2$s.', 'casoware-craftclock' ), $made - $moved, get_the_title( $pool_id ) ) );
+		}
 		return array(
 			'before'  => $before,
 			'after'   => $after,
-			'note'    => self::describe_change( $product, $before, $after ),
+			'note'    => $note,
 			'product' => $changed,
 		);
 	}
@@ -1782,20 +1873,47 @@ final class Order_Stock {
 	}
 
 	/**
-	 * The item that the units of a line came from. Null when it is gone.
+	 * The item that the units of a line came from. When that is gone, the product whose pool some of them came from, or null.
 	 */
 	private static function get_source( \WC_Order_Item_Product $item ): ?\WC_Product {
 		$id = (int) $item->get_meta( self::PRODUCT_META );
-		return ( $id && self::get_item_id( $item ) !== $id ? wc_get_product( $id ) : $item->get_product() ) ?: null;
+		return ( $id && self::get_item_id( $item ) !== $id ? wc_get_product( $id ) : $item->get_product() ) ?: ( wc_get_product( self::get_pool_id( $item ) ) ?: null );
 	}
 
 	/**
-	 * Items to lock for a line: the one it has, and the one its units came from.
+	 * The product whose pool the made-to-order units of a line came from, 0 for the item's own count.
+	 */
+	private static function get_pool_id( \WC_Order_Item_Product $item ): int {
+		$id = (int) $item->get_meta( self::POOL_META );
+		return $id ?: ( self::has_taken_from_product( $item ) ? $item->get_product_id() : 0 );
+	}
+
+	/**
+	 * Whether WooCommerce took the units of a line that is made to order, before its product had a pool. They came from the
+	 * same number. This matters for a variation that has a count of its own since then.
+	 */
+	private static function has_taken_from_product( \WC_Order_Item_Product $item ): bool {
+		if ( ! $item->get_meta( '_reduced_stock' ) || $item->meta_exists( self::READY_TAKEN_META ) || ! Stock::has_pool_meta( $item->get_product_id() ) ) {
+			return false;
+		}
+		$product = $item->get_product();
+		return $product && Stock::get_pool_id( $product ) && ( Plugin::has_line_text( $item ) ? Plugin::is_line_made_to_order( $item ) : Stock::has_tag( $product ) );
+	}
+
+	/**
+	 * Items to lock for a line: the one it has, the one its units came from, and the products whose pools they share.
 	 *
 	 * @return int[]
 	 */
 	private static function get_item_ids( \WC_Order_Item_Product $item ): array {
-		return array_filter( array( self::get_item_id( $item ), (int) $item->get_meta( self::PRODUCT_META ) ) );
+		return array_filter(
+			array(
+				self::get_item_id( $item ),
+				(int) $item->get_meta( self::PRODUCT_META ),
+				(int) $item->get_meta( self::POOL_META ),
+				Stock::has_pool_meta( $item->get_product_id() ) ? $item->get_product_id() : 0,
+			)
+		);
 	}
 
 	/**
@@ -1843,37 +1961,142 @@ final class Order_Stock {
 	/**
 	 * Units of an item that unfinished orders hold, by what they were promised, and those that paid orders still have to take.
 	 *
-	 * @param int $product_id       Product ID.
-	 * @param int $exclude_order_id Order that does not count.
-	 * @return array{ready:int,made_to_order:int,unknown:int} Unknown: for an order that has no split yet, or could not take its units yet.
+	 * @param \WC_Product $product          Product or variation. For a product with a pool, only "others" counts.
+	 * @param int         $exclude_order_id Order that does not count.
+	 * @return array{ready:int,made_to_order:int,unknown:int,others:int} Unknown: for an order that has no split yet, or could
+	 *               not take its units yet. Others: units of the pool that other variations need.
 	 */
-	public static function get_held_quantities( int $product_id, int $exclude_order_id ): array {
+	public static function get_held_quantities( \WC_Product $product, int $exclude_order_id ): array {
 		global $wpdb;
 
-		$held     = self::pair( 0, 0 ) + array( 'unknown' => 0 );
-		$statuses = self::get_holding_statuses();
-		$holds    = $wpdb->get_results( $wpdb->prepare( "SELECT order_id, stock_quantity FROM {$wpdb->wc_reserved_stock} WHERE product_id = %d AND order_id != %d AND expires > NOW()", $product_id, $exclude_order_id ) );
-		foreach ( $holds as $hold ) {
-			$order = wc_get_order( $hold->order_id );
-			$rest  = (int) $hold->stock_quantity; // Units added to the order after it placed the hold are not set aside.
+		$product_id = $product->get_id();
+		$pool_id    = Stock::is_pool( $product ) ? $product_id : Stock::get_shared_id( $product );
+		$none       = self::pair( 0, 0 ) + array( 'unknown' => 0 );
+		$held       = array( $product_id => $none );
+		$statuses   = self::get_holding_statuses();
+		$family     = $pool_id ? $wpdb->prepare( " OR product_id IN ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = 'product_variation' )", $pool_id ) : '';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT order_id, product_id, stock_quantity FROM {$wpdb->wc_reserved_stock} WHERE ( product_id = %d$family ) AND order_id != %d AND expires > NOW()", $pool_id ?: $product_id, $exclude_order_id ) );
+		$holds = array();
+		foreach ( $rows as $row ) {
+			$holds[ $row->order_id ][ $row->product_id ] = (int) $row->stock_quantity; // Units added to the order after it placed the hold are not set aside.
+		}
+		foreach ( $holds as $order_id => $rest ) {
+			$order = wc_get_order( $order_id );
 			foreach ( $order instanceof \WC_Order && $order->has_status( $statuses ) ? $order->get_items() : array() as $item ) {
-				if ( ( $item->get_variation_id() ?: $item->get_product_id() ) !== $product_id ) {
+				$id  = self::get_item_id( $item );
+				$row = isset( $rest[ $id ] ) || $item->get_product_id() !== $pool_id ? $id : $pool_id; // Variations without a count hold units of the product.
+				if ( ! isset( $rest[ $row ] ) ) {
 					continue;
 				}
 				$item->read_meta_data( true ); // Another request may just have written it.
 				if ( $item->get_meta( '_reduced_stock' ) || self::get_due( $item ) ) {
 					continue; // Taken, or counted below. The hold is about to be released.
 				}
-				$promise = self::get_line( $order, $item )['split'] ?? null;
+				$held[ $id ] ??= $none;
+				$promise       = self::get_line( $order, $item )['split'] ?? null;
 				foreach ( $promise ?? array( 'unknown' => self::get_quantity( $order, $item ) ) as $count => $quantity ) {
-					$quantity        = min( $quantity, $rest );
-					$held[ $count ] += $quantity;
-					$rest           -= $quantity;
+					$quantity               = min( $quantity, $rest[ $row ] );
+					$held[ $id ][ $count ] += $quantity;
+					$rest[ $row ]          -= $quantity;
 				}
 			}
 		}
-		$held['unknown'] += (int) $wpdb->get_var( self::get_due_query( $product_id, $exclude_order_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		return $held;
+		foreach ( $pool_id ? self::find_due_variations( $pool_id ) : array( $product_id ) as $id ) {
+			$held[ $id ]           ??= $none;
+			$held[ $id ]['unknown'] += (int) $wpdb->get_var( self::get_due_query( $id, $exclude_order_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		}
+
+		$others = 0;
+		if ( $pool_id ) {
+			foreach ( $held as $id => $units ) {
+				if ( $id !== $product_id || $id === $pool_id ) {
+					$others += array_sum( $units ) ? self::count_pool_units( $id, $units ) : 0;
+				}
+			}
+		}
+		return $held[ $product_id ] + array( 'others' => $others );
+	}
+
+	/**
+	 * How many of the units that orders need of a variation come from the pool of its product.
+	 *
+	 * @param int   $id    Variation. The product itself for lines whose variation was deleted.
+	 * @param array $units Units by ready, made_to_order and unknown.
+	 */
+	private static function count_pool_units( int $id, array $units ): int {
+		$product = wc_get_product( $id );
+		if ( ! $product || Stock::is_pool( $product ) || Stock::has_pool_only( $product ) ) {
+			return array_sum( $units );
+		}
+		if ( ! Stock::get_pool_id( $product ) ) {
+			return 0;
+		}
+		// What its own ready units do not cover.
+		$ready = max( 0, Stock::read_quantities( $product )['ready'] ) - $units['ready'];
+		return $units['made_to_order'] + max( 0, $units['unknown'] - max( 0, $ready ) ) + max( 0, -$ready );
+	}
+
+	/**
+	 * Variations of a product that units are due for.
+	 *
+	 * @return int[]
+	 */
+	private static function find_due_variations( int $product_id ): array {
+		global $wpdb;
+		$meta = $wpdb->order_itemmeta;
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return array_filter( array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT STRAIGHT_JOIN DISTINCT variation.meta_value FROM $meta due JOIN $meta product ON product.order_item_id = due.order_item_id AND product.meta_key = '_product_id' JOIN $meta variation ON variation.order_item_id = due.order_item_id AND variation.meta_key = '_variation_id' WHERE due.meta_key = %s AND " . self::IS_DUE_SQL . ' AND product.meta_value = %s', self::DUE_META, (string) $product_id ) ) ) );
+	}
+
+	/**
+	 * SQL for the units that all variations of a product need of its pool, by their holds alone: whatever a variation holds
+	 * beyond its own ready units. For the moment in which WooCommerce places a hold.
+	 *
+	 * @param int $pool_id          Product with the pool.
+	 * @param int $except_id        Item whose own hold is counted by the caller: a variation, or the product for those without a count.
+	 * @param int $exclude_order_id Order whose hold does not count.
+	 */
+	public static function get_held_pool_query( int $pool_id, int $except_id, int $exclude_order_id ): string {
+		global $wpdb;
+
+		$due = 0;
+		foreach ( self::find_due_variations( $pool_id ) as $id ) {
+			if ( $id !== $except_id ) {
+				$units = array( 'unknown' => (int) $wpdb->get_var( self::get_due_query( $id, $exclude_order_id ) ) ) + self::pair( 0, 0 ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+				$due  += self::count_pool_units( $id, $units );
+			}
+		}
+		// The ready units are numbers here, read a moment ago: a hold on another variation keeps its rows locked while it waits
+		// for this product.
+		$ready = array( $pool_id => 0 );
+		foreach ( Stock::read_variations( $pool_id ) as $row ) {
+			$is_counted = 'yes' === $row->managed;
+			if ( ! $is_counted || ! in_array( $row->mode, Stock::MODES, true ) ) {
+				$ready[ (int) $row->ID ] = $is_counted ? max( 0, (int) $row->stock ) : 0;
+			}
+		}
+		unset( $ready[ $except_id ] );
+		if ( ! $ready ) {
+			return (string) $due;
+		}
+		$is_hpos  = OrderUtil::custom_orders_table_usage_is_enabled();
+		$orders   = $is_hpos ? "{$wpdb->prefix}wc_orders" : $wpdb->posts;
+		$status   = $is_hpos ? 'status' : 'post_status';
+		$statuses = "'wc-" . implode( "', 'wc-", array_map( 'esc_sql', self::get_holding_statuses() ) ) . "'";
+		$cases    = implode( ' ', array_map( static fn( int $id, int $units ): string => "WHEN $id THEN $units", array_keys( $ready ), $ready ) );
+		$ids      = implode( ', ', array_keys( $ready ) );
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return "( $due + " . $wpdb->prepare(
+			"( SELECT COALESCE( SUM( GREATEST( 0, held.units - CASE held.product_id $cases END ) ), 0 ) FROM (
+				SELECT hold.product_id, SUM( hold.stock_quantity ) AS units FROM {$wpdb->wc_reserved_stock} hold
+				JOIN $orders orders ON orders.ID = hold.order_id AND orders.$status IN ( $statuses )
+				WHERE hold.product_id IN ( $ids ) AND hold.expires > NOW() AND hold.order_id != %d
+				GROUP BY hold.product_id LOCK IN SHARE MODE
+			) held ) )",
+			$exclude_order_id
+		);
+		// phpcs:enable
 	}
 
 	/**
@@ -2008,7 +2231,10 @@ final class Order_Stock {
 	 * @return array{ready:int,made_to_order:int}
 	 */
 	private static function get_taken( \WC_Order_Item_Product $item ): array {
-		$total    = (int) $item->get_meta( '_reduced_stock' );
+		$total = (int) $item->get_meta( '_reduced_stock' );
+		if ( self::has_taken_from_product( $item ) ) {
+			return self::pair( 0, $total );
+		}
 		$made     = (int) $item->get_meta( self::MADE_TO_ORDER_TAKEN_META );
 		$returned = max( 0, (int) $item->get_meta( self::READY_TAKEN_META ) + $made - $total );
 		$made     = max( 0, $made - $returned );
@@ -2018,14 +2244,15 @@ final class Order_Stock {
 	/**
 	 * What a line has taken, as the numbers in its meta. A line that WooCommerce handled so far says which item that is about.
 	 *
+	 * @param int $pool_id Product whose pool the made-to-order units are from, 0 for the item's own count.
 	 * @return array<string,int>
 	 */
-	private static function describe_taken( \WC_Order_Item_Product $item, array $taken ): array {
+	private static function describe_taken( \WC_Order_Item_Product $item, array $taken, int $pool_id = 0 ): array {
 		return array(
 			self::READY_TAKEN_META         => $taken['ready'],
 			self::MADE_TO_ORDER_TAKEN_META => $taken['made_to_order'],
 			'_reduced_stock'               => array_sum( $taken ),
-		) + ( $item->get_meta( self::PRODUCT_META ) ? array() : array( self::PRODUCT_META => self::get_item_id( $item ) ) );
+		) + ( $pool_id || $item->meta_exists( self::POOL_META ) ? array( self::POOL_META => $pool_id ) : array() ) + ( $item->get_meta( self::PRODUCT_META ) ? array() : array( self::PRODUCT_META => self::get_item_id( $item ) ) );
 	}
 
 	/**

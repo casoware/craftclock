@@ -52,13 +52,14 @@ final class Product_Page {
 		$ids = $product->get_children();
 		_prime_post_caches( $ids, false );
 
-		$items = array();
-		$alike = array();
+		$items    = array();
+		$alike    = array();
+		$has_pool = Stock::is_pool( $product );
 		foreach ( $ids as $id ) {
 			$meta = static fn( string $key ): string => (string) get_post_meta( $id, $key, true );
 			$mode = $meta( Stock::MODE_META );
 			// Here the variation's own numbers matter.
-			$is_counted = 'buckets' === $mode || ( 'yes' === $meta( '_manage_stock' ) && 'no' !== $meta( '_backorders' ) );
+			$is_counted = 'buckets' === $mode || ( 'yes' === $meta( '_manage_stock' ) && ( 'no' !== $meta( '_backorders' ) || ( $has_pool && $meta( '_stock' ) > 0 ) ) );
 			$key        = $is_counted ? $id : implode( '|', array( $mode, $meta( '_stock_status' ), $meta( '_manage_stock' ), get_post_status( $id ), '' === $meta( '_price' ) ? '' : 'price' ) );
 			if ( ! array_key_exists( $key, $alike ) ) {
 				$variation     = wc_get_product( $id );

@@ -587,6 +587,7 @@ final class Plugin {
 		$hidden_meta[] = Order_Stock::READY_TAKEN_META;
 		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_TAKEN_META;
 		$hidden_meta[] = Order_Stock::PRODUCT_META;
+		$hidden_meta[] = Order_Stock::POOL_META;
 		$hidden_meta[] = Order_Stock::DUE_META;
 		return array_values( array_unique( $hidden_meta ) );
 	}
