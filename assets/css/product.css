@@ -37,3 +37,8 @@
 .cwcc-banner-text > span {
 	display: block;
 }
+
+/* The stock text that a banner on this page repeats. A browser without :has() shows both. */
+body:has(.cwcc-banner-covers) .cwcc-covered {
+	display: none;
+}

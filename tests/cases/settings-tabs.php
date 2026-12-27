@@ -76,6 +76,7 @@ $all   = array(
 	'banner_mixed_text'         => 'L',
 	'banner_style_mode'         => 'global',
 	'banner_style'              => $style,
+	'hide_stock_line'           => false,
 );
 check( 'the list is complete', array(), array_diff_key( Settings::defaults(), $all ) );
 
@@ -88,7 +89,7 @@ foreach ( array(
 	'placements, nothing changed'   => array( 'placements', array(), array() ),
 	'general'                       => array( 'general', array( '[lead_time]' => '3 Days', '[show_in_stock]' => '1' ), array( 'lead_time' => '3 Days', 'show_in_stock' => true ) ),
 	'availability'                  => array( 'availability', array( '[ready_text]' => '' ), array( 'ready_text' => '' ) ),
-	'product'                       => array( 'product', array( '[banner_mixed_text]' => '', '[banner_style_mode]' => 'custom' ), array( 'banner_mixed_text' => '', 'banner_style_mode' => 'custom' ) ),
+	'product'                       => array( 'product', array( '[banner_mixed_text]' => '', '[banner_style_mode]' => 'custom', '[hide_stock_line]' => '1' ), array( 'banner_mixed_text' => '', 'banner_style_mode' => 'custom', 'hide_stock_line' => true ) ),
 	'notice, number out of range'   => array( 'notice', array( '[global_style][border_radius]' => '99' ), array( 'global_style' => array( 'border_radius' => 50 ) + $style ) ),
 	'placements'                    => array( 'placements', array( '[admin_summary_enabled]' => '1', '[areas][cart][mode]' => 'global' ), array( 'admin_summary_enabled' => true, 'areas' => array_replace( $all['areas'], array( 'cart' => array( 'mode' => 'global' ) + $all['areas']['cart'] ) ) ) ),
 ) as $name => list( $tab, $changes, $expected ) ) {
@@ -103,9 +104,9 @@ $save( 'general', array( '[show_in_stock]' => null ) );
 check( 'a checkbox can be cleared', false, $stored()['show_in_stock'] );
 
 // Saved before the product page had settings: they start with their defaults, and saving another tab keeps those.
-update_option( 'cwcc_settings', array_filter( $all, static fn( string $key ): bool => ! preg_match( '/^(banner_)/', $key ), ARRAY_FILTER_USE_KEY ) );
+update_option( 'cwcc_settings', array_filter( $all, static fn( string $key ): bool => ! preg_match( '/^(banner_|hide_stock_line)/', $key ), ARRAY_FILTER_USE_KEY ) );
 $save( 'general', array() );
-check( 'older settings', array( '🚚', 5 ), array( $stored()['banner_in_stock_icon'], $stored()['banner_style']['padding_vertical'] ) );
+check( 'older settings', array( '🚚', 5, true ), array( $stored()['banner_in_stock_icon'], $stored()['banner_style']['padding_vertical'], $stored()['hide_stock_line'] ) );
 
 // From code, without a tab: the whole option, as before there were tabs.
 $whole = Settings::sanitize_settings( array( 'lead_time' => '5 Days' ) );

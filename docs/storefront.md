@@ -23,6 +23,7 @@ It works for products that follow the made-to-order tag and for those with their
 
 ![The same page with a length that is made to order. The banner gives the lead time](images/product-banner-made-to-order.png){ width="600" }
 
+- The stock text under the price would repeat the banner, so it is hidden there. “Out of stock” and backorder texts always stay. [A setting](settings.md#product-page) shows both.
 - The shortcode also runs inside other shortcodes. In a list of products it says what each product is before anything is chosen.
 - In a block theme, the excerpt block runs this shortcode, but no others.
 - If a cache serves the page, the banner is as old as the page. Cart and checkout always use the current stock.

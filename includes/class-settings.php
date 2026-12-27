@@ -24,7 +24,7 @@ final class Settings {
 	private const TABS = array(
 		'general'      => array( 'tag_slug', 'lead_time', 'made_to_order_label', 'show_in_stock', 'availability_label', 'in_stock_value' ),
 		'availability' => array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text', 'mixed_text', 'restock_made_to_order_to' ),
-		'product'      => array( 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text', 'banner_style_mode', 'banner_style' ),
+		'product'      => array( 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text', 'banner_style_mode', 'banner_style', 'hide_stock_line' ),
 		'notice'       => array( 'global_title', 'global_text', 'global_style' ),
 		'placements'   => array( 'areas', 'admin_summary_enabled', 'admin_summary_text' ),
 	);
@@ -111,6 +111,7 @@ final class Settings {
 					'margin_bottom'      => 15,
 				)
 			),
+			'hide_stock_line'           => true,
 		);
 	}
 
@@ -358,6 +359,7 @@ final class Settings {
 		$output['restock_made_to_order_to'] = 'ready' === ( $input['restock_made_to_order_to'] ?? '' ) ? 'ready' : 'made_to_order';
 		$output['banner_style_mode']        = 'global' === ( $input['banner_style_mode'] ?? '' ) ? 'global' : 'custom';
 		$output['banner_style']             = self::sanitize_style( $input['banner_style'] ?? array(), $defaults['banner_style'] );
+		$output['hide_stock_line']          = ! empty( $input['hide_stock_line'] );
 
 		foreach ( self::AREAS as $area ) {
 			$raw = isset( $input['areas'][ $area ] ) && is_array( $input['areas'][ $area ] )
@@ -524,6 +526,12 @@ final class Settings {
 					'cwcc-formatting-choice'
 				);
 				self::render_style_rows( 'cwcc-banner', '[banner_style]', $settings['banner_style'], 'cwcc-own-style' );
+				self::render_group_row(
+					'cwcc-hide-stock-line',
+					__( 'Stock text', 'casoware-craftclock' ),
+					__( 'The text under the price would say the same twice. “Out of stock” and backorder texts always stay, and so does the text on product pages without a banner.', 'casoware-craftclock' ),
+					static fn() => self::render_checkbox( 'hide_stock_line', __( 'Hide it where a banner says in stock or made to order', 'casoware-craftclock' ), $settings['hide_stock_line'] )
+				);
 				?>
 			</table>
 		</section>

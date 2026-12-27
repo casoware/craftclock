@@ -26,7 +26,7 @@ final class Product_Page {
 	 * What a product is when a shopper chooses one unit. A variable product has an item for each variation. Those that
 	 * cannot be chosen, or have no price, are left out.
 	 *
-	 * @return array<int, array{state: string, ready?: int|float, beyond?: string, note?: string}>
+	 * @return array<int, array{state: string, keeps_line: bool, ready?: int|float, beyond?: string, note?: string}>
 	 *         See get_item().
 	 */
 	public static function get_items( \WC_Product $product ): array {
@@ -72,8 +72,9 @@ final class Product_Page {
 	/**
 	 * What a simple product or a variation is when a shopper chooses one unit.
 	 *
-	 * @return array{state: string, ready?: int|float, beyond?: string, note?: string}|null
-	 *         The state: "in_stock", "made_to_order", "backorder" or "out_of_stock". With "ready", more units than that are in the state "beyond", and
+	 * @return array{state: string, keeps_line: bool, ready?: int|float, beyond?: string, note?: string}|null
+	 *         The state: "in_stock", "made_to_order", "backorder" or "out_of_stock"; and whether the stock text says something that
+	 *         only it says. With "ready", more units than that are in the state "beyond", and
 	 *         "note" says why. Null when it cannot be bought for another reason than its stock.
 	 */
 	public static function get_item( \WC_Product $product ): ?array {
@@ -94,7 +95,13 @@ final class Product_Page {
 			$beyond = array( $product->get_stock_quantity(), 'backorder', '' );
 		}
 
-		$item = array( 'state' => $state );
+		$mode     = Stock::get_mode( $product );
+		$notifies = $is_backorder && ! $product->managing_stock() || $product->backorders_require_notification();
+		$item     = array(
+			'state'      => $state,
+			// Items with a mode usually have a text of this plugin instead of WooCommerce's, which mentions backorders.
+			'keeps_line' => 'out_of_stock' === $state || ( $notifies && ( '' === $mode || ( 'ready' === $mode && '' === Settings::get( 'ready_text' ) ) ) ),
+		);
 		return $beyond ? $item + array_combine( array( 'ready', 'beyond', 'note' ), $beyond ) : $item;
 	}
 

@@ -62,7 +62,7 @@ The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and 
 
 ## Product page
 
-![Product page tab: icon and text for each state of the banner, its formatting](images/settings-product.png)
+![Product page tab: icon and text for each state of the banner, its formatting, and the switch for the stock text](images/settings-product.png)
 
 These are for the [availability banner](storefront.md#availability-banner), which appears where you put the shortcode `[cwcc_availability_banner]`.
 
@@ -73,6 +73,7 @@ These are for the [availability banner](storefront.md#availability-banner), whic
 | Made to order: second line | `Current Production Lead Time: {lead_time}` | Left out while no lead time is set. |
 | Variations differ | 📦 `Some lengths ship immediately. Make a selection below.` | Icon and text before a variation is chosen, when some are in stock and some are made to order. |
 | Formatting | Own | **Use global** gives the banner the look of the [notice](#formatting). **Own** has the same fields. The defaults differ from those of the notice only in padding (5 px) and margin (5 px and 15 px). |
+| Stock text | on | Hides the text under the price where a banner says in stock or made to order. “Out of stock” and backorder texts always stay, and so does the text on product pages without a banner. |
 
 A state whose text is empty has no banner. An empty icon leaves only the text. The default texts are for cables: **change them if you sell something else.** The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and `{lead_time_suffix}` work in all of them.
 

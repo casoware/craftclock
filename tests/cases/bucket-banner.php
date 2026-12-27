@@ -1,6 +1,7 @@
 <?php
 /**
- * The availability banner: what it says about products.
+ * The availability banner: what it says about products, and that the page of a
+ * product hides its stock text only for a banner that says the same.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -92,11 +93,14 @@ $page = static function ( WC_Product $product, string $excerpt ): string {
 };
 $simple = bucket_product( 2, 5 );
 $html   = $page( $simple, '[cwcc_availability_banner]' );
-check( 'simple product: banner and data', array( 1, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-in-stock"' ), str_contains( $html, '{"state":"in_stock","ready":2,"beyond":"made_to_order","note":"Only 2 available to ship immediately"}' ) ) );
+check( 'simple product: banner, covered stock text, data', array( 1, 1, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-in-stock cwcc-banner-covers"' ), substr_count( $html, 'cwcc-covered' ), str_contains( $html, '{"state":"in_stock","ready":2,"beyond":"made_to_order","note":"Only 2 available to ship immediately"}' ) ) );
 $html = $page( $mixed, '[cwcc_availability_banner]' );
-check( 'variable product', array( 1, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-mixed"' ), str_contains( $html, 'cwccBanners' ) ) );
+check( 'variable product: nothing is covered without the script', array( 1, 0, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-mixed"' ), substr_count( $html, 'cwcc-covered' ), str_contains( $html, 'cwccBanners' ) ) );
 $html = $page( $simple, 'No banner.' );
-check( 'without a banner', false, str_contains( $html, 'cwccBanners' ) );
+check( 'without a banner', array( false, false, true ), array( str_contains( $html, 'cwcc-covered' ), str_contains( $html, 'cwccBanners' ), str_contains( visible_text( $html ), 'In Stock' ) ) );
+set_settings( array( 'hide_stock_line' => false ) );
+check( 'the stock text stays if the store wants that', false, str_contains( $page( $simple, '[cwcc_availability_banner]' ), 'cwcc-covered' ) );
+reset_store();
 
 add_shortcode( 'test_note', static fn(): string => do_shortcode( "<div class=\"note\">\n<strong>Note</strong>\n\n[cwcc_availability_banner]\n\n</div>" ) );
 $GLOBALS['product'] = reload_product( $simple );

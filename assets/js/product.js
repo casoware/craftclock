@@ -3,8 +3,9 @@
  * the chosen variation and quantity.
  *
  * window.cwccProducts has, by product or variation id, the number of ready units and the text to show beyond it.
- * window.cwccBanners has, by product id: "start", the state before anything is chosen; "looks", icon and lines by state;
- * and "items", by product or variation id: "state"; and "ready", with the state "beyond" that number and a "note" why.
+ * window.cwccBanners has, by product id: "covers", whether the banner replaces the stock text; "start", the state before
+ * anything is chosen; "looks", icon and lines by state; and "items", by product or variation id: "state"; "ready", with the
+ * state "beyond" that number and a "note" why; and "keeps_line", when the stock text says something of its own.
  */
 (function () {
 	'use strict';
@@ -82,17 +83,23 @@
 		return !!window.jQuery && !!window.jQuery(form).data('blockUI.isBlocked');
 	}
 
-	function updateBanners(form, productId, id, quantity) {
+	function updateBanners(form, line, productId, id, quantity) {
 		var data = banners[productId];
-		var item = data && (parseInt(id, 10) ? data.items[id] : { state: data.start });
+		var item = data && (parseInt(id, 10) ? data.items[id] : { state: data.start, keeps_line: true });
 		var isBeyond = item && item.ready && quantity && parseFloat(quantity.value) > item.ready;
 		var state = item ? (isBeyond ? item.beyond : item.state) : '';
 		var look = data && data.looks[state];
+		// The stock text can be newer than this page. What it says about an item that is not in stock always stays.
+		var isCovered = !!look && data.covers && !item.keeps_line && (!line || !/out-of-stock|on-backorder/.test(line.className));
 
 		if (!data || (!parseInt(id, 10) && isLoading(form))) {
 			return;
 		}
+		if (line) {
+			(line.closest('p') || line).classList.toggle('cwcc-covered', isCovered); // Themes put a label in front of the text.
+		}
 		getBanners(productId).forEach(function (element) {
+			element.classList.toggle('cwcc-banner-covers', isCovered);
 			showState(element, look, state, (isBeyond && item.note) || '');
 		});
 	}
@@ -117,7 +124,7 @@
 		line = form.querySelector(STOCK) || (form.parentNode && form.parentNode.querySelector(STOCK));
 		update(line, items[id], quantity);
 		if (product) {
-			updateBanners(form, product.value, id, quantity);
+			updateBanners(form, line, product.value, id, quantity);
 		}
 	}
 
