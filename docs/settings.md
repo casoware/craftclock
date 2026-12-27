@@ -2,12 +2,13 @@
 
 The settings are under **Casoware → CraftClock** in the admin menu. **Settings** under the plugin's name on the Plugins screen opens them too. Administrators and shop managers can open and save them (the `manage_woocommerce` capability).
 
-![Admin menu with the CraftClock entry under Casoware selected, next to the title and the four tabs of its settings screen](images/settings-menu.png)
+![Admin menu with the CraftClock entry under Casoware selected, next to the title and the five tabs of its settings screen](images/settings-menu.png)
 
 | Tab | Holds |
 |---|---|
 | [General](#general) | Product tag, lead time, and the words shown on items |
 | [Availability](#availability) | Texts and refunds for items with their own availability |
+| [Product page](#product-page) | The availability banner |
 | [Notice](#notice) | Title, message and look of the made-to-order notice |
 | [Placements](#placements) | Where the notice appears, and what differs there |
 
@@ -40,6 +41,8 @@ For items with their own availability, see [what shoppers see](availability.md#w
 
 `[cwcc_lead_time]` prints the current lead time as plain text. Use it in pages, product descriptions or any block that runs shortcodes, for example: `Made in our workshop in [cwcc_lead_time].` It prints nothing when no lead time is set.
 
+To say on product pages whether the product is made to order at all, use the [availability banner](storefront.md#availability-banner).
+
 ## Availability
 
 These apply only to products and variations whose [Availability](availability.md) is set, on the item or on its product. The plugin's other texts stay as they are.
@@ -56,6 +59,22 @@ These apply only to products and variations whose [Availability](availability.md
 | Refunded made-to-order units | Can be made to order again | Where made-to-order units go on a refund with **Restock refunded items**: back to **Can be made to order**, or **Are ready to ship** (added to the stock quantity). Cancelled orders always return units to where they came from. |
 
 The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and `{lead_time_suffix}` work in these texts. `{ready_quantity}` works only in **Note: more than are in stock**; elsewhere it shows 0.
+
+## Product page
+
+![Product page tab: icon and text for each state of the banner, its formatting](images/settings-product.png)
+
+These are for the [availability banner](storefront.md#availability-banner), which appears where you put the shortcode `[cwcc_availability_banner]`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| In stock | 🚚 `This cable is in stock for immediate shipment.` | Icon and text while the chosen item is in stock. |
+| Made to order | ⏱️ `This cable is made to order.` | Icon and text while it is made to order. When more units are chosen than are in stock, **Note: more than are in stock** from the [Availability](#availability) tab follows. |
+| Made to order: second line | `Current Production Lead Time: {lead_time}` | Left out while no lead time is set. |
+| Variations differ | 📦 `Some lengths ship immediately. Make a selection below.` | Icon and text before a variation is chosen, when some are in stock and some are made to order. |
+| Formatting | Own | **Use global** gives the banner the look of the [notice](#formatting). **Own** has the same fields. The defaults differ from those of the notice only in padding (5 px) and margin (5 px and 15 px). |
+
+A state whose text is empty has no banner. An empty icon leaves only the text. The default texts are for cables: **change them if you sell something else.** The placeholders `{in_stock_value}`, `{made_to_order_label}`, `{lead_time}` and `{lead_time_suffix}` work in all of them.
 
 ## Notice
 

@@ -44,29 +44,38 @@ check( 'back on the same tab', array( 302, true, true ), array( $status, str_con
 // Every setting differs from its default, so that nothing can come from there unnoticed.
 $style = array( 'background_color' => '#111111', 'accent_color' => '#222222', 'text_color' => '#333333', 'accent_width' => 1, 'border_radius' => 2, 'padding_vertical' => 3, 'padding_horizontal' => 4, 'margin_top' => 5, 'margin_bottom' => 6, 'font_size' => 1.25, 'line_height' => 2.5 );
 $all   = array(
-	'tag_slug'                 => 'other-tag',
-	'lead_time'                => '9 Days',
-	'made_to_order_label'      => 'Label',
-	'show_in_stock'            => false,
-	'availability_label'       => 'When',
-	'in_stock_value'           => 'Here',
-	'global_title'             => 'Global title',
-	'global_text'              => "Global\ntext",
-	'global_style'             => $style,
-	'areas'                    => array(
+	'tag_slug'                  => 'other-tag',
+	'lead_time'                 => '9 Days',
+	'made_to_order_label'       => 'Label',
+	'show_in_stock'             => false,
+	'availability_label'        => 'When',
+	'in_stock_value'            => 'Here',
+	'global_title'              => 'Global title',
+	'global_text'               => "Global\ntext",
+	'global_style'              => $style,
+	'areas'                     => array(
 		'cart'     => array( 'mode' => 'custom', 'style_mode' => 'global', 'title' => 'Cart title', 'text' => 'Cart text', 'style' => $style ),
 		'checkout' => array( 'mode' => 'global', 'style_mode' => 'custom', 'title' => 'Kept title', 'text' => 'Kept text', 'style' => $style ),
 		'order'    => array( 'mode' => 'disabled', 'style_mode' => 'custom', 'title' => 'Kept', 'text' => 'Kept', 'style' => $style ),
 		'email'    => array( 'mode' => 'custom', 'style_mode' => 'custom', 'title' => 'Mail', 'text' => 'Mail', 'style' => $style ),
 	),
-	'admin_summary_enabled'    => false,
-	'admin_summary_text'       => 'Summary',
-	'ready_text'               => 'A',
-	'made_to_order_text'       => 'B',
-	'limited_text'             => 'C',
-	'switched_text'            => 'D',
-	'mixed_text'               => 'E',
-	'restock_made_to_order_to' => 'ready',
+	'admin_summary_enabled'     => false,
+	'admin_summary_text'        => 'Summary',
+	'ready_text'                => 'A',
+	'made_to_order_text'        => 'B',
+	'limited_text'              => 'C',
+	'switched_text'             => 'D',
+	'mixed_text'                => 'E',
+	'restock_made_to_order_to'  => 'ready',
+	'banner_in_stock_icon'      => 'F',
+	'banner_in_stock_text'      => 'G',
+	'banner_made_to_order_icon' => 'H',
+	'banner_made_to_order_text' => 'I',
+	'banner_lead_time_text'     => 'J',
+	'banner_mixed_icon'         => 'K',
+	'banner_mixed_text'         => 'L',
+	'banner_style_mode'         => 'global',
+	'banner_style'              => $style,
 );
 check( 'the list is complete', array(), array_diff_key( Settings::defaults(), $all ) );
 
@@ -74,10 +83,12 @@ foreach ( array(
 	// Tab, changes in the form, what differs afterwards.
 	'general, nothing changed'      => array( 'general', array(), array() ),
 	'availability, nothing changed' => array( 'availability', array(), array() ),
+	'product, nothing changed'      => array( 'product', array(), array() ),
 	'notice, nothing changed'       => array( 'notice', array(), array() ),
 	'placements, nothing changed'   => array( 'placements', array(), array() ),
 	'general'                       => array( 'general', array( '[lead_time]' => '3 Days', '[show_in_stock]' => '1' ), array( 'lead_time' => '3 Days', 'show_in_stock' => true ) ),
 	'availability'                  => array( 'availability', array( '[ready_text]' => '' ), array( 'ready_text' => '' ) ),
+	'product'                       => array( 'product', array( '[banner_mixed_text]' => '', '[banner_style_mode]' => 'custom' ), array( 'banner_mixed_text' => '', 'banner_style_mode' => 'custom' ) ),
 	'notice, number out of range'   => array( 'notice', array( '[global_style][border_radius]' => '99' ), array( 'global_style' => array( 'border_radius' => 50 ) + $style ) ),
 	'placements'                    => array( 'placements', array( '[admin_summary_enabled]' => '1', '[areas][cart][mode]' => 'global' ), array( 'admin_summary_enabled' => true, 'areas' => array_replace( $all['areas'], array( 'cart' => array( 'mode' => 'global' ) + $all['areas']['cart'] ) ) ) ),
 ) as $name => list( $tab, $changes, $expected ) ) {
@@ -90,6 +101,11 @@ foreach ( array(
 update_option( 'cwcc_settings', array( 'show_in_stock' => true ) + $all );
 $save( 'general', array( '[show_in_stock]' => null ) );
 check( 'a checkbox can be cleared', false, $stored()['show_in_stock'] );
+
+// Saved before the product page had settings: they start with their defaults, and saving another tab keeps those.
+update_option( 'cwcc_settings', array_filter( $all, static fn( string $key ): bool => ! preg_match( '/^(banner_)/', $key ), ARRAY_FILTER_USE_KEY ) );
+$save( 'general', array() );
+check( 'older settings', array( '🚚', 5 ), array( $stored()['banner_in_stock_icon'], $stored()['banner_style']['padding_vertical'] ) );
 
 // From code, without a tab: the whole option, as before there were tabs.
 $whole = Settings::sanitize_settings( array( 'lead_time' => '5 Days' ) );

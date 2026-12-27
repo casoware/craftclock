@@ -801,7 +801,7 @@ final class Plugin {
 		);
 	}
 
-	private static function get_in_stock_value(): string {
+	public static function get_in_stock_value(): string {
 		return (string) Settings::get( 'in_stock_value' ) ?: __( 'In Stock', 'casoware-craftclock' );
 	}
 

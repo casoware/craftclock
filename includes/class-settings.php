@@ -24,6 +24,7 @@ final class Settings {
 	private const TABS = array(
 		'general'      => array( 'tag_slug', 'lead_time', 'made_to_order_label', 'show_in_stock', 'availability_label', 'in_stock_value' ),
 		'availability' => array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text', 'mixed_text', 'restock_made_to_order_to' ),
+		'product'      => array( 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text', 'banner_style_mode', 'banner_style' ),
 		'notice'       => array( 'global_title', 'global_text', 'global_style' ),
 		'placements'   => array( 'areas', 'admin_summary_enabled', 'admin_summary_text' ),
 	);
@@ -73,25 +74,43 @@ final class Settings {
 		}
 
 		return array(
-			'tag_slug'                 => 'made-to-order',
-			'lead_time'                => '',
-			'made_to_order_label'      => __( 'Made to Order', 'casoware-craftclock' ),
-			'show_in_stock'            => true,
-			'availability_label'       => __( 'Availability', 'casoware-craftclock' ),
-			'in_stock_value'           => __( 'In Stock', 'casoware-craftclock' ),
-			'global_title'             => '{made_to_order_label}{lead_time_suffix}',
-			'global_text'              => __( 'Please be advised that your order contains items made to order. Quoted shipping times begin after production of your order is completed. All items on the order will ship together.', 'casoware-craftclock' ),
-			'global_style'             => $style,
-			'areas'                    => $areas,
-			'admin_summary_enabled'    => true,
-			'admin_summary_text'       => '{made_to_order_label}{lead_time_suffix}',
+			'tag_slug'                  => 'made-to-order',
+			'lead_time'                 => '',
+			'made_to_order_label'       => __( 'Made to Order', 'casoware-craftclock' ),
+			'show_in_stock'             => true,
+			'availability_label'        => __( 'Availability', 'casoware-craftclock' ),
+			'in_stock_value'            => __( 'In Stock', 'casoware-craftclock' ),
+			'global_title'              => '{made_to_order_label}{lead_time_suffix}',
+			'global_text'               => __( 'Please be advised that your order contains items made to order. Quoted shipping times begin after production of your order is completed. All items on the order will ship together.', 'casoware-craftclock' ),
+			'global_style'              => $style,
+			'areas'                     => $areas,
+			'admin_summary_enabled'     => true,
+			'admin_summary_text'        => '{made_to_order_label}{lead_time_suffix}',
 			// Items with an availability of their own.
-			'ready_text'               => '{in_stock_value}',
-			'made_to_order_text'       => '{made_to_order_label}{lead_time_suffix}',
-			'limited_text'             => __( 'Only {ready_quantity} available to ship immediately', 'casoware-craftclock' ),
-			'switched_text'            => __( 'Made to order because this order contains other made-to-order items', 'casoware-craftclock' ),
-			'mixed_text'               => __( 'In-stock items on this order ship together with the made-to-order items once those are finished. To get them sooner, please place a separate order for them.', 'casoware-craftclock' ),
-			'restock_made_to_order_to' => 'made_to_order',
+			'ready_text'                => '{in_stock_value}',
+			'made_to_order_text'        => '{made_to_order_label}{lead_time_suffix}',
+			'limited_text'              => __( 'Only {ready_quantity} available to ship immediately', 'casoware-craftclock' ),
+			'switched_text'             => __( 'Made to order because this order contains other made-to-order items', 'casoware-craftclock' ),
+			'mixed_text'                => __( 'In-stock items on this order ship together with the made-to-order items once those are finished. To get them sooner, please place a separate order for them.', 'casoware-craftclock' ),
+			'restock_made_to_order_to'  => 'made_to_order',
+			// Product page. The states of the banner are part of the keys, see Availability_Banner.
+			'banner_in_stock_icon'      => '🚚',
+			'banner_in_stock_text'      => __( 'This cable is in stock for immediate shipment.', 'casoware-craftclock' ),
+			'banner_made_to_order_icon' => '⏱️',
+			'banner_made_to_order_text' => __( 'This cable is made to order.', 'casoware-craftclock' ),
+			'banner_lead_time_text'     => __( 'Current Production Lead Time: {lead_time}', 'casoware-craftclock' ),
+			'banner_mixed_icon'         => '📦',
+			'banner_mixed_text'         => __( 'Some lengths ship immediately. Make a selection below.', 'casoware-craftclock' ),
+			'banner_style_mode'         => 'custom',
+			'banner_style'              => array_merge(
+				$style,
+				array(
+					'padding_vertical'   => 5,
+					'padding_horizontal' => 5,
+					'margin_top'         => 5,
+					'margin_bottom'      => 15,
+				)
+			),
 		);
 	}
 
@@ -168,9 +187,17 @@ final class Settings {
 	}
 
 	/**
-	 * Resolve one of the texts for items with a mode.
+	 * Look of the availability banner.
+	 */
+	public static function get_banner_style(): array {
+		$settings = self::get_all();
+		return self::sanitize_style( 'global' === $settings['banner_style_mode'] ? $settings['global_style'] : $settings['banner_style'], $settings['global_style'] );
+	}
+
+	/**
+	 * Resolve one of the texts for the product page and for items with a mode.
 	 *
-	 * @param string $key Setting key: ready_text, made_to_order_text, limited_text, switched_text or mixed_text.
+	 * @param string $key Setting key: one that ends in "_text", but none of a notice.
 	 * @param int    $ready_quantity Units ready to ship.
 	 * @return string
 	 */
@@ -324,11 +351,13 @@ final class Settings {
 		$output['admin_summary_enabled'] = ! empty( $input['admin_summary_enabled'] );
 		$output['admin_summary_text']    = sanitize_text_field( (string) ( $input['admin_summary_text'] ?? $defaults['admin_summary_text'] ) );
 
-		foreach ( array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text' ) as $key ) {
+		foreach ( array( 'ready_text', 'made_to_order_text', 'limited_text', 'switched_text', 'banner_in_stock_icon', 'banner_in_stock_text', 'banner_made_to_order_icon', 'banner_made_to_order_text', 'banner_lead_time_text', 'banner_mixed_icon', 'banner_mixed_text' ) as $key ) {
 			$output[ $key ] = sanitize_text_field( (string) ( $input[ $key ] ?? $defaults[ $key ] ) );
 		}
 		$output['mixed_text']               = sanitize_textarea_field( (string) ( $input['mixed_text'] ?? $defaults['mixed_text'] ) );
 		$output['restock_made_to_order_to'] = 'ready' === ( $input['restock_made_to_order_to'] ?? '' ) ? 'ready' : 'made_to_order';
+		$output['banner_style_mode']        = 'global' === ( $input['banner_style_mode'] ?? '' ) ? 'global' : 'custom';
+		$output['banner_style']             = self::sanitize_style( $input['banner_style'] ?? array(), $defaults['banner_style'] );
 
 		foreach ( self::AREAS as $area ) {
 			$raw = isset( $input['areas'][ $area ] ) && is_array( $input['areas'][ $area ] )
@@ -371,6 +400,7 @@ final class Settings {
 		$labels  = array(
 			'general'      => __( 'General', 'casoware-craftclock' ),
 			'availability' => __( 'Availability', 'casoware-craftclock' ),
+			'product'      => __( 'Product page', 'casoware-craftclock' ),
 			'notice'       => __( 'Notice', 'casoware-craftclock' ),
 			'placements'   => __( 'Placements', 'casoware-craftclock' ),
 		);
@@ -396,6 +426,7 @@ final class Settings {
 				match ( $current ) {
 					'general'      => self::render_general_tab( self::get_all() ),
 					'availability' => self::render_availability_tab( self::get_all() ),
+					'product'      => self::render_product_tab( self::get_all() ),
 					'notice'       => self::render_notice_tab( self::get_all() ),
 					'placements'   => self::render_placements_tab( self::get_all() ),
 				};
@@ -464,6 +495,64 @@ final class Settings {
 			?>
 		</table>
 		<?php
+	}
+
+	private static function render_product_tab( array $settings ): void {
+		?>
+		<p><?php self::render_placeholders( array( '{in_stock_value}', '{made_to_order_label}', '{lead_time}', '{lead_time_suffix}' ) ); ?></p>
+		<section class="cwcc-area" aria-labelledby="cwcc-banner">
+			<h2><span id="cwcc-banner"><?php esc_html_e( 'Availability banner', 'casoware-craftclock' ); ?></span> <?php self::render_tip( __( 'Put the shortcode [cwcc_availability_banner] in the short description of a product. The banner follows the chosen variation and quantity. Nothing is shown for an item that is sold out or on backorder.', 'casoware-craftclock' ) ); ?></h2>
+			<table class="form-table" role="presentation">
+				<?php
+				self::render_banner_row( 'in_stock', __( 'In stock', 'casoware-craftclock' ), __( 'Icon and text. Leave the text empty to show no banner.', 'casoware-craftclock' ), $settings );
+				self::render_banner_row( 'made_to_order', __( 'Made to order', 'casoware-craftclock' ), __( 'Icon and text. Leave the text empty to show no banner. When more units are chosen than are in stock, the note from the Availability tab follows.', 'casoware-craftclock' ), $settings );
+				self::render_text_row( 'banner_lead_time_text', __( 'Made to order: second line', 'casoware-craftclock' ), $settings['banner_lead_time_text'], __( 'Left out while no lead time is set.', 'casoware-craftclock' ), '', true );
+				self::render_banner_row( 'mixed', __( 'Variations differ', 'casoware-craftclock' ), __( 'Icon and text. Shown until a variation is chosen, when some are in stock and some are made to order. Leave the text empty to show no banner.', 'casoware-craftclock' ), $settings );
+				self::render_group_row(
+					'cwcc-banner-formatting',
+					__( 'Formatting', 'casoware-craftclock' ),
+					'',
+					static fn() => self::render_choice(
+						'[banner_style_mode]',
+						array(
+							'global' => __( 'Use global', 'casoware-craftclock' ),
+							'custom' => __( 'Own', 'casoware-craftclock' ),
+						),
+						$settings['banner_style_mode']
+					),
+					'cwcc-banner',
+					'cwcc-formatting-choice'
+				);
+				self::render_style_rows( 'cwcc-banner', '[banner_style]', $settings['banner_style'], 'cwcc-own-style' );
+				?>
+			</table>
+		</section>
+		<?php
+	}
+
+	/**
+	 * Render the icon and the text of one state of the banner.
+	 */
+	private static function render_banner_row( string $state, string $label, string $tip, array $settings ): void {
+		self::render_group_row(
+			'cwcc-banner-' . strtr( $state, '_', '-' ),
+			$label,
+			$tip,
+			static function () use ( $state, $settings ): void {
+				foreach ( array(
+					'icon' => __( 'Icon', 'casoware-craftclock' ),
+					'text' => __( 'Text', 'casoware-craftclock' ),
+				) as $part => $name ) {
+					printf(
+						'<input class="cwcc-banner-%1$s-field" type="text" name="%2$s" value="%3$s" aria-label="%4$s">',
+						esc_attr( $part ),
+						esc_attr( self::OPTION_NAME . "[banner_{$state}_{$part}]" ),
+						esc_attr( $settings[ "banner_{$state}_{$part}" ] ),
+						esc_attr( $name )
+					);
+				}
+			}
+		);
 	}
 
 	private static function render_notice_tab( array $settings ): void {

@@ -60,7 +60,7 @@ const others = await admin.addStyleTag({
 await shoot(admin, 'settings-menu', [admin.locator('#adminmenu li.wp-has-current-submenu'), admin.locator('.wrap h1'), tabs.locator('a').last()], 8);
 await others.evaluate((tag) => tag.remove());
 
-for (const tab of ['general', 'availability', 'notice', 'placements']) {
+for (const tab of ['general', 'availability', 'product', 'notice', 'placements']) {
 	await openTab(tab);
 	await shoot(admin, `settings-${tab}`, [tabs.locator('a').first(), form.locator('table').last(), form.locator('table').first()]);
 }
@@ -223,6 +223,31 @@ await buyer.locator('input[name="quantity"]').blur();
 await summary.getByText('Only 2 available to ship immediately').waitFor();
 await buyer.mouse.move(0, 0);
 await shoot(buyer, 'product-more-than-stock', details);
+
+// The availability banner, before anything is chosen and for a length that is made to order.
+const setExcerpt = (excerpt) =>
+	admin.evaluate(async (text) => {
+		const send = (path, options = {}) =>
+			fetch(`/wp-json/wc/v3/products${path}`, {
+				...options,
+				headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': window.wpApiSettings.nonce },
+			}).then((response) => response.json());
+		const [cable] = await send('?slug=patch-cable');
+		await send(`/${cable.id}`, { method: 'PUT', body: JSON.stringify({ short_description: text }) });
+	}, excerpt);
+await setExcerpt('[cwcc_availability_banner]');
+await buyer.goto(`${base}/product/patch-cable/`);
+await buyer.waitForLoadState('networkidle');
+await buyer.click('.reset_variations');
+await summary.getByText('Some lengths ship immediately').waitFor();
+await buyer.mouse.move(0, 0);
+await buyer.waitForTimeout(500);
+await shoot(buyer, 'product-banner', details);
+await buyer.selectOption('select#length', '3 m');
+await summary.getByText('Current Production Lead Time').waitFor();
+await buyer.waitForTimeout(1000);
+await shoot(buyer, 'product-banner-made-to-order', details);
+await setExcerpt('');
 
 // A made-to-order table switches the cable, which is in stock, to made to order.
 const addToCart = async (page, slug, quantity = 1) => {

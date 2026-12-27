@@ -48,6 +48,7 @@ Settings::init();
 Stock::init();
 Order_Stock::init();
 Product_Page::init();
+Availability_Banner::init();
 Plugin::init();
 Admin::init();
 Rest::init();

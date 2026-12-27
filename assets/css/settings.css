@@ -35,6 +35,15 @@
 	vertical-align: middle;
 }
 
+.cwcc-settings .cwcc-group .cwcc-banner-icon-field {
+	text-align: center;
+	width: 52px;
+}
+
+.cwcc-settings .cwcc-banner-text-field {
+	flex: 1 1 260px;
+}
+
 .cwcc-settings .form-table .cwcc-group label {
 	margin: 0 !important; /* WordPress spaces labels of a fieldset as lines. */
 }

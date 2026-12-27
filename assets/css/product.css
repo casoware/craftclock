@@ -1,0 +1,39 @@
+/* The availability banner. Its colors belong together, so it is readable on any background. The settings set the values. */
+.cwcc-banner {
+	align-items: center;
+	background: var(--cwcc-banner-background-color);
+	border-inline-start: var(--cwcc-banner-accent-width) solid var(--cwcc-banner-accent-color);
+	border-radius: var(--cwcc-banner-border-radius);
+	box-sizing: border-box;
+	color: var(--cwcc-banner-text-color);
+	display: flex;
+	font-size: var(--cwcc-banner-font-size);
+	gap: 10px;
+	line-height: var(--cwcc-banner-line-height);
+	margin: var(--cwcc-banner-margin-top) 0 var(--cwcc-banner-margin-bottom) !important; /* Themes space whatever is last in a short description. */
+	padding: var(--cwcc-banner-padding-vertical) var(--cwcc-banner-padding-horizontal);
+}
+
+.cwcc-banner[hidden],
+.cwcc-banner-icon:empty {
+	display: none;
+}
+
+.cwcc-banner span {
+	margin: 0 !important;
+}
+
+.cwcc-banner-icon {
+	flex: none;
+	font-size: 3em;
+	line-height: 1;
+}
+
+.cwcc-banner-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.cwcc-banner-text > span {
+	display: block;
+}

@@ -118,7 +118,7 @@ The examples use a lead time of `2-3 Weeks`. All wording [can be changed](settin
 
 ### Product page
 
-Only items with their own availability get a text here. It shows no count of the units on the shelf.
+Only items with their own availability get a text here. It shows no count of the units on the shelf. The [availability banner](storefront.md#availability-banner) can take its place, and works for all products.
 
 ![Product page of a Patch Cable, 2 m, quantity 1, with the text In Stock](images/product-in-stock.png){ width="600" }
 

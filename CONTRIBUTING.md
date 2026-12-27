@@ -19,7 +19,8 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `includes/class-rest.php` | The `casoware_craftclock` REST field |
 | `includes/class-adjustments.php` | The REST route for relative stock changes, and the table of their request IDs |
 | `includes/class-waiting-customers.php` | Asks the merchant whether customers who wait for an item are told; the hooks for plugins that keep them |
-| `includes/class-product-page.php` | Loads the product page script |
+| `includes/class-product-page.php` | What a product and its variations are on their page, for the banner and the script |
+| `includes/class-availability-banner.php` | The shortcode `cwcc_availability_banner` |
 | `includes/class-sellable-simple.php`, `class-sellable-variation.php` | Product classes that let the classic cart sell from both counts |
 | `includes/class-updater.php` | WordPress update data from this repository's latest GitHub release |
 | `assets/js/blocks.js`, `assets/css/blocks.css` | The notice in the Cart and Checkout blocks |
@@ -80,6 +81,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - Never sell more than both counts together hold. Items set to In stock first, then made to order always track their stock and never allow backorders. While nothing can be counted, they are not for sale.
 - Everything about the availability of an item depends on `Stock::is_supported()`. With an older WooCommerce only the product tag counts.
 - A made-to-order unit is never shown as ready to ship.
+- The banner and the stock text get their answer from the same functions in `Stock`.
 - An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
 - The text on a line is a promise too. A line without counts, from before its item had them, promised all its units as its text says.
 - Only a checkout that is placing an order writes a new promise. WooCommerce also updates the unpaid order of a visitor when a page with the Checkout block is only opened, see `Plugin::is_checkout_attempt()`.
@@ -113,7 +115,7 @@ Existing sites store or depend on these:
 | Store API error code | `casoware_craftclock_availability_changed` |
 | Scheduled action | `cwcc_finish_order_stock`, including its arguments |
 | Store API namespace | `casoware-craftclock` |
-| Shortcode | `cwcc_lead_time` |
+| Shortcodes | `cwcc_lead_time`, `cwcc_availability_banner` |
 | Release asset | `casoware-craftclock.zip` |
 | `Update URI` header | Must equal `UPDATE_URI` in the updater |
 

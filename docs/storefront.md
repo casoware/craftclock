@@ -2,6 +2,31 @@
 
 The examples use an Oak Side Table with the `made-to-order` tag, a Ceramic Mug without it, and a lead time of `2-3 Weeks`. All other settings are at their defaults. Items with their own [availability](availability.md) also get a text on the product page and can add notes to cart lines.
 
+## Product page
+
+### Availability banner
+
+The shortcode `[cwcc_availability_banner]` prints a box that says whether the product is in stock or made to order. Put it in the short description of a product. It replaces a text you would otherwise type and keep up to date yourself.
+
+![Product page of a Patch Cable without a chosen length. The banner says: Some lengths ship immediately, make a selection below](images/product-banner.png){ width="600" }
+
+| The product is | The banner says |
+|---|---|
+| In stock | 🚚 This cable is in stock for immediate shipment. |
+| Made to order | ⏱️ This cable is made to order. Current Production Lead Time: 2-3 Weeks |
+| Variable, some variations in stock and some made to order, none chosen | 📦 Some lengths ship immediately. Make a selection below. |
+| Sold out, on backorder, grouped or external | No banner. The text of WooCommerce stays. |
+
+All texts, icons and colors [can be changed](settings.md#product-page).
+
+It works for products that follow the made-to-order tag and for those with their own [availability](availability.md). When a shopper chooses a variation, the banner says what that variation is. When the quantity is more than what is in stock, it changes to made to order and says how many ship immediately.
+
+![The same page with a length that is made to order. The banner gives the lead time](images/product-banner-made-to-order.png){ width="600" }
+
+- The shortcode also runs inside other shortcodes. In a list of products it says what each product is before anything is chosen.
+- In a block theme, the excerpt block runs this shortcode, but no others.
+- If a cache serves the page, the banner is as old as the page. Cart and checkout always use the current stock.
+
 ## Cart
 
 ![Block cart: Made to Order 2-3 Weeks under the table, Availability In Stock under the mug, notice in the totals column](images/cart.png)
