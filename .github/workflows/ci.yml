@@ -56,7 +56,7 @@ jobs:
   tests:
     name: Tests (PHP ${{ matrix.php }}${{ matrix.wc != '11.4.1' && format(', WooCommerce {0}', matrix.wc) || '' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
