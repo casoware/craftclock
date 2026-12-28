@@ -79,6 +79,27 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 	check( "$path: made to order now", true, null === Shopper::order_from( $place( $shopper ) ) );
 	check( "$path: placed after that", true, null !== Shopper::order_from( $place( $shopper ) ) );
 
+	// The product tag decides now, or it is new: no mode, but what the page showed is wrong all the same.
+	foreach ( array( 'ready' => true, 'buckets' => true, 'follow' => false ) as $mode => $is_tagged ) {
+		$item = simple_product( array( 'tagged' => $is_tagged, 'manage_stock' => true, 'stock_quantity' => 5 ) );
+		Stock::set_availability( $item, $mode, null );
+		$item->save();
+		$shopper = $open( $item, 1 );
+		$item    = reload_product( $item );
+		Stock::set_availability( $item, 'follow', null );
+		$item->set_tag_ids( array( get_term_by( 'slug', 'made-to-order', 'product_tag' )->term_id ) );
+		$item->save();
+		$response = $place( $shopper );
+		check( "$path, $mode, then the tag decides: stopped", array( true, 5 ), array( null === Shopper::order_from( $response ) && str_contains( $message( $response ), 'Simple item: Made to Order (2-3 Weeks)' ), buckets( $item )[0] ) );
+		if ( 'classic' === $path ) {
+			preg_match( '/"update_order_review_nonce":"(\w+)"/', $shopper->open_classic_checkout(), $match );
+			$notice = $shopper->post( '/?wc-ajax=update_order_review', array( 'security' => $match[1] ) )['json']['fragments']['.cwcc-checkout-notice'] ?? '';
+			check( "classic, $mode, then the tag decides: the notice comes with the new review", true, str_contains( $notice, 'cwcc-order-notice' ) );
+		}
+		$order = Shopper::order_from( $place( $shopper ) );
+		check( "$path, $mode, then the tag decides: placed", array( 'Made to Order', '2-3 Weeks' ), $order ? array( line_meta( $order )[0]['Availability'], line_meta( $order )[0]['Production Lead Time'] ) : null );
+	}
+
 	// Not enough of both together. The Store API lowers the quantity by itself, the classic checkout refuses.
 	$item    = bucket_product( 1, 2 );
 	$shopper = $open( $item, 3 );

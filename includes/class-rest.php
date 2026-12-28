@@ -53,10 +53,20 @@ final class Rest {
 							'context'     => array( 'view', 'edit' ),
 						),
 						'made_to_order_quantity' => array(
-							'description' => __( 'Units that can still be made to order. Null unless the availability is "buckets".', 'casoware-craftclock' ),
+							'description' => __( 'Units that can still be made to order. Null unless the availability is "buckets", and for a variable product.', 'casoware-craftclock' ),
 							'type'        => array( 'integer', 'null' ),
 							'minimum'     => 0,
 							'context'     => array( 'view', 'edit' ),
+						),
+						'pool'                   => array(
+							'description' => __( 'The number of units that can be made for all variations together, for a variable product whose availability is "buckets" and its variations that use it. It is the stock_quantity of that product. Null for all others.', 'casoware-craftclock' ),
+							'type'        => array( 'object', 'null' ),
+							'context'     => array( 'view', 'edit' ),
+							'readonly'    => true,
+							'properties'  => array(
+								'product_id' => array( 'type' => 'integer' ),
+								'quantity'   => array( 'type' => 'integer' ),
+							),
 						),
 						'state'                  => array(
 							'description' => __( 'What a shopper who buys the item on its own gets now.', 'casoware-craftclock' ),
@@ -79,7 +89,7 @@ final class Rest {
 						),
 						// No context, so it is not part of a response.
 						'tell_waiting_customers' => array(
-							'description' => __( 'Only in a request. true: tell the waiting customers, if the item can be bought. false: do not. Left out: they are told when the item goes from sold out to available.', 'casoware-craftclock' ),
+							'description' => __( 'Only in a request. true: tell the waiting customers, if the item can be bought. false: do not. Left out: when the item goes from sold out to available, a person is asked in the admin first.', 'casoware-craftclock' ),
 							'type'        => 'boolean',
 							'context'     => array(),
 						),
@@ -111,9 +121,10 @@ final class Rest {
 			$response->data[ self::FIELD ] = array(
 				'availability'           => Stock::get_own_mode( $product ),
 				'made_to_order_quantity' => self::get_quantity( $product ),
+				'pool'                   => self::get_pool( $product ),
 				'state'                  => Stock::get_state( $product ),
 				'warning'                => self::get_warning( $product ),
-				'waiting_customers'      => Waiting_Customers::count( $product->get_id() ),
+				'waiting_customers'      => Waiting_Customers::count_all( $product->get_id() ),
 			);
 		}
 
@@ -125,7 +136,20 @@ final class Rest {
 	 * nothing until the item uses both counts again.
 	 */
 	public static function get_quantity( \WC_Product $product ): ?int {
-		return 'buckets' === Stock::get_own_mode( $product ) ? Stock::get_made_to_order_quantity( $product ) : null;
+		return 'buckets' === Stock::get_own_mode( $product ) && ! $product->is_type( 'variable' ) ? Stock::get_own_quantity( $product ) : null;
+	}
+
+	/**
+	 * The shared number that an item sells from. It can be below 0, as WooCommerce's stock can.
+	 *
+	 * @return array{product_id:int,quantity:int}|null
+	 */
+	private static function get_pool( \WC_Product $product ): ?array {
+		$id = Stock::is_pool( $product ) ? $product->get_id() : Stock::get_shared_id( $product );
+		return $id ? array(
+			'product_id' => $id,
+			'quantity'   => (int) get_post_meta( $id, '_stock', true ),
+		) : null;
 	}
 
 	/**
@@ -166,7 +190,7 @@ final class Rest {
 			$result instanceof \WC_Product &&
 			Stock::is_supported() &&
 			'buckets' === Stock::get_own_mode( $result ) &&
-			$result->is_type( array( 'simple', 'variation' ) ) &&
+			$result->is_type( array( 'simple', 'variation', 'variable' ) ) &&
 			self::turns_off_managed_stock( $request )
 		) {
 			return self::error( __( 'manage_stock must stay true while availability is buckets, because sales would not be counted without it. To turn it off, set availability to another value in the same request.', 'casoware-craftclock' ) );
@@ -209,7 +233,7 @@ final class Rest {
 			return self::error( __( 'casoware_craftclock must be an object.', 'casoware-craftclock' ) );
 		}
 
-		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'state', 'warning', 'waiting_customers', 'tell_waiting_customers' ) );
+		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'pool', 'state', 'warning', 'waiting_customers', 'tell_waiting_customers' ) );
 		if ( $unknown ) {
 			/* translators: %s: field name */
 			return self::error( sprintf( __( 'Unknown field: %s.', 'casoware-craftclock' ), reset( $unknown ) ) );
@@ -255,7 +279,7 @@ final class Rest {
 			return self::version_error();
 		}
 		if ( null !== $quantity && ( ! $has_counts || 'buckets' !== ( $mode ?? $own_mode ) ) ) {
-			return self::error( __( 'made_to_order_quantity can only be set on a simple product or variation whose availability is buckets. Set availability to buckets in the same request, or leave the quantity out.', 'casoware-craftclock' ) );
+			return self::error( __( 'made_to_order_quantity can only be set on a simple product or variation whose own availability is buckets. Set availability to buckets in the same request, or leave the quantity out. A variable product has its number in stock_quantity.', 'casoware-craftclock' ) );
 		}
 
 		$managed = true === $product->get_manage_stock( 'edit' );

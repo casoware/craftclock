@@ -32,6 +32,8 @@ function supports_modes(): bool {
 function reset_store(): void {
 	update_option( 'cwcc_settings', array( 'lead_time' => '2-3 Weeks' ) );
 	delete_option( 'cwcc_test_integration' );
+	delete_option( 'cwcc_test_other_menu' );
+	delete_option( 'cwcc_test_hidden_parts' );
 	reset_mail();
 }
 
@@ -93,6 +95,37 @@ function bucket_product( int $ready, int $made_to_order, array $props = array() 
 	$product = simple_product( $props + array( 'manage_stock' => true, 'stock_quantity' => $ready ) );
 	set_buckets( $product, $ready, $made_to_order );
 	return reload_product( $product );
+}
+
+/**
+ * Create a variable product whose variations share one number of units that can be made.
+ *
+ * @param int   $pool  That number: the stock quantity of the product.
+ * @param array $ready Units on the shelf by length. Null for a length that is not counted itself.
+ * @param array $props For the product, as in simple_product().
+ * @return array{0: WC_Product_Variable, 1: array<string,WC_Product_Variation>} The variations by length.
+ */
+function pool_product( int $pool, array $ready, array $props = array() ): array {
+	list( $parent, $variations ) = variable_product( $props + array( 'name' => 'Cable', 'manage_stock' => true, 'stock_quantity' => $pool ), array_map( 'strval', array_keys( $ready ) ) );
+	$variations = array_combine( array_keys( $ready ), $variations );
+	foreach ( $variations as $length => $variation ) {
+		if ( null !== $ready[ $length ] ) {
+			$variation->set_manage_stock( true );
+			$variation->set_stock_quantity( $ready[ $length ] );
+			$variation->save();
+		}
+	}
+	$parent = reload_product( $parent );
+	Casoware\CraftClock\Stock::set_availability( $parent, 'buckets', null );
+	$parent->save();
+	WC_Post_Data::do_deferred_product_sync();
+	return array( reload_product( $parent ), array_map( 'reload_product', $variations ) );
+}
+
+/** The pool, and then the units on the shelf of each variation, as stored. Null for a variation that is not counted itself. */
+function pool( WC_Product $parent, array $variations ): array {
+	$stock = static fn( WC_Product $product ): ?int => true === $product->get_manage_stock() ? (int) $product->get_stock_quantity() : null;
+	return array( $stock( reload_product( $parent ) ), ...array_map( static fn( WC_Product $variation ): ?int => $stock( reload_product( $variation ) ), array_values( $variations ) ) );
 }
 
 /** Put both counts on a product, as someone editing it would. */

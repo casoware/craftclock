@@ -48,11 +48,13 @@ Settings::init();
 Stock::init();
 Order_Stock::init();
 Product_Page::init();
+Availability_Banner::init();
 Plugin::init();
 Admin::init();
 Rest::init();
 Adjustments::init();
 Waiting_Customers::init();
+Back_In_Stock_Notifier::init(); // Does nothing unless that plugin is active.
 
 Updater::init(); // GITHUB UPDATER: a WordPress.org build leaves out this line, includes/class-updater.php and the Update URI header.
 

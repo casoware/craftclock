@@ -53,7 +53,7 @@ $refused = static function ( WC_Product $product, ?string $mode, ?int $quantity 
 };
 check( 'unknown mode', true, $refused( $plain, 'sometimes', null ) );
 check( 'negative quantity', true, $refused( $plain, null, -1 ) );
-check( 'buckets on a variable product', true, $refused( $parent, 'buckets', 1 ) );
+check( 'a second quantity on a variable product', true, $refused( $parent, 'buckets', 1 ) );
 check( 'buckets on a grouped product', true, $refused( new WC_Product_Grouped(), 'buckets', 1 ) );
 $parent->update_meta_data( Stock::MODE_META, 'buckets' );
 $parent->save();

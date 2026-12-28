@@ -23,9 +23,13 @@ For stores that make some products to order. Tag a product `made-to-order`, set 
 * A notice with your own title and message in the cart, checkout, order details and order emails, shown only when the order contains a made-to-order item. Each place can have its own text and colors, or be switched off.
 * A summary line on the admin order screen.
 * An availability setting for each product and variation: in stock only, made to order only, or in stock first and then made to order, with a count for each.
+* For products with variations: units in stock for each variation, and one number of units that can be made, shared by all of them.
 * Product page text and cart notes for items with that setting.
 * The setting and the made-to-order count in the WooCommerce REST API, and a route that adds or removes units.
 * The shortcode `[cwcc_lead_time]`, which prints the current lead time anywhere.
+* An availability banner for product pages, the shortcode `[cwcc_availability_banner]`, which follows the chosen variation and quantity.
+* The status of each choice in the variation dropdown.
+* With Back In Stock Notifier: a question before customers are told that an item is back, also after refunds and cancelled orders.
 
 Works with the Cart and Checkout blocks, the classic cart and checkout, High-Performance Order Storage and variable products. Variations follow the tag on their parent product unless they have their own setting.
 
@@ -38,7 +42,7 @@ Every setting is documented with screenshots at https://casoware.github.io/craft
 1. Download `casoware-craftclock.zip` from https://github.com/casoware/craftclock/releases/latest.
 2. In WordPress, go to Plugins > Add Plugin > Upload Plugin, choose the zip, install and activate it.
 3. Go to Products > Tags and create a product tag with the slug `made-to-order`. Add it to each made-to-order product.
-4. Go to WooCommerce > Casoware CraftClock, enter the production lead time and review the notice text.
+4. Go to Casoware > CraftClock, enter the production lead time and save. Then review the text on the Notice tab.
 
 Uploading a newer zip over an existing copy keeps the settings and the data stored on orders.
 
@@ -60,11 +64,17 @@ No. Tag the parent product. A variation can also have its own availability, set 
 
 Yes. Set the item to "In stock first, then made to order" and enter the quantity in stock and how many more can be made to order. WooCommerce stock management must be on, otherwise the item is not for sale. Backorders are not used.
 
+For a product with variations, set the product itself that way. Its stock quantity is then how many units can be made for all variations together, and each variation can have its own units in stock.
+
 An order with only in-stock items takes units from stock. Once the order needs anything made to order, these items are made to order too, as far as the count allows, so the units in stock stay for other shoppers.
 
 = Can other plugins send back-in-stock mails when I only add made-to-order units? =
 
-Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. If the plugin is connected to CraftClock, you are asked with every save whether the waiting customers are told. If not, check its mail text or pause it before you add made-to-order units. The documentation shows developers how to connect one.
+Yes. WooCommerce has one status, "in stock", for units on the shelf and units that can be made, and it changes when a sold-out item can be made again. With Back In Stock Notifier, CraftClock asks you before anybody is told: when you save, refund or cancel, or later in a list under Casoware > CraftClock > Restock emails. With another plugin, check its mail text or pause it before you add made-to-order units. The documentation shows developers how to connect one.
+
+= Can Back In Stock Notifier mail without asking me? =
+
+Yes. Set "Send as the notifier does" under Casoware > CraftClock > Restock emails.
 
 = What happens to those items if the plugin is turned off? =
 

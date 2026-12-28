@@ -51,7 +51,7 @@ $request->set_body_params( array( 'stock_quantity' => 1, 'casoware_craftclock' =
 rest_do_request( $request );
 $sent = array_column( $deliver(), null, 'id' );
 $webhook->delete( true );
-check( 'REST write', array( 'availability' => 'buckets', 'made_to_order_quantity' => 5, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $sent[ $id ]['casoware_craftclock'] ?? null );
+check( 'REST write', array( 'availability' => 'buckets', 'made_to_order_quantity' => 5, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $sent[ $id ]['casoware_craftclock'] ?? null );
 check( 'variation and parent', array( 'variation', $parent->get_id(), 1 ), array( $sent[ $id ]['type'] ?? null, $sent[ $id ]['parent_id'] ?? null, $sent[ $id ]['stock_quantity'] ?? null ) );
 
 $webhook = $listen();

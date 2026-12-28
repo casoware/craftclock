@@ -16,7 +16,7 @@ $summary          = static function ( WC_Product $product ): array {
 // Stock quantity and buckets together, on a variation that did not manage stock.
 $response = rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 4, 'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 10 ) ) );
 check( 'buckets', 200, $response['status'] );
-check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $response['json']['casoware_craftclock'] ?? $response['json'] );
+check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $response['json']['casoware_craftclock'] ?? $response['json'] );
 check( 'stored', array( 'buckets', 10, true, 4, 'no' ), $summary( $all[0] ) );
 
 rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 3 ) ) );
@@ -52,9 +52,9 @@ foreach ( $invalid as $name => $value ) {
 }
 check( 'unchanged by invalid requests', array( 'buckets', 3, true, 0, 'no' ), $summary( $all[0] ) );
 
-foreach ( array( array( 'availability' => 'buckets' ), array( 'made_to_order_quantity' => 5 ) ) as $value ) {
+foreach ( array( array( 'made_to_order_quantity' => 5 ), array( 'made_to_order_quantity' => 5, 'availability' => 'buckets' ) ) as $value ) {
 	$response = rest_api( $key, 'PUT', "products/{$parent->get_id()}", array( 'casoware_craftclock' => $value ) );
-	check( 'variable product: ' . key( $value ), array( 400, 'casoware_craftclock_invalid' ), array( $response['status'], $response['json']['code'] ?? '' ) );
+	check( 'variable product: ' . count( $value ), array( 400, 'casoware_craftclock_invalid' ), array( $response['status'], $response['json']['code'] ?? '' ) );
 }
 $response = rest_api( $key, 'PUT', "products/{$parent->get_id()}", array( 'casoware_craftclock' => array( 'availability' => 'made_to_order' ) ) );
 check( 'variable product mode', 'made_to_order', $response['json']['casoware_craftclock']['availability'] ?? null );
@@ -98,11 +98,14 @@ foreach ( array( 'variable', 'grouped', 'external' ) as $type ) {
 		$product->save();
 		$route_of = "products/{$product->get_id()}";
 		check( "$mode, now $type", 200, rest_api( $key, 'PUT', $route_of, array( 'type' => $type ) )['status'] );
+		if ( 'variable' === $type ) {
+			list( $mode, $quantity ) = array( 'follow', null ); // Its number counted units on the shelf, and does not become one of units that can be made.
+		}
 		$response = rest_api( $key, 'PUT', $route_of, rest_api( $key, 'GET', $route_of )['json'] );
 		check( "$mode, now $type, sent back", array( 200, $mode, $quantity ), array( $response['status'], $response['json']['casoware_craftclock']['availability'] ?? null, $response['json']['casoware_craftclock']['made_to_order_quantity'] ?? null ) );
 		check( "$mode, now $type, another quantity", 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 4 ) ) )['status'] );
 		check( "$mode, now $type, set to follow", array( 'availability' => 'follow', 'made_to_order_quantity' => null ), array_slice( rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) )['json']['casoware_craftclock'] ?? array(), 0, 2 ) );
-		check( "$mode, now $type, buckets anew", 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'buckets' ) ) )['status'] );
+		check( "$mode, now $type, buckets anew", 'variable' === $type ? 200 : 400, rest_api( $key, 'PUT', $route_of, array( 'casoware_craftclock' => array( 'availability' => 'buckets' ) ) )['status'] );
 	}
 }
 

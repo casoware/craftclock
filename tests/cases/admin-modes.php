@@ -73,7 +73,8 @@ check( 'list: in stock only', 'In stock (2)', $column( $item( 'ready', simple_pr
 check( 'list: made to order', 'Made to order', $column( $item( 'made_to_order', simple_product(), null ), '<mark class="instock">In stock</mark>' ) );
 check( 'list: made to order, counted', 'Made to order · 2 can be made', $column( $item( 'made_to_order', simple_product() ) ) );
 check( 'list: made to order, none left', 'Out of stock | Made to order · 0 can be made', $column( $item( 'made_to_order', simple_product(), 0 ), $out ) );
-check( 'list: follows the tag', 'In stock (2)', $column( $item( 'follow', simple_product( array( 'tagged' => true ) ) ) ) );
+check( 'list: follows the tag', array( 'Made to order · 2 can be made', 'Made to order' ), array( $column( $item( 'follow', simple_product( array( 'tagged' => true ) ) ) ), $column( $item( 'follow', simple_product( array( 'tagged' => true ) ), null ), '<mark class="instock">In stock</mark>' ) ) );
+check( 'list: follows the tag, sold out', 'Out of stock (0)', $column( $item( 'follow', simple_product( array( 'tagged' => true ) ), 0 ), $out ) );
 
 $variable = static function ( string $mode, array $modes, ?int $stock ) use ( $item ): WC_Product {
 	list( $parent, $all ) = variable_product( array(), array_map( static fn( int $i ): string => "$i m", range( 1, count( $modes ) ) ) );

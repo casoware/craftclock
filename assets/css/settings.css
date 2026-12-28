@@ -1,0 +1,129 @@
+/* Settings screen. Quiet and dense: WordPress leaves a lot of room between the rows of a form. */
+.cwcc-settings .form-table {
+	margin-top: 4px;
+	max-width: 960px;
+}
+
+.cwcc-settings .form-table th,
+.cwcc-settings .form-table td {
+	padding-bottom: 8px;
+	padding-top: 8px;
+	vertical-align: baseline;
+}
+
+.cwcc-settings .form-table th {
+	width: 230px;
+}
+
+/* The baseline of a text area is its last line. */
+.cwcc-settings .form-table tr:has(textarea) th {
+	padding-top: 16px;
+	vertical-align: top;
+}
+
+.cwcc-settings .cwcc-group {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 18px;
+}
+
+.cwcc-settings .cwcc-group input[type="number"] {
+	width: 70px;
+}
+
+.cwcc-settings .cwcc-group input[type="color"] {
+	vertical-align: middle;
+}
+
+.cwcc-settings .cwcc-group .cwcc-banner-icon-field {
+	text-align: center;
+	width: 52px;
+}
+
+.cwcc-settings .cwcc-banner-text-field {
+	flex: 1 1 260px;
+}
+
+.cwcc-settings .form-table .cwcc-group label {
+	margin: 0 !important; /* WordPress spaces labels of a fieldset as lines. */
+}
+
+.cwcc-area + .cwcc-area {
+	border-top: 1px solid #dcdcde;
+}
+
+.cwcc-area {
+	padding-bottom: 6px;
+}
+
+.cwcc-area h2 {
+	font-size: 15px;
+	margin: 14px 0 0;
+}
+
+.cwcc-area h2 .woocommerce-help-tip {
+	margin: -2px 0 0;
+}
+
+.cwcc-area .form-table th {
+	font-weight: 400;
+}
+
+.cwcc-settings .cwcc-attention {
+	color: #8a5a00;
+}
+
+/*
+ * Fields that the choices above them do not use. Every rule only hides, so a browser without :has() shows all fields.
+ * Hidden fields are submitted as they are, so their values stay.
+ */
+.cwcc-area:has(.cwcc-content-choice input:not([value="custom"]):checked) .cwcc-own-content,
+.cwcc-area:has(.cwcc-content-choice input[value="disabled"]:checked) .cwcc-formatting-choice,
+.cwcc-area:has(.cwcc-content-choice input[value="disabled"]:checked) .cwcc-own-style,
+.cwcc-area:has(.cwcc-formatting-choice input[value="global"]:checked) .cwcc-own-style,
+.cwcc-area:has(.cwcc-summary-choice input:not(:checked)) .cwcc-own-content {
+	display: none;
+}
+
+/* Items that wait for an answer. */
+.cwcc-waiting {
+	max-width: 960px;
+}
+
+.cwcc-waiting td {
+	vertical-align: middle;
+}
+
+@media (max-width: 782px) {
+	.cwcc-waiting thead {
+		display: none;
+	}
+
+	.cwcc-waiting tr {
+		display: block;
+		padding: 8px 0;
+	}
+
+	.cwcc-waiting td {
+		display: block;
+		padding: 3px 10px;
+	}
+
+	.cwcc-waiting td:empty {
+		display: none;
+	}
+
+	.cwcc-waiting td[data-label]::before {
+		content: attr(data-label) ": ";
+	}
+
+	.cwcc-settings .form-table th {
+		padding-bottom: 0;
+		width: auto;
+	}
+
+	.cwcc-settings .cwcc-group input[type="number"] {
+		display: inline-block;
+		width: 90px;
+	}
+}

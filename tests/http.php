@@ -41,11 +41,11 @@ final class Shopper {
 		return clone $this;
 	}
 
-	/** The store's administrator, logged in. */
-	public static function admin(): self {
+	/** The store's administrator, logged in, or another user. */
+	public static function admin( string $login = 'admin', string $password = 'admin' ): self {
 		$admin = new self();
 		$admin->get( '/wp-login.php' );
-		$admin->post( '/wp-login.php', array( 'log' => 'admin', 'pwd' => 'admin', 'testcookie' => 1 ) );
+		$admin->post( '/wp-login.php', array( 'log' => $login, 'pwd' => $password, 'testcookie' => 1 ) );
 		return $admin;
 	}
 

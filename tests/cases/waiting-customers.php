@@ -1,7 +1,7 @@
 <?php
 /**
- * Customers who wait for an item are told only with an answer from the merchant, on every way to save an item. Real
- * requests of a merchant, without the script of the product editor unless "answer" says so.
+ * Customers who wait for an item are told only with an answer, whatever brings the item back. Without one the item is on
+ * the list. Real requests, without the script of the product editor and the order screen unless "answer" says so.
  */
 defined( 'ABSPATH' ) || exit;
 require_once dirname( __DIR__ ) . '/rest.php';
@@ -46,12 +46,14 @@ $submit = static function ( WC_Product $product, array $changes, ?Shopper $as = 
 	return $as->post( '/wp-admin/post.php', array_filter( array_merge( $fields, array( 'save' => 'Update' ), $changes ), static fn( $value ) => null !== $value ) );
 };
 $answer = static fn( string $answer, WC_Product ...$items ): array => array( 'cwcc_tell_waiting_customers' => $answer, 'cwcc_waiting_items' => implode( ',', array_map( static fn( $item ) => $item->get_id(), $items ) ) );
-/** Items the notice asks a merchant about, and its text. */
-$asked = static function ( ?Shopper $as = null ) use ( $merchant ): array {
-	$page = ( $as ?? $merchant )->get( '/wp-admin/index.php' )['body'];
-	return preg_match( '/<div class="notice notice-warning cwcc-waiting-customers"[^>]*>.*?<\/form>/s', $page, $match ) ? array( preg_match( '/name="items" value="([\d,]*)"/', $match[0], $ids ) ? array_map( 'intval', explode( ',', $ids[1] ) ) : array(), visible_text( $match[0] ), $match[0] ) : array( array(), '', '' );
+$screen = '/wp-admin/admin.php?page=casoware-craftclock&tab=restock';
+/** Items on the list, its text and its HTML. */
+$asked = static function ( ?Shopper $as = null ) use ( $merchant, $screen ): array {
+	$page = ( $as ?? $merchant )->get( $screen )['body'];
+	return preg_match( '/name="items" value="([\d,]+)".*?<\/form>/s', $page, $match ) ? array( array_map( 'intval', explode( ',', $match[1] ) ), html_entity_decode( visible_text( $match[0] ), ENT_QUOTES ), $match[0] ) : array( array(), '', '' );
 };
-$list  = '/wp-admin/edit.php?post_type=product';
+/** The number next to the menu entry, on another page. */
+$menu  = static fn( ?Shopper $as = null ): int => preg_match( '/>CraftClock <span class="awaiting-mod count-(\d+)"/', ( $as ?? $merchant )->get( '/wp-admin/index.php' )['body'], $match ) ? (int) $match[1] : 0;
 /** A nonce of the merchant, made with the cookie of the merchant's session. */
 $nonce = static function ( string $action ) use ( $merchant ): string {
 	$_COOKIE[ LOGGED_IN_COOKIE ] = ( fn() => $this->cookies[ LOGGED_IN_COOKIE ] )->call( $merchant );
@@ -77,7 +79,6 @@ check( 'no integration: nothing asked', array( array(), array( 3, 0 ) ), array( 
 /* ---- Nobody waits ---- */
 $product = $sold_out( 0 );
 check( 'nobody waits: no script', false, str_contains( $merchant->get( "/wp-admin/post.php?post={$product->get_id()}&action=edit" )['body'], 'waiting-customers' ) );
-check( 'nobody waits: no script in the list', false, str_contains( $merchant->get( $list . '&s=' . substr( $name, 23 ) )['body'], 'waiting-customers.js' ) );
 $submit( $product, array( '_stock' => '3' ) );
 check( 'nobody waits: nothing asked, nobody told', array( array(), array() ), array( $asked()[0], told() ) );
 
@@ -85,13 +86,13 @@ check( 'nobody waits: nothing asked, nobody told', array( array(), array() ), ar
 $product = $sold_out();
 $id      = $product->get_id();
 check( 'script for the item', true, str_contains( $merchant->get( "/wp-admin/post.php?post=$id&action=edit" )['body'], '"waiting":12' ) );
-check( 'script in the list', true, str_contains( $merchant->get( $list . '&s=' . substr( $name, 23 ) )['body'], 'waiting-customers.js' ) );
 $submit( $product, array( 'post_title' => "$name 2" ) );
 check( 'unrelated save', array( array(), array(), "$name 2" ), array( $asked()[0], told(), reload_product( $product )->get_name() ) );
 $submit( $product, array( '_stock' => '3' ) );
 list( $items, $text ) = $asked();
 check( 'form without an answer: asked after it', array( array( $id ), array() ), array( $items, told() ) );
-check( 'form: the text', true, str_contains( html_entity_decode( $text, ENT_QUOTES ), '12 customers wait for ' . $name . ' 2 (in stock now).' ) );
+check( 'the list: item, people, what it offers', 1, preg_match( '/' . preg_quote( "$name 2", '/' ) . '\s+12\s+In stock: 3\s/', $text ) );
+check( 'the menu', 1, $menu() );
 check( 'the stock status changed', 'instock', reload_product( $product )->get_stock_status() );
 $submit( $product, array( '_stock' => '4', '_original_stock' => '3' ) + $answer( 'no', $product ) );
 check( 'more units, no: nobody told, the question before is answered', array( array(), array(), array( 4, 0 ) ), array( $asked()[0], told(), buckets( $product ) ) );
@@ -125,13 +126,13 @@ check( 'draft: nobody told, not even with a yes', array( array(), array(), 'draf
 $submit( $product, array( 'post_status' => 'publish', 'publish' => 'Publish', 'save' => null ) );
 check( 'published: asked', array( array( $product->get_id() ), array(), 'publish' ), array( $asked()[0], told(), reload_product( $product )->get_status() ) );
 
-/* ---- Notice ---- */
-check( 'notice: not now', 302, $click( array( $product->get_id() => 'no' ) )['status'] );
-check( 'notice: a no removes the question only', array( array(), array() ), array( $asked()[0], told() ) );
+/* ---- The list ---- */
+check( 'list: not yet', 302, $click( array( $product->get_id() => 'no' ) )['status'] );
+check( 'list: a no removes the question only', array( array(), 0, array() ), array( $asked()[0], $menu(), told() ) );
 $submit( $product, array( '_stock' => '5', '_original_stock' => '3' ) );
 $click( array( $product->get_id() => 'yes' ) );
-check( 'notice: yes', array( array(), array( $product->get_id() . ' action' ) ), array( $asked()[0], told() ) );
-check( 'notice: a click on an old page', array( 302, array() ), array( $click( array( $product->get_id() => 'yes' ) )['status'], told() ) );
+check( 'list: yes', array( array(), array( $product->get_id() . ' action' ) ), array( $asked()[0], told() ) );
+check( 'list: a click on an old page', array( 302, array() ), array( $click( array( $product->get_id() => 'yes' ) )['status'], told() ) );
 
 $first  = $sold_out();
 $second = $sold_out();
@@ -139,13 +140,13 @@ $third  = $sold_out();
 foreach ( array( $first, $second, $third ) as $one ) {
 	$submit( $one, array( '_stock' => '3' ) );
 }
-check( 'notice: all of them', array( $first->get_id(), $second->get_id(), $third->get_id() ), $asked()[0] );
+check( 'list: all of them', array( array( $first->get_id(), $second->get_id(), $third->get_id() ), 3 ), array( $asked()[0], $menu() ) );
 // Another one sells out while the page is open.
 $gone = reload_product( $second );
 $gone->set_stock_quantity( 0 );
 $gone->save();
 $click( array( 'all' => 'yes' ), "{$first->get_id()},{$second->get_id()}" );
-check( 'notice: only what was on the page and can be bought', array( array( $third->get_id() ), array( $first->get_id() . ' action' ) ), array( $asked()[0], told() ) );
+check( 'list: only what was on the page and can be bought', array( array( $third->get_id() ), array( $first->get_id() . ' action' ) ), array( $asked()[0], told() ) );
 
 // People without rights, and without a nonce.
 $login = 'editor' . wp_rand();
@@ -159,9 +160,20 @@ check( 'no rights', array( 403, array() ), array( $author->post( '/wp-admin/admi
 check( 'no login', array( array() ), array( ( new Shopper() )->post( '/wp-admin/admin-post.php', array( 'action' => 'cwcc_answer_waiting_customers', '_wpnonce' => $nonce( 'cwcc_answer_waiting_customers' ), 'answer' => array( $third->get_id() => 'yes' ) ) ) ? told() : null ) );
 
 // The same click ten times at the same moment.
+$old  = $asked()[2]; // Still open in another window.
 $tabs = array_map( static fn() => array( $merchant->open_tab(), 'POST', '/wp-admin/admin-post.php', http_build_query( array( 'action' => 'cwcc_answer_waiting_customers', '_wpnonce' => $nonce( 'cwcc_answer_waiting_customers' ), 'answer' => array( $third->get_id() => 'yes' ) ) ), array() ), range( 1, 10 ) );
 $send( $tabs );
 check( 'ten clicks at once: told once', array( $third->get_id() . ' action' ), told() );
+set_waiting( $third, 3 );
+$click( array( 'all' => 'yes' ), (string) $third->get_id() );
+check( 'an old page, and somebody else waits by now: not told without a new question', array( array(), true ), array( told(), str_contains( $old, "answer[{$third->get_id()}]" ) ) );
+
+// Questions of a development version: one row for each user.
+add_post_meta( $third->get_id(), '_cwcc_waiting_question', '1' );
+add_post_meta( $third->get_id(), '_cwcc_waiting_question', '0' );
+check( 'older questions: one entry', array( array( $third->get_id() ), 1 ), array( $asked()[0], $menu() ) );
+$click( array( $third->get_id() => 'yes' ) );
+check( 'older questions: one answer', array( array(), array( $third->get_id() . ' action' ) ), array( $asked()[0], told() ) );
 
 /* ---- Routes without a question of their own ---- */
 $product = $sold_out();
@@ -181,7 +193,7 @@ $merchant->post( '/wp-admin/admin-ajax.php', array( 'action' => 'woocommerce_bul
 check( 'variation bulk action: asked', array( array_map( static fn( $one ) => $one->get_id(), $all ), array() ), array( $asked()[0], told() ) );
 $refresh = $merchant->post( '/wp-admin/admin-ajax.php', array( 'action' => 'cwcc_waiting_customers', 'security' => $nonce( 'cwcc_waiting_customers' ), 'product_id' => $parent->get_id() ) );
 $refresh = json_decode( $refresh['body'], true )['data'] ?? array();
-check( 'refresh after it', array( 3, true, 2 ), array( count( $refresh['items'] ?? array() ), str_contains( $refresh['notice'] ?? '', 'cwcc-waiting-customers' ), $refresh['items'][ $all[0]->get_id() ]['ready'] ?? null ) );
+check( 'the page of the editor hears of it', array( 3, 2 ), array( count( $refresh ), $refresh[ $all[0]->get_id() ]['ready'] ?? null ) );
 $click( array( 'all' => 'yes' ), implode( ',', $asked()[0] ) );
 check( 'yes for all', array_map( static fn( $one ) => $one->get_id() . ' action', $all ), told() );
 
@@ -236,37 +248,68 @@ $product = $sold_out();
 $submit( $product, array( '_stock' => '3' ) );
 require_once WC_ABSPATH . 'includes/admin/class-wc-admin-duplicate-product.php';
 $copy = ( new WC_Admin_Duplicate_Product() )->product_duplicate( reload_product( $product ) );
-check( 'copy of a product', array( array( '1' ), array() ), array( get_post_meta( $product->get_id(), '_cwcc_waiting_question' ), get_post_meta( $copy->get_id(), '_cwcc_waiting_question' ) ) );
+check( 'copy of a product', array( 1, array() ), array( count( get_post_meta( $product->get_id(), '_cwcc_waiting_question' ) ), get_post_meta( $copy->get_id(), '_cwcc_waiting_question' ) ) );
 $click( array( $product->get_id() => 'no' ) );
 
-/* ---- What is not a merchant's change to the item: orders, and what runs without a merchant ---- */
-foreach ( array( 'cancelled in the list', 'cancelled in the editor', 'refunded' ) as $how ) {
+/* ---- Orders that return units, and what runs without a merchant ---- */
+/** An order that took the last two units, for which six people wait since then. */
+$sold = static function () use ( $sold_out ): array {
 	$product = $sold_out( 0 );
 	wc_update_product_stock( $product, 2 );
 	$order = create_order( array( array( reload_product( $product ), 2 ) ) );
 	set_waiting( $product, 6 );
 	told();
-	if ( 'cancelled in the list' === $how ) {
-		$merchant->get( '/wp-admin/admin-ajax.php?' . http_build_query( array( 'action' => 'woocommerce_mark_order_status', 'status' => 'cancelled', 'order_id' => $order->get_id(), '_wpnonce' => $nonce( 'woocommerce-mark-order-status' ) ) ) );
-	} elseif ( 'refunded' === $how ) {
-		$line = current( $order->get_items() );
-		$merchant->post( '/wp-admin/admin-ajax.php', array( 'action' => 'woocommerce_refund_line_items', 'security' => $nonce( 'order-item' ), 'order_id' => $order->get_id(), 'refund_amount' => '20', 'refunded_amount' => '0', 'line_item_qtys' => wp_json_encode( array( $line->get_id() => 2 ) ), 'line_item_totals' => wp_json_encode( array( $line->get_id() => 20 ) ), 'line_item_tax_totals' => '{}', 'api_refund' => 'false', 'restock_refunded_items' => 'true' ) );
-	} else {
-		$merchant->get( '/wp-admin/admin.php?' . http_build_query( array( 'page' => 'wc-orders', 'action' => 'mark_cancelled', 'id' => array( $order->get_id() ), '_wpnonce' => $nonce( 'bulk-orders' ) ) ) );
-	}
-	check( "order $how: told as always", array( array( 2, 0 ), array( $product->get_id() . ' status' ), array() ), array( buckets( $product ), told(), $asked()[0] ) );
+	return array( $product, $order );
+};
+$refund = static fn( WC_Order $order, array $answer = array() ): array => $merchant->post( '/wp-admin/admin-ajax.php', $answer + array( 'action' => 'woocommerce_refund_line_items', 'security' => $nonce( 'order-item' ), 'order_id' => $order->get_id(), 'refund_amount' => '20', 'refunded_amount' => '0', 'line_item_qtys' => wp_json_encode( array( current( $order->get_items() )->get_id() => 2 ) ), 'line_item_totals' => wp_json_encode( array( current( $order->get_items() )->get_id() => 20 ) ), 'line_item_tax_totals' => '{}', 'api_refund' => 'false', 'restock_refunded_items' => 'true' ) );
+$cancel = static fn( WC_Order $order, array $answer = array() ): array => $merchant->post( "/wp-admin/admin.php?page=wc-orders&action=edit&id={$order->get_id()}", $answer + array( 'action' => 'edit_order', '_wpnonce' => $nonce( "update-order_{$order->get_id()}" ), 'woocommerce_meta_nonce' => $nonce( 'woocommerce_save_data' ), 'post_ID' => $order->get_id(), '_payment_method' => '', 'order_status' => 'wc-cancelled', 'customer_user' => '0', 'order_date' => '2026-01-01', 'order_date_hour' => '10', 'order_date_minute' => '00', 'order_date_second' => '00' ) );
+$ways   = array(
+	'cancelled in the list'      => static fn( WC_Order $order ) => $merchant->get( '/wp-admin/admin-ajax.php?' . http_build_query( array( 'action' => 'woocommerce_mark_order_status', 'status' => 'cancelled', 'order_id' => $order->get_id(), '_wpnonce' => $nonce( 'woocommerce-mark-order-status' ) ) ) ),
+	'cancelled by a bulk action' => static fn( WC_Order $order ) => $merchant->get( '/wp-admin/admin.php?' . http_build_query( array( 'page' => 'wc-orders', 'action' => 'mark_cancelled', 'id' => array( $order->get_id() ), '_wpnonce' => $nonce( 'bulk-orders' ) ) ) ),
+	'cancelled with a phone app' => static fn( WC_Order $order ) => rest_api( "admin:$app", 'PUT', "orders/{$order->get_id()}", array( 'status' => 'cancelled' ) ),
+	'cancelled by a job'         => static fn( WC_Order $order ) => $order->update_status( 'cancelled' ),
+	'refunded'                   => $refund,
+	'cancelled on its screen'    => $cancel,
+);
+foreach ( $ways as $how => $do ) {
+	list( $product, $order ) = $sold();
+	$do( $order );
+	list( $items, $text ) = $asked();
+	check( "order $how: held back, on the list with the order", array( array( 2, 0 ), array(), array( $product->get_id() ), true ), array( buckets( $product ), told(), $items, str_contains( $text, "Order #{$order->get_id()}" ) ) );
+	$click( array( $product->get_id() => 'no' ) );
 }
+foreach ( array( 'refund' => $refund, 'cancel' => $cancel ) as $how => $do ) {
+	foreach ( array( 'yes' => 1, 'no' => 0 ) as $value => $mails ) {
+		list( $product, $order ) = $sold();
+		$do( $order, $answer( $value, $product ) );
+		check( "$how, $value: units back, not on the list", array( array( 2, 0 ), $mails, array() ), array( buckets( $product ), count( told() ), $asked()[0] ) );
+	}
+}
+list( $product, $order ) = $sold();
+$page = $merchant->get( "/wp-admin/admin.php?page=wc-orders&action=edit&id={$order->get_id()}" )['body'];
+check( 'order screen: script with the line', true, str_contains( $page, '{"lines":{"' . current( $order->get_items() )->get_id() . '":[{"id":' . $product->get_id() . ',' ) );
+wc_update_product_stock( reload_product( $product ), 1 );
+check( 'order screen, item for sale: no script', false, str_contains( $merchant->get( "/wp-admin/admin.php?page=wc-orders&action=edit&id={$order->get_id()}" )['body'], 'cwccWaitingCustomers' ) );
+$click( array( $product->get_id() => 'no' ) );
 $product = $sold_out();
 wc_update_product_stock( $product, 3 );
-check( 'without a merchant: told as always', array( array( $product->get_id() . ' status' ), array() ), array( told(), $asked()[0] ) );
+check( 'by other code: held back, on the list', array( array(), array( $product->get_id() ) ), array( told(), $asked()[0] ) );
+wc_update_product_stock( $product, 0 );
+check( 'sold out: not on the list, and no question is left', array( array(), 0, array() ), array( $asked()[0], $menu(), get_post_meta( $product->get_id(), '_cwcc_waiting_question' ) ) );
 
-$product = $sold_out( 0 );
-wc_update_product_stock( $product, 2 );
-$order = create_order( array( array( reload_product( $product ), 2 ) ) );
-set_waiting( $product, 6 );
-told();
-rest_api( "admin:$app", 'PUT', "orders/{$order->get_id()}", array( 'status' => 'cancelled' ) );
-check( 'order cancelled with a phone app: told as always', array( array( $product->get_id() . ' status' ), array() ), array( told(), $asked()[0] ) );
+/* ---- The setting: send as the notifier does ---- */
+set_settings( array( 'restock_emails' => 'send' ) );
+$product = $sold_out();
+check( 'send: no script', false, str_contains( $merchant->get( "/wp-admin/post.php?post={$product->get_id()}&action=edit" )['body'], 'cwccWaitingCustomers' ) );
+$submit( $product, array( '_stock' => '3' ) );
+check( 'send: told, no list', array( array( $product->get_id() . ' status' ), array() ), array( told(), $asked()[0] ) );
+list( $product, $order ) = $sold();
+$cancel( $order );
+check( 'send: told after a cancelled order', array( $product->get_id() . ' status' ), told() );
+$product = $sold_out();
+rest_api( "admin:$app", 'PUT', "products/{$product->get_id()}", array( 'stock_quantity' => 4, 'casoware_craftclock' => array( 'tell_waiting_customers' => false ) ) );
+check( 'send: an answer over REST counts', array( array(), array() ), array( told(), get_post_meta( $product->get_id(), '_cwcc_waiting_question' ) ) );
+set_settings( array( 'restock_emails' => 'ask' ) );
 
 /* ---- From backorder to in stock, without counts ---- */
 foreach ( array( '' => array(), 'yes' => array( 'action' ), 'no' => array() ) as $value => $why ) {
@@ -282,6 +325,7 @@ $product = $sold_out();
 wc_update_product_stock( $product, 3 );
 set_waiting( $product, 6 );
 told();
+$click( array( $product->get_id() => 'no' ) );
 $submit( $product, array( '_stock' => '9', '_original_stock' => '5' ) + $answer( 'yes', $product ) );
 $text = visible_text( $merchant->get( "/wp-admin/post.php?post={$product->get_id()}&action=edit" )['body'] );
 check( 'refused: nobody told, and the merchant hears it', array( array( 3, 0 ), array(), true ), array( buckets( $product ), told(), str_contains( html_entity_decode( $text, ENT_QUOTES ), "nobody was told about: " . html_entity_decode( $product->get_name(), ENT_QUOTES ) . '.' ) ) );
@@ -291,19 +335,15 @@ $text   = visible_text( $merchant->post( '/wp-admin/admin-ajax.php', $fields )['
 check( 'refused in a panel', array( 3, array(), true ), array( reload_product( $all[1] )->get_stock_quantity(), told(), str_contains( $text, 'nobody was told about: Rope - 2 m.' ) ) );
 
 /* ---- A scheduled product goes live ---- */
-$author = wp_insert_user( array( 'user_login' => 'gone' . wp_rand(), 'user_pass' => 'secret', 'user_email' => 'gone' . wp_rand() . '@example.com', 'role' => 'subscriber' ) );
-foreach ( array( 'its author' => array( 1, '1' ), 'everybody, if the author may not edit' => array( $author, '0' ) ) as $who => list( $user, $row ) ) {
-	$product = $sold_out();
-	$submit( $product, array( '_stock' => '4', 'aa' => '2030' ) + $answer( 'yes', $product ) );
-	check( 'scheduled: nobody told, nobody asked', array( 'future', array(), array() ), array( reload_product( $product )->get_status(), told(), $asked()[0] ) );
-	wp_update_post( array( 'ID' => $product->get_id(), 'post_author' => $user ) );
-	WP_CLI::runcommand( "eval 'cwcc_test_waiting_customers(); wp_publish_post( {$product->get_id()} );'" );
-	wp_cache_flush();
-	check( "live: asks $who", array( 'publish', array(), array( $row ), array( $product->get_id() ) ), array( get_post_status( $product->get_id() ), told(), get_post_meta( $product->get_id(), '_cwcc_waiting_question' ), $asked()[0] ) );
-	$click( array( $product->get_id() => 'no' ) );
-}
+$product = $sold_out();
+$submit( $product, array( '_stock' => '4', 'aa' => '2030' ) + $answer( 'yes', $product ) );
+check( 'scheduled: nobody told, not on the list', array( 'future', array(), array(), 0 ), array( reload_product( $product )->get_status(), told(), $asked()[0], $menu() ) );
+WP_CLI::runcommand( "eval 'cwcc_test_waiting_customers(); wp_publish_post( {$product->get_id()} );'" );
+wp_cache_flush();
+check( 'live: on the list', array( 'publish', array(), array( $product->get_id() ) ), array( get_post_status( $product->get_id() ), told(), $asked()[0] ) );
+$click( array( $product->get_id() => 'no' ) );
 
-// With an API key: the answer counts, and without one nobody is asked, as with other changes.
+// With an API key: a yes counts. The message was held back when the units came, so without a yes the question is still open.
 $key  = api_key( 'administrator' );
 $soon = static function () use ( $sold_out, $merchant, $nonce ): WC_Product {
 	$product = $sold_out();
@@ -311,11 +351,12 @@ $soon = static function () use ( $sold_out, $merchant, $nonce ): WC_Product {
 	told();
 	return $product;
 };
-foreach ( array( 'no answer' => array( null, 0, false ), 'false' => array( false, 0, false ), 'true' => array( true, 1, false ) ) as $which => list( $value, $mails, $is_asked ) ) {
+foreach ( array( 'no answer' => array( null, 0, true ), 'false' => array( false, 0, true ), 'true' => array( true, 1, false ) ) as $which => list( $value, $mails, $is_asked ) ) {
 	$product = $soon();
 	rest_api( $key, 'PUT', "products/{$product->get_id()}", array( 'status' => 'publish', 'date_created' => '2026-01-01T00:00:00' ) + ( null === $value ? array() : array( 'casoware_craftclock' => array( 'tell_waiting_customers' => $value ) ) ) );
 	wp_cache_flush();
-	check( "published with an API key, $which", array( 'publish', $mails, $is_asked ), array( get_post_status( $product->get_id() ), count( told() ), (bool) get_post_meta( $product->get_id(), '_cwcc_waiting_question' ) ) );
+	check( "published with an API key, $which", array( 'publish', $mails, $is_asked ), array( get_post_status( $product->get_id() ), count( told() ), (bool) $asked()[0] ) );
+	$click( array( $product->get_id() => 'no' ) );
 }
 $product = $soon();
 rest_api( "admin:$app", 'PUT', "products/{$product->get_id()}", array( 'status' => 'publish', 'date_created' => '2026-01-01T00:00:00', 'casoware_craftclock' => array( 'tell_waiting_customers' => false ) ) );
@@ -355,24 +396,8 @@ $merchant->post( $rest, array( 'update' => array_map( static fn( $one ) => array
 $text = $asked()[1];
 $any  = 'Cable - Any Length, Any Color, Any Plug';
 foreach ( array( 'Cable - A, A, B', 'Cable - A, B, Any Plug', "$any (#{$plugs[2]->get_id()})", "$any (#{$plugs[3]->get_id()})" ) as $label ) {
-	check( "name: $label", array( true, true ), array( str_contains( $editor, "\"name\":\"$label\"" ), str_contains( $text, "wait for $label (" ) ) );
+	check( "name: $label", array( true, true ), array( str_contains( $editor, "\"name\":\"$label\"" ), (bool) preg_match( '/' . preg_quote( $label, '/' ) . '\s+2\s+In stock: 1\s/', $text ) ) );
 }
-$click( array( 'all' => 'no' ), implode( ',', $asked()[0] ) );
-
-/* ---- Many questions ---- */
-$many = array();
-for ( $i = 0; $i < 22; $i++ ) {
-	$many[] = $sold_out()->get_id();
-	add_post_meta( $many[ $i ], '_cwcc_waiting_question', 1 );
-	if ( 0 !== $i ) {
-		wc_update_product_stock( $many[ $i ], 1 );
-		set_waiting( wc_get_product( $many[ $i ] ), 2 );
-	}
-}
-told();
-check( 'twenty at a time, without one that is sold out', array_slice( $many, 1, 20 ), $asked()[0] );
-$click( array( 'all' => 'no' ), implode( ',', $asked()[0] ) );
-check( 'then the rest', array_slice( $many, 21 ), $asked()[0] );
 $click( array( 'all' => 'no' ), implode( ',', $asked()[0] ) );
 
 /* ---- Two merchants ---- */
@@ -383,15 +408,10 @@ $other->get( '/wp-login.php' );
 $other->post( '/wp-login.php', array( 'log' => $login, 'pwd' => 'secret', 'testcookie' => 1 ) );
 $product = $sold_out();
 $submit( $product, array( '_stock' => '3' ) );
-check( 'the question goes to who saved', array( array( $product->get_id() ), array() ), array( $asked()[0], $asked( $other )[0] ) );
-$submit( $product, array( '_stock' => '4', '_original_stock' => '3' ), $other );
-check( 'and to the second one', array( array( $product->get_id() ), array( $product->get_id() ) ), array( $asked()[0], $asked( $other )[0] ) );
+check( 'everybody who may edit products sees it', array( array( $product->get_id() ), array( $product->get_id() ), 1 ), array( $asked()[0], $asked( $other )[0], $menu( $other ) ) );
 $click( array( $product->get_id() => 'no' ) );
-check( 'a no answers for one merchant', array( array(), array( $product->get_id() ), array() ), array( $asked()[0], $asked( $other )[0], told() ) );
-$submit( $product, array( '_stock' => '5', '_original_stock' => '4' ) );
-$submit( $product, array( '_stock' => '6', '_original_stock' => '5' ) + $answer( 'no', $product ) );
-check( 'so does a no before saving', array( array(), array( $product->get_id() ), array() ), array( $asked()[0], $asked( $other )[0], told() ) );
-$submit( $product, array( '_stock' => '7', '_original_stock' => '6' ) );
+check( 'one answer is enough', array( array(), array(), array() ), array( $asked()[0], $asked( $other )[0], told() ) );
+$submit( $product, array( '_stock' => '7', '_original_stock' => '3' ) );
 $forms = array_map(
 	static fn( Shopper $who ): array => array( $who, 'POST', '/wp-admin/admin-post.php', http_build_query( array( 'action' => 'cwcc_answer_waiting_customers', '_wpnonce' => preg_match( '/name="_wpnonce" value="(\w+)"/', $asked( $who )[2], $match ) ? $match[1] : '', 'answer' => array( $product->get_id() => 'yes' ) ) ), array() ),
 	array( $merchant, $other )
@@ -399,7 +419,7 @@ $forms = array_map(
 $send( $forms );
 check( 'both say yes at once: told once', array( array( $product->get_id() . ' action' ), array(), array() ), array( told(), $asked()[0], $asked( $other )[0] ) );
 
-/* ---- Repair at activation: nobody is told, and whoever may edit products is asked ---- */
+/* ---- Repair at activation: nobody is told, and the question is on the list ---- */
 if ( supports_modes() ) {
 	$product = $sold_out();
 	Stock::set_availability( $product, 'buckets', 5 );
@@ -412,8 +432,6 @@ if ( supports_modes() ) {
 	wp_cache_flush();
 	repair_all();
 	check( 'repair: made available, nobody told', array( 'instock', array() ), array( reload_product( $product )->get_stock_status(), told() ) );
-	check( 'repair: both are asked', array( true, true ), array( in_array( $product->get_id(), $asked()[0], true ), in_array( $product->get_id(), $asked( $other )[0], true ) ) );
-	check( 'repair: made to order', true, str_contains( $asked()[1], 'made to order now' ) );
+	check( 'repair: on the list, made to order', array( array( $product->get_id() ), true ), array( $asked()[0], str_contains( $asked()[1], 'Made to order: 5' ) ) );
 	$click( array( $product->get_id() => 'no' ) );
-	check( 'repair: one answer is enough', array( array(), array() ), array( array_intersect( array( $product->get_id() ), $asked( $other )[0] ), told() ) );
 }

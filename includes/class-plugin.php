@@ -22,6 +22,12 @@ final class Plugin {
 	/** Keys of the text on an order line. */
 	const LINE_TEXT_META = array( self::ITEM_META_AVAILABILITY, self::ITEM_META_LEAD_TIME );
 
+	/** Order line whose details a page or an email prints right now. Null in all other uses of its data. */
+	private static ?\WC_Order_Item $printed_item = null;
+
+	/** Whether the table of an email to the store is printed right now. */
+	private static bool $is_store_email = false;
+
 	/**
 	 * Initialize hooks.
 	 */
@@ -29,13 +35,24 @@ final class Plugin {
 		add_filter( 'woocommerce_get_item_data', array( __CLASS__, 'add_cart_item_data' ), 20, 2 );
 		add_action( 'woocommerce_checkout_create_order_line_item', array( __CLASS__, 'snapshot_order_line_item' ), 20, 4 );
 		add_action( 'woocommerce_checkout_create_order', array( __CLASS__, 'snapshot_classic_order' ), 20, 2 );
-		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'snapshot_store_api_order' ), 20, 1 );
+		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'snapshot_store_api_order' ), 20 );
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'snapshot_store_api_order' ), 5, 2 );
 
 		// Classic Cart/Checkout notice fallbacks. Blocks use Store API extension data and SlotFill.
 		add_action( 'woocommerce_before_cart_totals', array( __CLASS__, 'render_classic_cart_notice' ), 20 );
 		add_action( 'woocommerce_review_order_after_cart_contents', array( __CLASS__, 'render_classic_units_field' ) );
 		add_action( 'woocommerce_review_order_before_payment', array( __CLASS__, 'render_classic_checkout_notice' ), 20 );
 		add_filter( 'woocommerce_update_order_review_fragments', array( __CLASS__, 'refresh_classic_checkout_notice' ), 20 );
+
+		// Every template for order pages, the pay page and emails runs these two around the details of a line. The REST API,
+		// webhooks and the admin order screen do not.
+		add_action( 'woocommerce_order_item_meta_start', array( __CLASS__, 'start_order_item' ), PHP_INT_MAX, 2 );
+		add_action( 'woocommerce_order_item_meta_end', array( __CLASS__, 'end_order_item' ), PHP_INT_MIN, 0 );
+		add_filter( 'woocommerce_order_item_get_formatted_meta_data', array( __CLASS__, 'show_text_of_parts' ), 30, 2 );
+
+		// The hooks around a line do not say whose email it is. The customer's can follow in the same request.
+		add_action( 'woocommerce_email_before_order_table', array( __CLASS__, 'start_email_table' ), PHP_INT_MIN, 2 );
+		add_action( 'woocommerce_email_after_order_table', array( __CLASS__, 'end_email_table' ), PHP_INT_MIN, 0 );
 
 		// Customer, admin, and email order presentation.
 		add_action( 'woocommerce_order_details_after_order_table', array( __CLASS__, 'render_order_notice' ), 20, 1 );
@@ -52,6 +69,46 @@ final class Plugin {
 	}
 
 	/**
+	 * Rows that a row of the cart or of an order stands for: the row itself, then the parts that belong to it and that
+	 * another plugin does not show. Only for display. Every row keeps its own units and its own text.
+	 *
+	 * @param array|\WC_Order_Item $row Cart item or order line.
+	 * @return array Rows of the same kind, empty for a row that is not shown.
+	 */
+	public static function get_shown_rows( $row ): array {
+		$alone = array( $row );
+		if ( ! function_exists( 'cwchoice_shown_rows' ) || ! ( is_array( $row ) || $row instanceof \WC_Order_Item_Product ) ) {
+			return $alone;
+		}
+		$rows = \cwchoice_shown_rows( $row );
+		if ( ! is_array( $rows ) ) {
+			return $alone;
+		}
+
+		// A list with anything but rows of this cart or order, or without the row itself in front, says nothing.
+		$cart   = is_array( $row ) && WC()->cart ? WC()->cart->get_cart() : array();
+		$result = array();
+		foreach ( $rows as $other ) {
+			if ( is_array( $row ) ) {
+				$id    = is_array( $other ) && is_string( $other['key'] ?? null ) ? $other['key'] : '';
+				$other = $cart[ $id ] ?? null;
+			} else {
+				$is_same_order = $other instanceof \WC_Order_Item_Product && $other->get_order_id() === $row->get_order_id();
+				$id            = $is_same_order ? $other->get_id() : 0;
+			}
+			if ( ! $id || ! $other ) {
+				return $alone;
+			}
+			$result[ $id ] = $other;
+		}
+		if ( ! $result ) {
+			return array();
+		}
+		$own_id = is_array( $row ) ? $row['key'] ?? '' : $row->get_id();
+		return array_key_first( $result ) === $own_id ? array_values( array( $own_id => $row ) + $result ) : $alone;
+	}
+
+	/**
 	 * Add compact availability information to cart/checkout line-item data.
 	 *
 	 * @param array $item_data Existing item data.
@@ -59,14 +116,17 @@ final class Plugin {
 	 * @return array
 	 */
 	public static function add_cart_item_data( array $item_data, array $cart_item ): array {
-		$info = self::get_product_info_from_cart_item( $cart_item );
+		$rows  = self::get_shown_rows( $cart_item );
+		$infos = array_map( array( __CLASS__, 'get_product_info_from_cart_item' ), $rows );
+		$info  = $infos[0] ?? null;
 
 		if ( null === $info ) {
 			return $item_data;
 		}
 
-		$split = $info['split'] ?? null;
-		if ( $split && $split['ready'] > 0 && $split['made_to_order'] > 0 ) {
+		$has_made_part = (bool) array_filter( array_column( array_slice( $infos, 1 ), 'made_to_order' ) );
+		$split         = $info['split'] ?? null;
+		if ( ! $has_made_part && $split && $split['ready'] > 0 && $split['made_to_order'] > 0 ) {
 			$item_data[] = array(
 				'key'   => self::get_in_stock_value(),
 				'value' => (string) $split['ready'],
@@ -78,11 +138,12 @@ final class Plugin {
 			return $item_data;
 		}
 
-		if ( $info['made_to_order'] ) {
-			if ( '' !== $info['lead_time'] ) {
+		if ( $info['made_to_order'] || $has_made_part ) {
+			$lead_time = self::get_lead_time();
+			if ( '' !== $lead_time ) {
 				$item_data[] = array(
 					'key'   => $info['made_to_order_label'],
-					'value' => $info['lead_time'],
+					'value' => $lead_time,
 				);
 			} else {
 				$item_data[] = array(
@@ -90,8 +151,7 @@ final class Plugin {
 					'value' => $info['made_to_order_label'],
 				);
 			}
-			$note = $split ? self::get_line_note( $cart_item['data'], $split['reason'] ) : '';
-			if ( '' !== $note ) {
+			foreach ( self::get_row_notes( $rows, $infos ) as $note ) {
 				$item_data[] = array(
 					'key'   => __( 'Note', 'casoware-craftclock' ),
 					'value' => $note,
@@ -152,12 +212,37 @@ final class Plugin {
 	}
 
 	/**
+	 * Whether the Checkout block is placing an order now. WooCommerce also updates the last unpaid order of a visitor from
+	 * the cart, with the same action, when a page that has the block on it is only looked at. That includes the pay page.
+	 *
+	 * @param \WC_Order             $order   Order that the action is about.
+	 * @param \WP_REST_Request|null $request Request of the action, when it has one.
+	 */
+	public static function is_checkout_attempt( \WC_Order $order, $request ): bool {
+		if ( $order->has_status( 'checkout-draft' ) ) {
+			return null === $request; // Nobody was told anything yet.
+		}
+		// Another attempt with an unpaid order. A request with an order ID in its address pays an order as it is.
+		return self::is_checkout_request( $request );
+	}
+
+	/**
+	 * Whether a request of the Checkout block places the cart as an order.
+	 *
+	 * @param \WP_REST_Request|null $request Request.
+	 */
+	public static function is_checkout_request( $request ): bool {
+		return $request instanceof \WP_REST_Request && 'POST' === $request->get_method() && ! isset( $request->get_url_params()['id'] );
+	}
+
+	/**
 	 * Snapshot Block Checkout data against the real Store API order.
 	 *
-	 * @param \WC_Order $order Order object.
+	 * @param \WC_Order             $order   Order object.
+	 * @param \WP_REST_Request|null $request Checkout request.
 	 */
-	public static function snapshot_store_api_order( $order ): void {
-		if ( ! $order instanceof \WC_Order ) {
+	public static function snapshot_store_api_order( $order, $request = null ): void {
+		if ( ! $order instanceof \WC_Order || ! self::is_checkout_attempt( $order, $request ) ) {
 			return;
 		}
 
@@ -228,7 +313,7 @@ final class Plugin {
 	 * @return array
 	 */
 	public static function refresh_classic_checkout_notice( $fragments ) {
-		if ( self::cart_has_mode() ) {
+		if ( Stock::is_used() ) {
 			$fragments['.cwcc-checkout-notice'] = wp_kses_post( self::get_classic_checkout_notice() );
 		}
 		return $fragments;
@@ -415,6 +500,80 @@ final class Plugin {
 	}
 
 	/**
+	 * @param int            $item_id Order line ID.
+	 * @param \WC_Order_Item $item    Order line whose details are printed next.
+	 */
+	public static function start_order_item( $item_id, $item = null ): void {
+		self::$printed_item = $item instanceof \WC_Order_Item ? $item : null;
+	}
+
+	/**
+	 * The details of the order line are printed.
+	 */
+	public static function end_order_item(): void {
+		self::$printed_item = null;
+	}
+
+	/**
+	 * @param \WC_Order $order         Order.
+	 * @param bool      $sent_to_admin Whether the email is for the store.
+	 */
+	public static function start_email_table( $order, $sent_to_admin = false ): void {
+		self::$is_store_email = (bool) $sent_to_admin;
+	}
+
+	/**
+	 * The table of the email is printed.
+	 */
+	public static function end_email_table(): void {
+		self::$is_store_email = false;
+	}
+
+	/**
+	 * On order pages and in emails, a line also speaks for its parts that are not shown. When one of them was promised as
+	 * made to order, the line says so. What is stored does not change: the text on a line is the promise of that line only.
+	 * An email to the store lists the parts, and whoever makes them needs to know which: every line has its own text there.
+	 *
+	 * @param array          $meta Meta to display by meta ID: objects with a "key".
+	 * @param \WC_Order_Item $item Order line.
+	 * @return array
+	 */
+	public static function show_text_of_parts( $meta, $item ) {
+		if ( self::$is_store_email || null === self::$printed_item || $item !== self::$printed_item ) {
+			return $meta;
+		}
+		$is_text = static fn( $entry ): bool => in_array( $entry->key, self::LINE_TEXT_META, true );
+		$rows    = self::get_shown_rows( $item );
+		if ( ! $rows ) {
+			return array_filter( $meta, static fn( $entry ): bool => ! $is_text( $entry ) );
+		}
+
+		// The line itself is the first of the rows, so its own text comes before that of a part.
+		$made      = array_filter( $rows, array( __CLASS__, 'is_line_promised_made_to_order' ) );
+		$has_ready = static fn( $row ): bool => ! empty( Order_Stock::get_promise( $row )['ready'] );
+		if ( ! array_diff_key( $made, array( 0 => 0 ) ) || ( isset( $made[0] ) && ! $has_ready( $item ) ) ) {
+			return $meta;
+		}
+		$first = reset( $made );
+		$texts = array_filter( $first === $item ? $meta : $first->get_formatted_meta_data(), $is_text );
+		foreach ( $texts as $id => $entry ) {
+			if ( self::ITEM_META_AVAILABILITY === $entry->key && $has_ready( $first ) ) {
+				$order                       = $item->get_order();
+				$label                       = ( $order instanceof \WC_Order ? self::get_order_label( $order ) : '' ) ?: (string) Settings::get( 'made_to_order_label' );
+				$texts[ $id ]                = clone $entry;
+				$texts[ $id ]->value         = $label;
+				$texts[ $id ]->display_value = wpautop( esc_html( $label ) );
+			}
+		}
+
+		$result = array();
+		foreach ( $meta as $id => $entry ) {
+			$result += $is_text( $entry ) ? $texts : array( $id => $entry );
+		}
+		return $result + $texts;
+	}
+
+	/**
 	 * Hide plugin-owned line-item metadata from the admin order table only.
 	 *
 	 * @param array $hidden_meta Existing hidden keys.
@@ -428,6 +587,7 @@ final class Plugin {
 		$hidden_meta[] = Order_Stock::READY_TAKEN_META;
 		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_TAKEN_META;
 		$hidden_meta[] = Order_Stock::PRODUCT_META;
+		$hidden_meta[] = Order_Stock::POOL_META;
 		$hidden_meta[] = Order_Stock::DUE_META;
 		return array_values( array_unique( $hidden_meta ) );
 	}
@@ -532,6 +692,25 @@ final class Plugin {
 	}
 
 	/**
+	 * Whether the text of an order line says that its units are made to order. For text without a split.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	public static function is_line_made_to_order( $item ): bool {
+		return '' !== self::get_line_lead_time( $item ) || Settings::get( 'made_to_order_label' ) === $item->get_meta( self::ITEM_META_AVAILABILITY );
+	}
+
+	/**
+	 * Whether any unit of an order line was promised as made to order. Not for a line that says nothing about its units any more.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 */
+	private static function is_line_promised_made_to_order( $item ): bool {
+		$promise = Order_Stock::get_promise( $item );
+		return $promise ? $promise['made_to_order'] > 0 : ! Order_Stock::is_outdated( $item ) && self::is_line_made_to_order( $item );
+	}
+
+	/**
 	 * Flag an order from the promises of its lines, and keep the label it was placed with.
 	 *
 	 * @param \WC_Order $order Order.
@@ -543,11 +722,11 @@ final class Plugin {
 		$tagged   = false;
 		foreach ( $order->get_items() as $item ) {
 			$promise = Order_Stock::get_promise( $item );
-			$product = null === $promise ? $item->get_product() : null;
+			$product = null === $promise && ! self::has_line_text( $item ) ? $item->get_product() : null;
 
 			$promised = $promised || ( $promise && $promise['made_to_order'] > 0 );
-			// The tag may be gone since the order was placed, but not the lead time on its line.
-			$tagged = $tagged || ( $product && Stock::has_tag( $product ) ) || ( null === $promise && '' !== self::get_line_lead_time( $item ) );
+			// The item can have got or lost the tag since the order was placed. The text on its line stays.
+			$tagged = $tagged || ( $product && Stock::has_tag( $product ) ) || ( null === $promise && self::is_line_made_to_order( $item ) );
 		}
 
 		if ( $promised && ( $new || '' === $order->get_meta( self::ORDER_LABEL_META ) ) ) {
@@ -623,7 +802,7 @@ final class Plugin {
 		);
 	}
 
-	private static function get_in_stock_value(): string {
+	public static function get_in_stock_value(): string {
 		return (string) Settings::get( 'in_stock_value' ) ?: __( 'In Stock', 'casoware-craftclock' );
 	}
 
@@ -693,18 +872,73 @@ final class Plugin {
 	}
 
 	/**
-	 * Add that ordering separately is faster, when something in the cart could ship sooner in an order of its own.
+	 * Notes for a visible row of the cart. One that is about a part has the name of the part in front.
+	 *
+	 * @param array[] $rows  The row, then its parts, see get_shown_rows().
+	 * @param array[] $infos Product info of each.
+	 * @return string[]
+	 */
+	private static function get_row_notes( array $rows, array $infos ): array {
+		$notes      = array();
+		$is_own_way = null;
+		foreach ( $rows as $i => $row ) {
+			$reason = $infos[ $i ]['split']['reason'] ?? '';
+			if ( 'switched' === $reason ) {
+				$is_own_way ??= self::is_made_to_order_by_itself( $rows );
+				$reason       = $is_own_way ? '' : $reason; // The shopper sees no other item that could be the reason.
+			}
+			$note = '' === $reason ? '' : self::get_line_note( $row['data'], $reason );
+			// The other items of the order are the reason for all rows alike.
+			if ( '' === $note || ( $i > 0 && 'switched' === $reason && 'switched' === ( $infos[0]['split']['reason'] ?? '' ) ) ) {
+				continue;
+			}
+			/* translators: 1: name of a part of the item, 2: note about this part. */
+			$notes[] = 0 === $i ? $note : sprintf( __( '%1$s: %2$s', 'casoware-craftclock' ), $row['data']->get_name(), $note );
+		}
+		return array_unique( $notes );
+	}
+
+	/**
+	 * Whether the units of a row in the cart have to be made, and not only because of other items.
+	 *
+	 * @param array|null $split Split from Stock::allocate_cart().
+	 */
+	private static function has_to_be_made( ?array $split ): bool {
+		return $split && $split['made_to_order'] > 0 && 'switched' !== $split['reason'];
+	}
+
+	/**
+	 * Whether everything that makes the cart made to order is in rows that are shown as one. All rows of one item share its
+	 * units, so each of them counts when these are too few.
+	 *
+	 * @param array[] $rows Rows from get_shown_rows().
+	 */
+	private static function is_made_to_order_by_itself( array $rows ): bool {
+		$splits = Stock::allocate_cart();
+		$cart   = WC()->cart ? WC()->cart->get_cart() : array();
+		$get_id = static fn( $key ): int => $cart[ $key ]['data']->get_id();
+		$ids    = array_map( $get_id, array_keys( array_filter( $splits, array( __CLASS__, 'has_to_be_made' ) ) ) );
+		$others = array_map( $get_id, array_diff( array_keys( $splits ), array_column( $rows, 'key' ) ) );
+		return ! array_intersect( $ids, $others );
+	}
+
+	/**
+	 * Add that ordering separately is faster, when something in the cart could ship sooner in an order of its own. A row that
+	 * stands for hidden parts can do that only together with all of them.
 	 */
 	private static function with_mixed_text( string $text ): string {
 		if ( ! self::cart_has_mode() ) {
 			return $text;
 		}
 
+		$splits        = Stock::allocate_cart();
+		$cart          = WC()->cart->get_cart();
 		$made_to_order = false;
 		$in_stock      = false;
-		foreach ( Stock::allocate_cart() as $split ) {
+		foreach ( $splits as $key => $split ) {
+			$rows          = self::get_shown_rows( $cart[ $key ] );
 			$made_to_order = $made_to_order || $split['made_to_order'] > 0;
-			$in_stock      = $in_stock || 0 === $split['made_to_order'] || 'switched' === $split['reason'];
+			$in_stock      = $in_stock || ( $rows && ! array_filter( $rows, static fn( array $row ): bool => self::has_to_be_made( $splits[ $row['key'] ?? $key ] ?? null ) ) );
 		}
 		return $made_to_order && $in_stock ? trim( $text . "\n\n" . Settings::get_product_text( 'mixed_text' ) ) : $text;
 	}
@@ -722,12 +956,12 @@ final class Plugin {
 	}
 
 	/**
-	 * Notice for the classic checkout page. Stock can change while the page is open, so with items that depend on it
-	 * the notice has a container that can be filled later.
+	 * Notice for the classic checkout page. Stock and availability can change while the page is open, so in stores with
+	 * availability per item the notice has a container that can be filled later.
 	 */
 	private static function get_classic_checkout_notice(): string {
 		$notice = self::cart_has_made_to_order() ? self::get_notice_html( 'checkout', self::get_lead_time() ) : '';
-		return self::cart_has_mode() ? '<div class="cwcc-checkout-notice">' . $notice . '</div>' : $notice;
+		return Stock::is_used() ? '<div class="cwcc-checkout-notice">' . $notice . '</div>' : $notice;
 	}
 
 	/**

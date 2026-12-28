@@ -10,7 +10,7 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 |---|---|
 | `casoware-craftclock.php` | Header, constants, class loader, bootstrap, HPOS and Blocks compatibility declarations |
 | `includes/class-plugin.php` | Cart, checkout, order, email and admin output; order snapshots; Store API data |
-| `includes/class-settings.php` | Defaults, sanitizing, settings screen, placeholder and placement resolution |
+| `includes/class-settings.php` | Defaults, sanitizing, admin menu, settings screen, placeholder and placement resolution |
 | `includes/class-blocks-integration.php` | Script and style registration for the Cart and Checkout blocks |
 | `includes/class-stock.php` | Availability modes, the two counts, the allocation function, cart and hold limits, product page text |
 | `includes/class-order-stock.php` | What an order promises; units taken and returned by orders |
@@ -18,14 +18,17 @@ There is no build step, no Composer and no npm. Clone the repository into `wp-co
 | `includes/class-admin.php` | Product editor fields, bulk table, badges, per-line counts on the order screen |
 | `includes/class-rest.php` | The `casoware_craftclock` REST field |
 | `includes/class-adjustments.php` | The REST route for relative stock changes, and the table of their request IDs |
-| `includes/class-waiting-customers.php` | Asks the merchant whether customers who wait for an item are told; the hooks for plugins that keep them |
-| `includes/class-product-page.php` | Loads the product page script |
+| `includes/class-waiting-customers.php` | Asks whether customers who wait for an item are told, before a save or in the list on the settings screen; the hooks for plugins that keep them |
+| `includes/class-back-in-stock-notifier.php` | Connects Back In Stock Notifier with those hooks. All names of that plugin stay in this class. |
+| `includes/class-product-page.php` | What a product and its variations are on their page, for the banner, the dropdown and the script; the status in the variation dropdown |
+| `includes/class-availability-banner.php` | The shortcode `cwcc_availability_banner`, and hiding the stock text it repeats |
 | `includes/class-sellable-simple.php`, `class-sellable-variation.php` | Product classes that let the classic cart sell from both counts |
 | `includes/class-updater.php` | WordPress update data from this repository's latest GitHub release |
 | `assets/js/blocks.js`, `assets/css/blocks.css` | The notice in the Cart and Checkout blocks |
 | `assets/js/product.js` | Product page text that follows the chosen quantity |
 | `assets/js/admin.js`, `assets/css/admin.css` | Product editor and admin badges |
-| `assets/js/waiting-customers.js` | The question before saving. Loaded only when customers wait. |
+| `assets/css/settings.css` | Settings screen, including which fields are hidden |
+| `assets/js/waiting-customers.js` | The question before saving a product, refunding or cancelling an order. Loaded only when customers wait. |
 | `docs/` | Documentation site (MkDocs Material); `docs/screenshots/` regenerates its images |
 | `bin/build-zip.sh` | Builds the installable zip |
 | `tests/` | Disposable test store in Docker and its test cases |
@@ -66,7 +69,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 
 ### Settings, escaping and text
 
-- All settings live in one option, registered with the Settings API. A new setting needs a default in `defaults()`, a line in `sanitize_settings()` and a field on the screen. `get_all()` merges saved values over defaults, so older saved data must keep working.
+- All settings live in one option, registered with the Settings API. A new setting needs a default in `defaults()`, a line in `sanitize_all()`, its key in the tab that shows it (`TABS`) and a field on that tab. Saving a tab changes only the settings listed for it. `get_all()` merges saved values over defaults, so older saved data must keep working.
 - Sanitize on save, escape on output (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`). Colors go through `sanitize_hex_color`, numbers through `sanitize_number` with a range. Settings text is plain text, never HTML.
 - The settings screen and saving both use `Settings::CAPABILITY` (`manage_woocommerce`). Saving goes through `options.php`, which would require `manage_options` without the `option_page_capability_cwcc_settings` filter.
 - User-facing strings are translatable with the `casoware-craftclock` text domain, which equals the slug.
@@ -77,12 +80,24 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - Variations use their parent product's tags. A variation set to Follow product uses the product's availability.
 - The plugin never changes prices, taxes, shipping or totals. It changes stock only for items set to In stock first, then made to order.
 - Never sell more than both counts together hold. Items set to In stock first, then made to order always track their stock and never allow backorders. While nothing can be counted, they are not for sale.
+- A variable product set to In stock first, then made to order has a pool: its own `_stock` counts units that can be made for all its variations, and is never copied or added to them. The ready units of a variation are its own `_stock`, only while it manages its stock itself. `Stock::allocate()` gives pool units to lines without ready units first. The order line keeps the product whose pool its units came from, and they return there, also after the setting or the variation is gone.
+- Turning that on or off changes no number and no Manage stock of any item, except that the product starts to manage its stock. It asks and tells nobody who waits.
+- With a pool, WooCommerce does not set the stock status of the variations. `Stock::update_variations()` does, after each change of the pool. The product is in stock while any variation can be bought, so its status says nothing about the pool.
+- A change of a pool locks the product, and the variations of the lines too. The hold query locks the row of the pool before anything else, otherwise two checkouts for different variations block each other.
 - Everything about the availability of an item depends on `Stock::is_supported()`. With an older WooCommerce only the product tag counts.
 - A made-to-order unit is never shown as ready to ship.
+- The banner, the stock text and the variation dropdown get their answer from the same functions in `Stock`. A stock text is hidden only while a banner on the page says the same. When in doubt, show both. “Out of stock” and backorder texts are never hidden.
 - An order keeps its promise: the counts promised per line change only when someone edits the line's quantity.
+- The text on a line is a promise too. A line without counts, from before its item had them, promised all its units as its text says.
+- Only a checkout that is placing an order writes a new promise. WooCommerce also updates the unpaid order of a visitor when a page with the Checkout block is only opened, see `Plugin::is_checkout_attempt()`.
+- A hold says who may have units, not that they still exist. Every payment of an existing order by a shopper goes through `Order_Stock::confirm_payment()`, which checks the counts again. A payment that was already received is never refused.
+- The page counts the units of the shopper's own unpaid order as theirs. When they place another order instead, `Order_Stock::release_older_order()` ends the hold of the first, so that the checkout agrees with the page.
 - Units return to the count they came from. Only a restocked refund can move made-to-order units to stock, if the setting says so.
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
-- No way to save an item in the admin tells waiting customers without an answer, and an answer counts for one request. Nothing that is stored decides about a later save. What cannot ask before saving asks after it. This includes every REST write of a signed-in user without a WooCommerce API key, for example from a phone app.
+- Another plugin can hide the rows of parts and say which rows a visible row stands for. All use of that goes through `Plugin::get_shown_rows()` and is for display only: cart and checkout rows, the paragraph about ordering separately, the details that order pages and emails to the customer print, and the names in checkout messages. Emails to the store print every line as it is stored. Allocation, holds and stored promises count every line, and the REST API, webhooks and the admin order screen show every line as it is stored.
+- With the setting on Ask me, nobody who waits for an item is told without an answer, whatever changed the stock: a save, an order, an API client or a job. An answer counts for one request. What cannot ask before saving holds the message back and puts the item on the list, in that moment and not at the end of the request. An entry decides nothing: it is a question for everybody who may edit products, and of two answers only one removes it.
+- Variations that share a pool come back together. `Waiting_Customers` keeps the question on each variation, marked with `pool`, and shows and answers them as one row for the product. It counts people who wait for any variation once.
+- The question on the order screen never blocks, repeats or changes a refund or a cancellation. If it fails, they go on without an answer. WooCommerce sends its own request.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 
 ## Names that must not change
@@ -93,10 +108,12 @@ Existing sites store or depend on these:
 |---|---|
 | Plugin folder and slug | `casoware-craftclock` |
 | Option | `cwcc_settings`, including its keys; `cwcc_supported`; `cwcc_repair` while items are repaired |
-| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
+| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`, and `shared` for a variable product with a pool, which is `buckets` everywhere else), `_cwcc_made_to_order_quantity`, `_cwcc_counted_variations` (on a product with a pool: IDs of the variations that had a count of their own when it got the pool) |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
-| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
-| Meta for an open question | `_cwcc_waiting_question` |
+| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_made_to_order_from` (the product whose pool the made-to-order units came from), `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
+| Admin pages | `casoware`, the menu that all Casoware plugins share: each one adds it only if it is not there yet, and removes it for a user who can open none of its entries. `casoware-craftclock`, the settings screen |
+| Meta for an open question | `_cwcc_waiting_question` (one row, with `since` and maybe `order`, `api` or `pool`) |
+| Option with what does not work with Back In Stock Notifier | `cwcc_notifier_problem` |
 | Hooks for other plugins | `cwcc_waiting_customers`, `cwcc_may_tell_waiting_customers`, `cwcc_tell_waiting_customers`, including their arguments |
 | REST field | `casoware_craftclock`, including its fields |
 | REST route | `wc-casoware-craftclock/v1/adjustments`, including its fields. WooCommerce accepts API keys only for namespaces that start with `wc-`. |
@@ -106,7 +123,7 @@ Existing sites store or depend on these:
 | Store API error code | `casoware_craftclock_availability_changed` |
 | Scheduled action | `cwcc_finish_order_stock`, including its arguments |
 | Store API namespace | `casoware-craftclock` |
-| Shortcode | `cwcc_lead_time` |
+| Shortcodes | `cwcc_lead_time`, `cwcc_availability_banner` |
 | Release asset | `casoware-craftclock.zip` |
 | `Update URI` header | Must equal `UPDATE_URI` in the updater |
 

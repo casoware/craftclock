@@ -87,7 +87,8 @@ $inventory = static fn( string $from, string $to, string $quantity_from = '0', s
 	'cwcc_original_product_made_to_order_quantity' => $quantity_from,
 );
 check( 'product mode', array( array(), 'made_to_order', array() ), array( $submit( $parent, '', $inventory( 'follow', 'made_to_order' ) ), $summary( $parent )[0], $saved ) );
-check( 'no counts on a variable product', array( 1, 'made_to_order' ), array( count( $submit( $parent, '', $inventory( 'made_to_order', 'buckets' ) ) ), $summary( $parent )[0] ) );
+check( 'one number for all variations', array( array(), 'buckets' ), array( $submit( $parent, '', $inventory( 'made_to_order', 'buckets' ) ), Stock::get_own_mode( reload_product( $parent ) ) ) );
+check( 'and back', array( array(), 'made_to_order' ), array( $submit( $parent, '', $inventory( 'buckets', 'made_to_order' ) ), $summary( $parent )[0] ) );
 check( 'stale mode is refused', array( 1, 'made_to_order' ), array( count( $submit( $parent, '', $inventory( 'follow', 'ready' ) ) ), $summary( $parent )[0] ) );
 
 // Simple product, with WooCommerce's fields in the same form. Both counts need managed stock, also if the form leaves it out.

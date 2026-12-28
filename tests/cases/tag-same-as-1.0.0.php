@@ -1,7 +1,7 @@
 <?php
 /**
  * A store that does not use availability per item sees no difference from release 1.0.0: pages, cart data, orders, mail
- * and stock. run.sh puts that release next to the working tree.
+ * and stock, except for the stock text of tagged items. run.sh puts that release next to the working tree.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -77,6 +77,14 @@ try {
 	update_option( 'active_plugins', $plugins );
 }
 check( 'the release was active', true, count( $before ) === count( $now ) && str_contains( $before['classic tagged cart page'], 'cwcc-order-notice' ) );
+// The one exception: that release said "50 in stock" for an item that is made to order.
+$stock_text = '#<p class="stock in-stock">[^<]*</p>|&quot;availability_html&quot;:.*?(?=,&quot;backorders_allowed)#';
+foreach ( array( $tagged, $parent ) as $product ) {
+	$page = "page of {$product->get_name()}";
+	check( "$page: made to order", array( false, true ), array( str_contains( $before[ $page ], 'Made to Order' ), (bool) preg_match( '#stock in-stock[^<]*Made to Order|stock in-stock.{0,20}&gt;Made to Order#', $now[ $page ] ) ) );
+	$before[ $page ] = preg_replace( $stock_text, '', $before[ $page ] );
+	$now[ $page ]    = preg_replace( $stock_text, '', $now[ $page ] );
+}
 foreach ( $now as $name => $value ) {
 	if ( is_string( $value ) && $value !== $before[ $name ] ) {
 		// Name the lines that differ, not two whole pages.

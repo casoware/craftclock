@@ -31,22 +31,22 @@ $new_variation = static function () {
 	set_waiting( $one, 12 );
 	return $one;
 };
+$listed = static fn( WC_Product $item ): array => array_map( static fn( $row ) => array_diff_key( $row, array( 'since' => 0 ) ), get_post_meta( reload_product( $item )->get_id(), '_cwcc_waiting_question' ) );
 told();
 foreach ( array( 'product' => $product, 'variation' => $new_variation ) as $type => $create ) {
 	$item = $create();
 	$id   = $item->get_id();
 	$done = $put( $item, array( 'stock_quantity' => 3 ) );
-	check( "$type, left out: told with the stock status", array( array( "$id status" ), 0 ), array( told(), $field( $done )['waiting_customers'] ) );
-	set_waiting( $item, 12 );
+	check( "$type, left out: held back and on the list", array( array(), 12, array( array( 'api' => true ) ) ), array( told(), $field( $done )['waiting_customers'], $listed( $item ) ) );
 	$put( $item, array( 'stock_quantity' => 5 ) );
 	check( "$type, left out: more units tell nobody", array(), told() );
 	$done = $put( $item, array( 'stock_quantity' => 6 ) + $tell( true ) );
-	check( "$type, true: told without a new stock status", array( array( "$id action" ), 0, false ), array( told(), $field( $done )['waiting_customers'], array_key_exists( 'tell_waiting_customers', $field( $done ) ) ) );
+	check( "$type, true: told without a new stock status, not on the list any more", array( array( "$id action" ), 0, false, array() ), array( told(), $field( $done )['waiting_customers'], array_key_exists( 'tell_waiting_customers', $field( $done ) ), $listed( $item ) ) );
 
 	$item = $create();
 	$id   = $item->get_id();
 	$done = $put( $item, array( 'stock_quantity' => 3 ) + $tell( false ) );
-	check( "$type, false: nobody told, and the count to ask with", array( array(), 12, 'instock' ), array( told(), $field( $done )['waiting_customers'], $done['json']['stock_status'] ) );
+	check( "$type, false: nobody told, the count to ask with, not on the list", array( array(), 12, 'instock', array() ), array( told(), $field( $done )['waiting_customers'], $done['json']['stock_status'], $listed( $item ) ) );
 	$done = $put( $item, $tell( true ) );
 	check( "$type, then true alone: told", array( array( "$id action" ), 0 ), array( told(), $field( $done )['waiting_customers'] ) );
 	$put( $item, $tell( true ) );
@@ -86,14 +86,14 @@ check( 'but those with its stock are, also when that begins now', array( "{$all[
 // Batch: one answer for each item, none for the last.
 $items = array( $product(), $product(), $product() );
 rest_api( $key, 'POST', 'products/batch', array( 'update' => array( array( 'id' => $items[0]->get_id(), 'stock_quantity' => 1 ) + $tell( true ), array( 'id' => $items[1]->get_id(), 'stock_quantity' => 1 ) + $tell( false ), array( 'id' => $items[2]->get_id(), 'stock_quantity' => 1 ) ) ) );
-check( 'batch', array( $items[0]->get_id() . ' status', $items[2]->get_id() . ' status' ), told() );
+check( 'batch', array( array( $items[0]->get_id() . ' status' ), array( 0, 0, 1 ) ), array( told(), array_map( static fn( $item ): int => count( $listed( $item ) ), $items ) ) );
 
-// Orders by an API client tell as always.
+// Orders by an API client.
 $item = $product( 0, 2 );
 $made = create_order( array( array( $item, 2 ) ) );
 set_waiting( $item, 3 );
 rest_api( $key, 'PUT', "orders/{$made->get_id()}", array( 'status' => 'cancelled' ) );
-check( 'cancelled order', array( $item->get_id() . ' status' ), told() );
+check( 'cancelled order: held back, on the list with the order', array( array(), array( array( 'order' => (string) $made->get_id() ) ) ), array( told(), $listed( $item ) ) );
 
 /* ---- Adjustments ---- */
 $prefix = 'wait-' . wp_rand();
@@ -111,7 +111,7 @@ $new    = static function (): WC_Product {
 
 $item = $new();
 $done = $adjust( $item, array( 'stock_quantity' => 2, 'request_id' => "$prefix-out" ) );
-check( 'adjustment, left out: told with the stock status', array( array( $item->get_id() . ' status' ), 0 ), array( told(), $done['waiting_customers'] ?? $done ) );
+check( 'adjustment, left out: held back and on the list', array( array(), 12, array( array( 'api' => true ) ) ), array( told(), $done['waiting_customers'] ?? $done, $listed( $item ) ) );
 check( 'left out: stored as before', $item->get_id() . ' 2 0 0', $stored( "$prefix-out" )['content'] ?? $stored( "$prefix-out" ) );
 $item = $new();
 $no   = array( 'made_to_order_quantity' => 4, 'request_id' => "$prefix-no", 'tell_waiting_customers' => false );
@@ -138,7 +138,7 @@ $GLOBALS['wpdb']->update( $table, array( 'result' => null ), array( 'request_id'
 set_waiting( $item, 3 );
 $first = told();
 $again = $adjust( $item, $lost );
-check( 'repeat without a stored answer: nobody told again, a person is asked', array( 1, array(), array( 1, 0 ), array( true, 3 ), array( '0' ) ), array( count( $first ), told(), buckets( $item ), array( $again['repeated'] ?? null, $again['waiting_customers'] ?? $again ), get_post_meta( $item->get_id(), '_cwcc_waiting_question' ) ) );
+check( 'repeat without a stored answer: nobody told again, a person is asked', array( 1, array(), array( 1, 0 ), array( true, 3 ), array( array( 'api' => true ) ) ), array( count( $first ), told(), buckets( $item ), array( $again['repeated'] ?? null, $again['waiting_customers'] ?? $again ), $listed( $item ) ) );
 // It ended before telling started.
 $GLOBALS['wpdb']->update( $table, array( 'result' => null, 'applied' => 1 ), array( 'request_id' => "$prefix-lost" ) );
 $adjust( $item, $lost );
@@ -166,6 +166,8 @@ foreach ( array( 'no answer' => null, 'true' => true, 'false' => false ) as $nam
 	told();
 	$change = array( 'id' => $item->get_id(), 'stock_quantity' => 3, 'request_id' => 'app-' . wp_rand() ) + ( null === $value ? array() : array( 'tell_waiting_customers' => $value ) );
 	rest_api( $app, 'POST', '/wc-casoware-craftclock/v1/adjustments', array( 'adjustments' => array( $change ) ) );
-	check( "phone app, adjustment, $name", array( array( 3, 0 ), null === $value ? array( (string) $user ) : array(), $value ? 1 : 0 ), array( buckets( $item ), get_post_meta( $item->get_id(), '_cwcc_waiting_question' ), count( told() ) ) );
-	delete_post_meta( $item->get_id(), '_cwcc_waiting_question' ); // Other cases look at the notice.
+	check( "phone app, adjustment, $name", array( array( 3, 0 ), null === $value ? array( array() ) : array(), $value ? 1 : 0 ), array( buckets( $item ), $listed( $item ), count( told() ) ) );
 }
+
+// Other cases look at the whole list.
+delete_post_meta_by_key( '_cwcc_waiting_question' );
