@@ -817,7 +817,8 @@ final class Order_Stock {
 		$order    = $item->get_order();
 		$quantity = max( -1, (int) $quantity );
 		try {
-			$note = Stock::locked( self::get_lock_ids( $order, $item ), static fn(): string => self::settle( $order, $item, $quantity )['note'] );
+			$change = Stock::locked( self::get_lock_ids( $order, $item ), static fn(): array => self::settle( $order, $item, $quantity ) );
+			$note   = $change['note'];
 		} catch ( Busy $error ) {
 			if ( 0 === $quantity ) {
 				self::answer_order_screen( $error );
@@ -828,6 +829,9 @@ final class Order_Stock {
 		}
 		if ( '' !== $note ) {
 			self::add_note( $order, __( 'Stock adjusted:', 'casoware-craftclock' ) . ' ' . $note );
+		}
+		if ( ! empty( $change['pool_id'] ) ) {
+			self::send_pool_mail( $change['pool_id'], $change['before']['made_to_order'], $change['after']['made_to_order'] );
 		}
 		return true;
 	}
@@ -1337,8 +1341,8 @@ final class Order_Stock {
 		$made     = Stock::is_bucket( $product ) ? $quantity['made_to_order'] : 0;
 		$low      = wc_get_low_stock_amount( $product );
 		if ( Stock::get_pool_id( $product ) ) {
-			if ( $quantity['ready'] < 1 && $made > 0 ) {
-				return; // Nothing is short: the pool serves it.
+			if ( ! $is_ready_lower || ( $quantity['ready'] < 1 && $made > 0 ) ) {
+				return; // The mail about the pool says it, or nothing is short: the pool serves it.
 			}
 			// The threshold of the product is about the pool.
 			$own = $product->get_low_stock_amount( 'edit' );
