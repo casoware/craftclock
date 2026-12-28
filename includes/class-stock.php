@@ -1012,8 +1012,8 @@ final class Stock {
 
 	/**
 	 * While the plugin was off or WooCommerce was too old, stock management and backorders of an item could be changed,
-	 * and saved items without ready units were marked as out of stock. Save the items this happened to, and no others, and
-	 * products with a pool, whose variations it can have happened to.
+	 * and saved items without ready units were marked as out of stock. Save the items this happened to, and no others. A
+	 * product with a pool is also found by a variation with another stock status than get_status_to_set() gives it.
 	 *
 	 * The request can end at any point. What it was at is written down first, so that the next one tries it again, and
 	 * goes on without it when it fails every time. An item that is still wrong is not sold, see refuse_uncounted().
@@ -1035,13 +1035,33 @@ final class Stock {
 				LEFT JOIN {$wpdb->postmeta} quantity ON quantity.post_id = mode.post_id AND quantity.meta_key = %s
 				LEFT JOIN {$wpdb->postmeta} status ON status.post_id = mode.post_id AND status.meta_key = '_stock_status'
 				LEFT JOIN {$wpdb->postmeta} backorders ON backorders.post_id = mode.post_id AND backorders.meta_key = '_backorders'
+				LEFT JOIN {$wpdb->postmeta} pool ON pool.post_id = mode.post_id AND pool.meta_key = '_stock' AND mode.meta_value <> 'buckets'
 				WHERE mode.meta_key = %s AND mode.meta_value IN ( 'buckets', %s ) AND mode.post_id > %d
-				AND ( mode.meta_value <> 'buckets' OR COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no' OR ( status.meta_value <> 'instock' AND CAST( quantity.meta_value AS SIGNED ) > 0 ) )
+				AND (
+					COALESCE( managed.meta_value, '' ) <> 'yes' OR backorders.meta_value <> 'no'
+					OR ( status.meta_value <> 'instock' AND CAST( IF( mode.meta_value = 'buckets', quantity.meta_value, pool.meta_value ) AS SIGNED ) > 0 )
+					OR ( mode.meta_value <> 'buckets' AND EXISTS (
+						SELECT 1 FROM {$wpdb->posts} variation
+						JOIN {$wpdb->postmeta} is_status ON is_status.post_id = variation.ID AND is_status.meta_key = '_stock_status'
+						LEFT JOIN {$wpdb->postmeta} is_mode ON is_mode.post_id = variation.ID AND is_mode.meta_key = mode.meta_key
+						LEFT JOIN {$wpdb->postmeta} is_managed ON is_managed.post_id = variation.ID AND is_managed.meta_key = '_manage_stock'
+						LEFT JOIN {$wpdb->postmeta} ready ON ready.post_id = variation.ID AND ready.meta_key = '_stock' AND is_managed.meta_value = 'yes'
+						WHERE variation.post_parent = mode.post_id AND variation.post_type = 'product_variation'
+						AND (
+							( status.meta_value <> 'instock' AND is_status.meta_value = 'instock' AND variation.post_status = 'publish' )
+							OR (
+								is_status.meta_value <> IF( CAST( pool.meta_value AS SIGNED ) > 0 OR CAST( ready.meta_value AS SIGNED ) > %d, 'instock', 'outofstock' )
+								AND ( COALESCE( is_mode.meta_value, '' ) NOT IN ( 'ready', 'made_to_order', 'buckets' ) OR ( is_mode.meta_value <> 'buckets' AND is_managed.meta_value <> 'yes' ) )
+							)
+						)
+					) )
+				)
 				ORDER BY mode.post_id LIMIT %d",
 				self::QUANTITY_META,
 				self::MODE_META,
 				self::POOL_MODE,
 				$at['item'],
+				self::get_no_stock_amount(),
 				$limit
 			)
 		);

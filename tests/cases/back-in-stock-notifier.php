@@ -211,7 +211,15 @@ $option( 'variable_product_stock_check', null );
 $option( 'variable_any_variation_backinstock', null );
 
 // Variations that share one number of units that can be made. Each person gets one mail, after one answer.
-$row = static fn( WC_Product $product ): ?string => preg_match( "/<td data-label=\"Waiting\">(\d+)<\/td>(?:(?!<tr>).)*name=\"answer\[{$product->get_id()}\]\"/s", $list(), $match ) ? $match[1] : null;
+$row = static function ( WC_Product $product ) use ( $list ): ?string {
+	foreach ( explode( '<tr>', $list() ) as $part ) {
+		if ( str_contains( $part, "name=\"answer[{$product->get_id()}]\"" ) ) {
+			return preg_match( '#<td data-label="Waiting">(\d+)</td>#', $part, $match ) ? $match[1] : $part;
+		}
+	}
+	return null;
+};
+delete_option( 'cwcc_notifier_problem' ); // Of the check above.
 foreach ( array( '' => 5, '1' => 7 ) as $any => $people ) {
 	$option( 'variable_any_variation_backinstock', $any ?: null );
 	list( $parent, $all ) = pool_product( 0, array( 'a' => null, 'b' => 0, 'c' => null ) );
