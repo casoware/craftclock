@@ -104,21 +104,26 @@ check( 'without them', array( 5 ), pool( $cable, array() ) );
 reload_order( $order )->update_status( 'cancelled' );
 check( 'units of deleted lengths go back to the pool', array( 10 ), pool( $cable, array() ) );
 
-// Orders from before the product shared its number: WooCommerce took their units from the same one.
+// Orders from before the product shared its number: WooCommerce took the units of a from its own count, those of b from the product.
 list( $cable, $variations ) = variable_product( array( 'tagged' => true, 'manage_stock' => true, 'stock_quantity' => 20 ), array( 'a', 'b' ) );
+$count = static function ( WC_Product $variation, int $quantity ): void {
+	$variation = reload_product( $variation );
+	$variation->set_manage_stock( true );
+	$variation->set_stock_quantity( $quantity );
+	$variation->save();
+};
+$count( $variations[0], 5 );
 $order = create_order( array( array( $variations[0], 2 ), array( $variations[1], 3 ) ) );
-check( 'WooCommerce took them', array( 15, null, null ), pool( $cable, $variations ) );
+check( 'WooCommerce took them', array( 17, 3, null ), pool( $cable, $variations ) );
 $product = reload_product( $cable );
 Stock::set_availability( $product, 'buckets', null );
 $product->save();
-$a = reload_product( $variations[0] );
-$a->set_manage_stock( true );
-$a->set_stock_quantity( 4 );
-$a->save();
-wc_create_refund( array( 'order_id' => $order->get_id(), 'restock_items' => true, 'line_items' => array( current( $order->get_items() )->get_id() => array( 'qty' => 1, 'refund_total' => 10 ) ) ) );
-check( 'refunded', array( 16, 4, null ), pool( $cable, $variations ) );
+$count( $variations[1], 4 ); // The table in the editor does this in the same Update, after the product is saved.
+$items = array_keys( $order->get_items() );
+wc_create_refund( array( 'order_id' => $order->get_id(), 'restock_items' => true, 'line_items' => array_fill_keys( $items, array( 'qty' => 1, 'refund_total' => 10 ) ) ) );
+check( 'refunded', array( 18, 4, 4 ), pool( $cable, $variations ) );
 reload_order( $order )->update_status( 'cancelled' );
-check( 'cancelled', array( 20, 4, null ), pool( $cable, $variations ) );
+check( 'cancelled', array( 20, 5, 4 ), pool( $cable, $variations ) );
 
 // Units that the store does not have. The order exists, so it gets them, and the number goes below zero as in WooCommerce.
 list( $cable, $length ) = pool_product( 1, array( 'a' => 1, 'b' => null ) );

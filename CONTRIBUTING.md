@@ -108,7 +108,7 @@ Existing sites store or depend on these:
 |---|---|
 | Plugin folder and slug | `casoware-craftclock` |
 | Option | `cwcc_settings`, including its keys; `cwcc_supported`; `cwcc_repair` while items are repaired |
-| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`, and `shared` for a variable product with a pool, which is `buckets` everywhere else), `_cwcc_made_to_order_quantity` |
+| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`, and `shared` for a variable product with a pool, which is `buckets` everywhere else), `_cwcc_made_to_order_quantity`, `_cwcc_counted_variations` (on a product with a pool: IDs of the variations that had a count of their own when it got the pool) |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
 | Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_made_to_order_from` (the product whose pool the made-to-order units came from), `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
 | Admin pages | `casoware`, the menu that all Casoware plugins share: each one adds it only if it is not there yet, and removes it for a user who can open none of its entries. `casoware-craftclock`, the settings screen |

@@ -1889,15 +1889,15 @@ final class Order_Stock {
 	}
 
 	/**
-	 * Whether WooCommerce took the units of a line that is made to order, before its product had a pool. They came from the
-	 * same number. This matters for a variation that has a count of its own since then.
+	 * Whether WooCommerce took the units of a line from the number that is now a pool. It did so before the product had a
+	 * pool, unless the variation had a count of its own at that time.
 	 */
 	private static function has_taken_from_product( \WC_Order_Item_Product $item ): bool {
 		if ( ! $item->get_meta( '_reduced_stock' ) || $item->meta_exists( self::READY_TAKEN_META ) || ! Stock::has_pool_meta( $item->get_product_id() ) ) {
 			return false;
 		}
-		$product = $item->get_product();
-		return $product && Stock::get_pool_id( $product ) && ( Plugin::has_line_text( $item ) ? Plugin::is_line_made_to_order( $item ) : Stock::has_tag( $product ) );
+		$product = wc_get_product( (int) $item->get_meta( self::PRODUCT_META ) ?: self::get_item_id( $item ) );
+		return $product && Stock::get_pool_id( $product ) === $item->get_product_id() && ! Stock::was_counted( $product );
 	}
 
 	/**

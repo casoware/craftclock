@@ -73,7 +73,7 @@ It is only the default for variations set to **Follow product**. A variation wit
 
 A cable comes in three lengths. You have a few of them in stock, and material for 20 more cables of any length.
 
-1. On the product's **Inventory** tab, set **Availability** to **In stock first, then made to order**. Its quantity is now called **Units that can be made, for all variations**. Enter 20. If the product had a quantity already, it stays as it is.
+1. On the product's **Inventory** tab, set **Availability** to **In stock first, then made to order**. Its quantity is now called **Units that can be made, for all variations**. Enter 20. If the product had a quantity already, it stays as it is. Press **Update** before you turn on **Manage stock?** for a length, so that units of earlier orders go back to the number they came from.
 2. Leave the variations on **Follow product**. For a length with units in stock, turn on **Manage stock?** and enter how many, or type the number in the **In stock** column of the [Bulk availability](#many-variations) tab. Leave the others alone.
 
 ![Inventory tab of a Speaker Cable: Availability In stock first, then made to order, Units that can be made, for all variations 20](images/product-shared-quantity.png)

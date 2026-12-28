@@ -24,6 +24,9 @@ final class Stock {
 	 */
 	private const POOL_MODE = 'shared';
 
+	/** IDs of the variations that had a count of their own when their product got its pool, stored on the product. */
+	private const COUNTED_META = '_cwcc_counted_variations';
+
 	/** The first WooCommerce version with everything this class needs to keep items from being oversold. */
 	const MINIMUM_WOOCOMMERCE = '11.3.1';
 
@@ -781,6 +784,10 @@ final class Stock {
 			$product->validate_props();
 		}
 		if ( $is_pool ) {
+			if ( ! self::has_pool_meta( $product->get_id() ) ) {
+				$counted = array_filter( $product->get_id() ? self::read_variations( $product->get_id() ) : array(), static fn( object $row ): bool => 'yes' === $row->managed );
+				$product->update_meta_data( self::COUNTED_META, array_map( 'intval', array_column( $counted, 'ID' ) ) );
+			}
 			// The number says nothing about ready units of the variations.
 			$product->set_stock_status( self::is_any_in_stock( $product ) ? 'instock' : 'outofstock' );
 			self::skip_status_of_variations( $product );
@@ -1297,6 +1304,14 @@ final class Stock {
 	 */
 	public static function has_two_counts( int $product_id ): bool {
 		return self::has_bucket_meta( $product_id ) || ( self::is_supported() && 'product_variation' === get_post_type( $product_id ) && 'ready' !== get_post_meta( $product_id, self::MODE_META, true ) && self::has_pool_meta( (int) wp_get_post_parent_id( $product_id ) ) );
+	}
+
+	/**
+	 * Whether a variation had a count of its own when its product got its pool. WooCommerce took the units of earlier
+	 * orders from there then, and from the product's quantity otherwise.
+	 */
+	public static function was_counted( \WC_Product $variation ): bool {
+		return in_array( $variation->get_id(), (array) get_post_meta( $variation->get_parent_id(), self::COUNTED_META, true ), true );
 	}
 
 	/**
