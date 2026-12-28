@@ -97,6 +97,28 @@ foreach ( array( '5 m' => array( 6, 18 ), '10 m' => array( null, 29 ) ) as $opti
 }
 WC_Product_Variable::sync( $cable->get_id() );
 
+// One number of units that can be made for all lengths, and units on the shelf for two of them.
+$length = clone $length;
+$length->set_options( array( '1 m', '2 m', '5 m' ) );
+$speaker = new WC_Product_Variable();
+$speaker->set_name( 'Speaker Cable' );
+$speaker->set_attributes( array( $length ) );
+$speaker->set_manage_stock( true );
+$speaker->set_stock_quantity( 20 );
+Stock::set_availability( $speaker, 'buckets', null );
+$speaker->save();
+foreach ( array( '1 m' => array( 3, 9 ), '2 m' => array( null, 12 ), '5 m' => array( 1, 19 ) ) as $option => list( $stock, $price ) ) {
+	$variation = new WC_Product_Variation();
+	$variation->set_parent_id( $speaker->get_id() );
+	$variation->set_menu_order( (int) $option );
+	$variation->set_attributes( array( 'length' => $option ) );
+	$variation->set_regular_price( (string) $price );
+	$variation->set_manage_stock( null !== $stock );
+	$variation->set_stock_quantity( $stock );
+	$variation->save();
+}
+WC_Product_Variable::sync( $speaker->get_id() );
+
 $product = static function ( string $name, string $price ): WC_Product_Simple {
 	$product = new WC_Product_Simple();
 	$product->set_name( $name );

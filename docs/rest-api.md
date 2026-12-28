@@ -17,12 +17,40 @@ Only `buckets` items have the second count. For all others `made_to_order_quanti
 |---|---|---|
 | `buckets` | Units on the shelf | A number |
 | `ready` | Units on the shelf | `null` |
+| `buckets` on a variable product | Units that can be **made**, for [all its variations](#one-number-for-all-variations) | `null` |
 | `made_to_order` | Units that can still be **made**. Nothing is on a shelf. Without managed stock there is no limit. | `null` |
 | `follow` | As for the product's own setting. If that is `follow` too, the tag decides: units that can be made with the tag, units on the shelf without it. | `null` |
+
+A variation with a `pool` also sells the units of its product, see below.
 
 So do not read `stock_quantity` as "on the shelf" without looking at `state` or `availability`.
 
 For a `buckets` item, both at 0 means out of stock. The store lowers the counts when WooCommerce takes stock for an order, and returns units on cancellation or a restocked refund. [How an order is allocated](availability.md#how-an-order-is-allocated) decides which count they come from. Backorders are not used.
+
+## One number for all variations
+
+A variable product set to `buckets` shares [one number of units that can be made](availability.md#one-number-for-all-variations) between its variations. That number is the `stock_quantity` of the product. The product and every variation that sells from it have `pool`:
+
+```json
+{
+  "id": 123,
+  "manage_stock": true,
+  "stock_quantity": 3,
+  "casoware_craftclock": {
+    "availability": "follow",
+    "made_to_order_quantity": null,
+    "pool": { "product_id": 120, "quantity": 20 },
+    "state": "ready_to_ship",
+    "warning": null,
+    "waiting_customers": null
+  }
+}
+```
+
+- `pool.product_id` is the product to read, write or [adjust](#adjust) for that number. `pool.quantity` is its `stock_quantity`, which can be below 0. `pool` is `null` for all other items, and read only.
+- `stock_quantity` of a variation that manages its own stock counts its units on the shelf. They are sold first. A variation that does not manage its own stock has none, and WooCommerce shows it the number of the product as its `stock_quantity`: do not add that up.
+- To switch a product over, send `{ "casoware_craftclock": { "availability": "buckets" } }` for the product. A product that manages its stock keeps its number, whatever it is, and nothing changes on its variations. To count units on the shelf of a variation, send `manage_stock: true` and its `stock_quantity`.
+- Do not send a `made_to_order_quantity` for the product: it is refused. A variation can still be set to `buckets` with two counts of its own. It has no `pool` then.
 
 ## Read
 
@@ -40,6 +68,7 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
   "casoware_craftclock": {
     "availability": "buckets",
     "made_to_order_quantity": 5,
+    "pool": null,
     "state": "ready_to_ship",
     "warning": null,
     "waiting_customers": null
@@ -84,7 +113,7 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 ```
 
 - Send only what changes. Values you leave out stay as they are.
-- `state`, `warning` and `waiting_customers` are ignored on write, so you can send back a value you read.
+- `pool`, `state`, `warning` and `waiting_customers` are ignored on write, so you can send back a value you read.
 - Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
 - An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
 - Send `made_to_order_quantity` as a number only for an item that is `buckets`, or becomes so in the same request. `null` changes nothing, so you can send back what you read.
@@ -100,7 +129,7 @@ With Back In Stock Notifier, or another [connected plugin](restock-emails.md#con
 
 | Field in `casoware_craftclock` | Meaning |
 |---|---|
-| `waiting_customers` | Read only. How many customers wait to hear that they can buy the item. `null` when no plugin counts them. |
+| `waiting_customers` | Read only. How many customers wait to hear that they can buy the item. For a product with [one number for all variations](#one-number-for-all-variations), the customers of all variations that sell from it. `null` when no plugin counts them. |
 | `tell_waiting_customers` | Only in a request, and it counts for that request only. `true`: tell them, if the item can be bought. `false`: do not tell them, and ask nobody; they keep waiting. |
 
 If a request leaves out `tell_waiting_customers` and `stock_status` changes from `outofstock` to `instock`, also when you only added made-to-order units, nobody is told. The item goes on [the list](restock-emails.md#the-list) in the admin, where a person decides. With the setting **Send as the notifier does** they are told instead.
@@ -116,7 +145,7 @@ To let a person decide in your own system, write with `false` first and ask if `
 - A plugin that is not connected cannot be held back: it acts on every change to `instock`.
 - `false` does not take an item off the list that is on it because of an earlier change.
 - Units added to an item that is still `instock` put it on the list only in requests without a **WooCommerce API key**: from a phone app, with an application password, or with the login of a browser.
-- `true` on a variable product also reaches the variations that use the product's own stock. Variations with their own stock need their own `true`.
+- `true` on a variable product also reaches the variations that use the product's own stock. Variations with their own stock need their own `true`. With [one number for all variations](#one-number-for-all-variations) it reaches every variation that sells from it while that number is above 0.
 - Requests for orders have no `tell_waiting_customers`. If a cancelled or refunded order brings a sold-out item back, the item goes on the list.
 
 ## Adjust
@@ -161,9 +190,9 @@ Three units were built. They are on the shelf now and can no longer be made:
 
 | Field | Meaning |
 |---|---|
-| `id` | A simple product or a variation |
-| `stock_quantity` | Units to add, or to remove with a minus sign. For any item that manages its own stock. |
-| `made_to_order_quantity` | The same for units that can be made. Only for `buckets` items. |
+| `id` | A simple product, a variation, or a variable product that manages its own stock |
+| `stock_quantity` | Units to add, or to remove with a minus sign. For any item that manages its own stock. With [one number for all variations](#one-number-for-all-variations), the product has the units that can be made, and a variation those on its shelf. |
+| `made_to_order_quantity` | The same for units that can be made. Only for `buckets` items with a count of their own, not for a variable product or a variation with a `pool`. |
 | `request_id` | Required. Your own ID for this change: 1 to 100 letters, digits and `-` `_` `.` `:`. Upper and lower case are different. |
 | `allow_negative` | `true` lets `stock_quantity` go below 0. The made-to-order count never does. |
 | `tell_waiting_customers` | `true` or `false`, for customers who [wait for the item](#waiting-customers) |
@@ -206,7 +235,7 @@ The answer is HTTP 200 also when adjustments fail, so check every result for an 
 | `code` | `status` | Reason |
 |---|---|---|
 | `casoware_craftclock_not_enough` | 400 | A count would go below 0. `data` has the current counts. |
-| `casoware_craftclock_invalid` | 400 | A field is missing or wrong, the item does not manage its own stock (for example a variation that uses its product's), or it has no made-to-order count |
+| `casoware_craftclock_invalid` | 400 | A field is missing or wrong, the item does not manage its own stock (for example a variation that uses its product's), or it has no made-to-order count. For a variation, the message names the product that has the number. |
 | `casoware_craftclock_request_id_used` | 409 | The `request_id` belongs to another adjustment |
 | `casoware_craftclock_not_found` | 404 | There is no such product |
 | `woocommerce_rest_cannot_edit` | 403 | The user cannot edit this product |
@@ -223,7 +252,7 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 - a `made_to_order_quantity` that is negative or a fraction;
 - a number as `made_to_order_quantity` for an item that is not `buckets` and does not become so in the request;
 - a `tell_waiting_customers` that is not `true` or `false`;
-- `buckets`, or a `made_to_order_quantity`, on a variable product itself. Set them on its variations;
+- a `made_to_order_quantity` on a variable product itself. Send its `stock_quantity` instead;
 - `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;
 - any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `state` follows the tag, because [only that is used](availability.md#with-an-older-woocommerce).
 
@@ -262,11 +291,11 @@ Lines of items that have their own availability carry these in `line_items[].met
 | Key | Meaning |
 |---|---|
 | `_cwcc_ready_quantity` | Units promised from the shelf |
-| `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, [adjust](#adjust) `stock_quantity` down and `made_to_order_quantity` up by that number. |
+| `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, [adjust](#adjust) `stock_quantity` down and `made_to_order_quantity` up by that number. With a `pool`, adjust `stock_quantity` of the variation down and of the product up. |
 | `Availability`, `Production Lead Time` | The text the shopper was shown, for example `1 In Stock, 5 Made to Order` |
 
 - The first two are whole numbers, sent as strings such as `"5"`, that add up to the quantity of the line. They change only when someone edits that quantity. Refunds do not change them, so subtract refunds yourself.
 - Lines without them are ordinary items. There, `Availability` equals the made-to-order label if the product is made to order.
 - The order meta `_cwcc_has_made_to_order` is `yes` or `no`.
 - An order created through the REST API gets these keys when WooCommerce takes its stock (status `processing`, `on-hold` or `completed`), not when it is created.
-- `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id` and `_cwcc_units_due` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.
+- `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_made_to_order_from`, `_cwcc_product_id` and `_cwcc_units_due` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.

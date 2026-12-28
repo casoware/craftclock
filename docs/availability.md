@@ -11,7 +11,7 @@ This needs WooCommerce 11.3.1 or newer. See [With an older WooCommerce](#with-an
 | **Follow product** (variations) or **Follow the made-to-order tag** (products) | The default. A variation uses its product's choice. A product uses the tag. |
 | **In stock only** | Never made to order, also when the product has the tag. |
 | **Made to order only** | Always made to order, also without the tag. |
-| **In stock first, then made to order** | You give two numbers: how many are on the shelf, and how many more you can make. For simple products and variations, not for a [variable product](#variable-products) itself. |
+| **In stock first, then made to order** | You give two numbers: how many are on the shelf, and how many more you can make. On a [variable product](#one-number-for-all-variations) the second number is shared by its variations. |
 
 Most items need one of the middle two. With them, WooCommerce's own stock settings decide whether the item can be bought, and the plugin does not change its stock.
 
@@ -24,7 +24,7 @@ The editor shows only the numbers that a choice uses:
 | **Made to order only**, with **Stock management** off | None. There is no limit. |
 | **In stock first, then made to order** | Two: **Quantity in stock (ready to ship)** and **Can be made to order**. |
 
-While only the tag decides, WooCommerce's fields stay as they are.
+While only the tag decides, WooCommerce's fields stay as they are. For a product with the tag, its stock quantity is the number of units that can be made.
 
 ## Made to order only
 
@@ -52,6 +52,8 @@ The item is out of stock when both numbers are 0. Backorders are never used, and
 
 Recommended setup:
 
+If one number says how many you can make, whichever variation is ordered, use [one number for all variations](#one-number-for-all-variations). Otherwise:
+
 1. On the product's **Inventory** tab, set **Availability** to the choice that most variations have, and leave **Stock management** off.
 2. Put the numbers on the variations: **Manage stock?** and a quantity, or **In stock first, then made to order** with its two numbers.
 3. Give the variations that differ a choice of their own. The [Bulk availability](#many-variations) tab does this for many at once.
@@ -65,6 +67,36 @@ It is only the default for variations set to **Follow product**. A variation wit
 | **Follow the made-to-order tag** | Made to order if the product has the tag, otherwise in stock |
 | **In stock only** | In stock, also with the tag |
 | **Made to order only** | Made to order, also without the tag |
+| **In stock first, then made to order** | In stock while they have units of their own, then made to order from [one number for all](#one-number-for-all-variations) |
+
+### One number for all variations
+
+A cable comes in three lengths. You have a few finished ones on the shelf, and material for 20 more cables of any length.
+
+1. On the product's **Inventory** tab, set **Availability** to **In stock first, then made to order**. Its quantity is now called **Units that can be made, for all variations**. Enter 20. If the product had a quantity already, it stays as it is.
+2. Leave the variations on **Follow product**. For a length with finished cables, turn on **Manage stock?** and enter how many, or type the number in the **In stock** column of the [Bulk availability](#many-variations) tab. Leave the others alone.
+
+![Inventory tab of a Speaker Cable: Availability In stock first, then made to order, Units that can be made, for all variations 20](images/product-shared-quantity.png)
+
+| Length | In stock | Can be made | A shopper who buys 1 gets | A shopper who buys 5 gets |
+|---|---|---|---|---|
+| 1 m | 3 | 20, shared | A finished one | 5 made to order |
+| 2 m | none | 20, shared | 1 made to order | 5 made to order |
+| 5 m | 1 | 20, shared | A finished one | 5 made to order |
+
+![Bulk availability table of the Speaker Cable: 3 in stock for 1 m, none for 2 m, 1 for 5 m, and 20 that can be made in each row as plain text](images/bulk-availability-shared.png)
+
+- Each length sells its own finished units first. After that, or without any, it sells units that can be made. Those count down in the one number of the product.
+- All lengths together never sell more than that number, also in one cart, at the same moment or in unpaid orders.
+- When the number is 0 or below, lengths with finished units stay for sale, and the others are out of stock. The product is in stock as long as one length can be bought.
+- When an order is cancelled, each unit goes back to the number it came from.
+- When an order [has to be made anyway](#how-an-order-is-allocated), the finished units stay on the shelf as far as the shared number allows. If that is too small for the whole cart, lengths without finished units get it first.
+- WooCommerce's emails about low stock and no stock for the product are about the shared number. No email says that a length is sold out as long as it can be made.
+- Backorders are not used.
+
+A length with a choice of its own is different: **In stock only** sells its own units, **Made to order only** with **Manage stock?** on has its own number, and **In stock first, then made to order** has two. **Made to order only** without a number of its own uses the shared one, and so does **In stock only**, as with WooCommerce itself.
+
+If your product already has the number of units you can make as its stock quantity, changing the choice is the whole changeover. No number changes, not one below 0 either, and nobody is told that something is back.
 
 ### Which quantity counts
 
@@ -73,6 +105,7 @@ With **Stock management** on, the product has a quantity too. It is one number t
 | The variation | Counts |
 |---|---|
 | **In stock first, then made to order** | Its own two numbers |
+| **Follow product**, and the product is set to **In stock first, then made to order** | Its own quantity with **Manage stock?** on, and then the product's |
 | Any other choice, **Manage stock?** on | Its own quantity |
 | Any other choice, **Manage stock?** off, and **Stock management** on for the product | The product's quantity, together with all other variations like it |
 | Any other choice, both off | Nothing. There is no limit. |
@@ -82,7 +115,7 @@ What a quantity stands for depends on the variation: units on the shelf with **I
 A line below the product's quantity says how many variations share it, as of the last save. Two setups cause trouble:
 
 - **Variations that share the quantity are partly in stock and partly made to order.** One number then counts units on the shelf and units to be made. The editor warns about this. Turn on **Manage stock?** on those variations.
-- **The product's quantity is used up** (at or below WooCommerce's **Out of stock threshold**). The shop then lists the whole product as out of stock, or on backorder if backorders are allowed there, although variations with their own units can still be bought. Enter a new quantity, or turn off **Stock management** on the product if no variation needs it. If the product has "in stock first" variations, the Inventory, Variations and Bulk availability tabs and the products list warn about this.
+- **The product's quantity is used up**, with another choice than **In stock first, then made to order** on the product (at or below WooCommerce's **Out of stock threshold**). The shop then lists the whole product as out of stock, or on backorder if backorders are allowed there, although variations with their own units can still be bought. Enter a new quantity, or turn off **Stock management** on the product if no variation needs it. If the product has "in stock first" variations, the Inventory, Variations and Bulk availability tabs and the products list warn about this.
 
 ## How an order is allocated
 
@@ -118,7 +151,7 @@ The examples use a lead time of `2-3 Weeks`. All wording [can be changed](settin
 
 ### Product page
 
-Only items with their own availability get a text here. It shows no count of the units on the shelf. The [availability banner](storefront.md#availability-banner) can take its place, and works for all products.
+Items with their own availability and items with the made-to-order tag get a text here. It shows no count of the units on the shelf. The [availability banner](storefront.md#availability-banner) can take its place, and works for all products.
 
 ![Product page of a Patch Cable, 2 m, quantity 1, with the text In Stock](images/product-in-stock.png){ width="600" }
 
@@ -180,9 +213,12 @@ The **Bulk availability** tab of a variable product lists every variation with i
 - Edit single rows, or enter values in the top row and press **Apply** to fill all rows that use them.
 - Tick rows to fill only those. Shift-click ticks a range.
 - Press **Update** on the product to save. Only what you changed is saved.
+- With [one number for all variations](#one-number-for-all-variations), a row shows that number under **Can be made** as plain text. Change it on the **Inventory** tab. A number under **In stock** turns on **Manage stock?** for that variation, and an empty field turns it off.
 - If a sale or another person changed a value since the table was loaded, it is not overwritten. A message names it.
 
-In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf. For **Made to order only** items it is the number that can be made. If units of an item with two numbers were sold since you opened the form or quick edit, a number you typed is not saved, and a message tells you the current one.
+To set **Availability** for many products at once, use **Bulk actions → Edit** in the products list. It changes no quantity.
+
+In WooCommerce's own quick edit, bulk edit and reports, the stock quantity is the number on the shelf. For **Made to order only** items, and for products with [one number for all variations](#one-number-for-all-variations), it is the number that can be made. If units of an item with two numbers were sold since you opened the form or quick edit, a number you typed is not saved, and a message tells you the current one.
 
 ## Badges
 
@@ -190,11 +226,11 @@ The **Products** list shows a badge in the Stock column for items that can be ma
 
 | Item | Badge |
 |---|---|
-| In stock first, then made to order | `4 in stock · 6 can be made`. A variable product shows the totals of its "in stock first" variations. |
-| Made to order only | `Made to order · 8 can be made`, or `Made to order` without a limit |
+| In stock first, then made to order | `4 in stock · 6 can be made`. A variable product shows the totals of its "in stock first" variations. With one number for all variations, the first is the sum of their own units, and the second is that number. |
+| Made to order only, or with the made-to-order tag | `Made to order · 8 can be made`, or `Made to order` without a limit |
 | Variable product with some variations set to made to order only | `Made to order: 2 of 5 variations`, if none sells from stock first |
 
-![Products list with the badges 4 in stock, 6 can be made and Made to order, 8 can be made](images/products-list.png)
+![Products list with the badges 4 in stock, 6 can be made, Made to order, and Made to order, 8 can be made](images/products-list.png)
 
 In the editor, the row of each variation has a badge with its choice.
 
@@ -245,6 +281,7 @@ If your store uses Back In Stock Notifier, you are asked before customers who wa
 
 - WooCommerce's **Out of stock threshold** applies to an "in stock first" item only when **Can be made to order** is 0.
 - WooCommerce's "out of stock" email is sent when both numbers are used up. The "low stock" email still follows the number on the shelf.
+- With [one number for all variations](#one-number-for-all-variations), a unit that an order takes for a deleted variation can only go back to the shared number. Units on the shelf of that variation are not counted any more.
 - If another plugin replaces WooCommerce's product type for an item, the classic **Add to cart** button may offer only the shelf units.
 
 ## With an older WooCommerce

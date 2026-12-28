@@ -45,7 +45,7 @@ The plugin supports the Cart and Checkout blocks, the classic cart and checkout 
 
 - There is one lead time for the store. It cannot differ by product.
 - The `In Stock` label on cart lines and orders does not read WooCommerce stock, so a product on backorder also shows it. Turn off [In-stock line items](settings.md#general) if that would mislead your shoppers. To sell from stock first and then make to order, use [that availability](availability.md), not backorders.
-- Category pages get no text, and neither do product pages of items that only follow the tag. Put the [availability banner](storefront.md#availability-banner) on product pages, or use the [`[cwcc_lead_time]` shortcode](settings.md#lead-time-shortcode) to show the lead time anywhere.
+- Category pages get no text, and neither do product pages of items in stock that only follow the tag. Put the [availability banner](storefront.md#availability-banner) on product pages, or use the [`[cwcc_lead_time]` shortcode](settings.md#lead-time-shortcode) to show the lead time anywhere.
 - Orders created in the admin or through the REST API do not pass through checkout. Items that follow the tag get no saved lead time and no notice there. Items with their own availability do, once WooCommerce takes their stock.
 - If another plugin replaces WooCommerce's product type for an item that sells in stock first, the classic **Add to cart** button may offer only the units in stock.
 - The notice in the Cart and Checkout blocks uses a WooCommerce extension point (`ExperimentalOrderMeta`) that WooCommerce marks as experimental. A future WooCommerce release could need a plugin update.

@@ -26,6 +26,7 @@ An order line or an order whose units cannot be returned at that moment cannot b
 | Made-to-order items, when a lead time is set | `Production Lead Time` | The lead time as text |
 | Items with their own availability | `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity` | Units promised from stock and made to order |
 | Items set to In stock first, then made to order, once stock is taken | `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` | Units the line holds from each count. Bookkeeping: do not edit. |
+| Items that share [one number of units that can be made](availability.md#one-number-for-all-variations) | `_cwcc_made_to_order_from` | The product whose number the made-to-order units came from. Bookkeeping: do not edit. |
 | Items with their own availability | `_cwcc_product_id` | The product or variation that these values are about. Bookkeeping: do not edit. |
 | Items whose units could not be taken or returned at once | `_cwcc_units_due` | What still has to be done, `-` when it is done. Bookkeeping: do not edit. |
 | The order | `_cwcc_has_made_to_order` | `yes` or `no` |
@@ -67,6 +68,7 @@ These cases are rare. The order note says what happened when the plugin can tell
 
 - A payment that has already been received cannot be refused, for example from a payment provider's own page or when you set an order to paid yourself. If the units are gone by then, the count goes below 0 and the order note says how many units are missing.
 - When an order is cancelled or one of its items is changed at the very moment it is paid, a count can be off by the units of that order. Correct it by hand.
+- If a variation that shares [one number of units that can be made](availability.md#one-number-for-all-variations) is deleted for good, units in open orders that were made to order still go back to that number. Its units from the shelf do not go back, and the order note says so.
 - Setting the stock with bulk edit writes the number you enter, even if a unit was sold just before.
 - If another plugin makes a copy of an order that has already taken its units, cancelling the copy adds units that were never taken.
 - An item without its own setting that gets the product tag while an order for it is unpaid stays "In Stock" on that order.

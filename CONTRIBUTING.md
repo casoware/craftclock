@@ -80,6 +80,10 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - Variations use their parent product's tags. A variation set to Follow product uses the product's availability.
 - The plugin never changes prices, taxes, shipping or totals. It changes stock only for items set to In stock first, then made to order.
 - Never sell more than both counts together hold. Items set to In stock first, then made to order always track their stock and never allow backorders. While nothing can be counted, they are not for sale.
+- A variable product set to In stock first, then made to order has a pool: its own `_stock` counts units that can be made for all its variations, and is never copied or added to them. The ready units of a variation are its own `_stock`, only while it manages its stock itself. `Stock::allocate()` gives pool units to lines without ready units first. The order line keeps the product whose pool its units came from, and they return there, also after the setting or the variation is gone.
+- Turning that on or off changes no number and no Manage stock of any item, except that the product starts to manage its stock. It asks and tells nobody who waits.
+- With a pool, WooCommerce does not set the stock status of the variations. `Stock::update_variations()` does, after each change of the pool. The product is in stock while any variation can be bought, so its status says nothing about the pool.
+- A change of a pool locks the product, and the variations of the lines too. The hold query locks the row of the pool before anything else, otherwise two checkouts for different variations block each other.
 - Everything about the availability of an item depends on `Stock::is_supported()`. With an older WooCommerce only the product tag counts.
 - A made-to-order unit is never shown as ready to ship.
 - The banner, the stock text and the variation dropdown get their answer from the same functions in `Stock`. A stock text is hidden only while a banner on the page says the same. When in doubt, show both. “Out of stock” and backorder texts are never hidden.
@@ -92,6 +96,7 @@ CI also runs the tests with WooCommerce 11.3.1, the minimum, and with 11.2.3, wh
 - Cart, checkout and orders allocate with one pure function, `Stock::allocate()`.
 - Another plugin can hide the rows of parts and say which rows a visible row stands for. All use of that goes through `Plugin::get_shown_rows()` and is for display only: cart and checkout rows, the paragraph about ordering separately, the details that order pages and emails to the customer print, and the names in checkout messages. Emails to the store print every line as it is stored. Allocation, holds and stored promises count every line, and the REST API, webhooks and the admin order screen show every line as it is stored.
 - With the setting on Ask me, nobody who waits for an item is told without an answer, whatever changed the stock: a save, an order, an API client or a job. An answer counts for one request. What cannot ask before saving holds the message back and puts the item on the list, in that moment and not at the end of the request. An entry decides nothing: it is a question for everybody who may edit products, and of two answers only one removes it.
+- Variations that share a pool come back together. `Waiting_Customers` keeps the question on each variation, marked with `pool`, and shows and answers them as one row for the product. It counts people who wait for any variation once.
 - The question on the order screen never blocks, repeats or changes a refund or a cancellation. If it fails, they go on without an answer. WooCommerce sends its own request.
 - An update check that fails returns quietly and is cached; it must never affect the storefront.
 
@@ -103,11 +108,11 @@ Existing sites store or depend on these:
 |---|---|
 | Plugin folder and slug | `casoware-craftclock` |
 | Option | `cwcc_settings`, including its keys; `cwcc_supported`; `cwcc_repair` while items are repaired |
-| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`), `_cwcc_made_to_order_quantity` |
+| Product and variation meta | `_cwcc_availability` (values `ready`, `made_to_order`, `buckets`, and `shared` for a variable product with a pool, which is `buckets` everywhere else), `_cwcc_made_to_order_quantity` |
 | Order meta | `_cwcc_has_made_to_order`, `_cwcc_made_to_order_label` |
-| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
+| Order item meta | `Availability`, `Production Lead Time`, `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity`, `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_made_to_order_from` (the product whose pool the made-to-order units came from), `_cwcc_product_id`, `_cwcc_units_due` (line ID, units the line is for and units to return for refunds, with colons between them; it counts only for the line with that ID) |
 | Admin pages | `casoware`, the menu that all Casoware plugins share: each one adds it only if it is not there yet, and removes it for a user who can open none of its entries. `casoware-craftclock`, the settings screen |
-| Meta for an open question | `_cwcc_waiting_question` (one row, with `since` and maybe `order` or `api`) |
+| Meta for an open question | `_cwcc_waiting_question` (one row, with `since` and maybe `order`, `api` or `pool`) |
 | Option with what does not work with Back In Stock Notifier | `cwcc_notifier_problem` |
 | Hooks for other plugins | `cwcc_waiting_customers`, `cwcc_may_tell_waiting_customers`, `cwcc_tell_waiting_customers`, including their arguments |
 | REST field | `casoware_craftclock`, including its fields |

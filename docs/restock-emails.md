@@ -20,6 +20,8 @@ Four places ask before they save, if customers wait for an item and it can be bo
 - **Save, don't tell them** counts for this save only. The customers keep waiting, and the next units ask again.
 - **Cancel** saves nothing. For orders the button is **Go back**: the order stays as it is, and nothing is refunded.
 
+Variations that sell [one number of units that can be made](availability.md#one-number-for-all-variations) come back together when that number does. You are asked once, about the product, with the number of customers who wait for all these variations. A yes tells each of them once. The same is true for the list below. When only the units on the shelf of one variation arrive, you are asked about that variation.
+
 The question never holds up a refund. If it cannot be shown, the refund goes on and the item waits on the list.
 
 If somebody bought the item while you had the product open, WooCommerce may refuse your new quantity. Nobody is told then, even after **Save and tell them**. A message above the product says so. Check the quantity and save again.

@@ -173,6 +173,9 @@ await shoot(admin, 'product-inventory', [productData], 8);
 await edit('Brass Wall Hook', 'inventory_options');
 await shoot(admin, 'product-made-to-order', [productData], 8);
 
+await edit('Speaker Cable', 'inventory_options');
+await shoot(admin, 'product-shared-quantity', [productData], 8);
+
 await edit('Patch Cable', 'variations_options');
 const variation = admin.locator('.woocommerce_variation').filter({ has: admin.locator('select option[selected][value="2 m"]') });
 await variation.locator('h3').click({ position: { x: 5, y: 5 } });
@@ -198,6 +201,15 @@ await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
 await admin.mouse.move(0, 0);
 await shoot(admin, 'bulk-availability', [productData], 8);
+
+await edit('Speaker Cable', 'cwcc_bulk_tab');
+await admin.locator('.cwcc-row').first().waitFor();
+await admin.waitForLoadState('networkidle');
+await admin.mouse.move(0, 0);
+await shoot(admin, 'bulk-availability-shared', [productData], 8);
+await edit('Patch Cable', 'cwcc_bulk_tab');
+await admin.locator('.cwcc-row').first().waitFor();
+await admin.waitForLoadState('networkidle');
 
 // More units for 3 m and 5 m, which customers wait for. The question is cancelled, so nothing is saved.
 await admin.setViewportSize({ width: 1280, height: 900 });

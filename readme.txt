@@ -23,6 +23,7 @@ For stores that make some products to order. Tag a product `made-to-order`, set 
 * A notice with your own title and message in the cart, checkout, order details and order emails, shown only when the order contains a made-to-order item. Each place can have its own text and colors, or be switched off.
 * A summary line on the admin order screen.
 * An availability setting for each product and variation: in stock only, made to order only, or in stock first and then made to order, with a count for each.
+* For products with variations: units in stock for each variation, and one number of units that can be made, shared by all of them.
 * Product page text and cart notes for items with that setting.
 * The setting and the made-to-order count in the WooCommerce REST API, and a route that adds or removes units.
 * The shortcode `[cwcc_lead_time]`, which prints the current lead time anywhere.
@@ -62,6 +63,8 @@ No. Tag the parent product. A variation can also have its own availability, set 
 = Can I sell from stock first and make more to order? =
 
 Yes. Set the item to "In stock first, then made to order" and enter the quantity in stock and how many more can be made to order. WooCommerce stock management must be on, otherwise the item is not for sale. Backorders are not used.
+
+For a product with variations, set the product itself that way. Its stock quantity is then how many units can be made for all variations together, and each variation can have its own units in stock.
 
 An order with only in-stock items takes units from stock. Once the order needs anything made to order, these items are made to order too, as far as the count allows, so the units in stock stay for other shoppers.
 
