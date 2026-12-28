@@ -10,7 +10,7 @@ The `Availability` and `Production Lead Time` item fields are hidden from the it
 
 Lines of items with their own [availability](availability.md) show how many units were promised from stock and how many made to order:
 
-![Order screen of 6 Patch Cables with In stock 1 and Made to order 5 under the item name](images/admin-order-split.png)
+![Order screen of 6 Wall Shelves with In stock 1 and Made to order 5 under the item name](images/admin-order-split.png)
 
 For items set to In stock first, then made to order, order notes also list both counts whenever units are taken or returned.
 

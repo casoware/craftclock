@@ -26,7 +26,7 @@ PHP
 cat > wp-content/mu-plugins/demo-waiting-customers.php <<'PHP'
 <?php
 is_file( WP_CONTENT_DIR . '/uploads/demo-waiting' ) && add_filter( 'cwcc_waiting_customers', static function ( $count, $id ) {
-	return $count + ( array( 'CABLE-3m' => 14, 'CABLE-5m' => 3 )[ get_post_meta( $id, '_sku', true ) ] ?? 0 );
+	return $count + ( array( 'SHELF-80cm' => 14, 'SHELF-100cm' => 3 )[ get_post_meta( $id, '_sku', true ) ] ?? 0 );
 }, 10, 2 );
 PHP
 
@@ -62,62 +62,63 @@ $counts = static function ( WC_Product $product, int $stock, int $made_to_order 
 	$product->save();
 };
 
-$length = new WC_Product_Attribute();
-$length->set_name( 'Length' );
-$length->set_options( array( '1 m', '2 m', '3 m', '5 m', '10 m' ) );
-$length->set_visible( true );
-$length->set_variation( true );
-$cable = new WC_Product_Variable();
-$cable->set_name( 'Patch Cable' );
-$cable->set_slug( 'patch-cable' );
-$cable->set_attributes( array( $length ) );
-$cable->set_default_attributes( array( 'length' => '2 m' ) );
-$cable->save();
-foreach ( array( '1 m' => array( 12, 10, 8 ), '2 m' => array( 2, 5, 11 ), '3 m' => array( 0, 4, 14 ) ) as $option => list( $stock, $made_to_order, $price ) ) {
+$width = new WC_Product_Attribute();
+$width->set_name( 'Width' );
+$width->set_options( array( '40 cm', '60 cm', '80 cm', '100 cm', '120 cm' ) );
+$width->set_visible( true );
+$width->set_variation( true );
+$shelf = new WC_Product_Variable();
+$shelf->set_name( 'Wall Shelf' );
+$shelf->set_slug( 'wall-shelf' );
+$shelf->set_attributes( array( $width ) );
+$shelf->set_default_attributes( array( 'width' => '60 cm' ) );
+$shelf->save();
+foreach ( array( '40 cm' => array( 12, 10, 8 ), '60 cm' => array( 2, 5, 11 ), '80 cm' => array( 0, 4, 14 ) ) as $option => list( $stock, $made_to_order, $price ) ) {
 	$variation = new WC_Product_Variation();
-	$variation->set_parent_id( $cable->get_id() );
+	$variation->set_parent_id( $shelf->get_id() );
 	$variation->set_menu_order( (int) $option ); // Otherwise the editor lists the newest first.
-	$variation->set_attributes( array( 'length' => $option ) );
-	$variation->set_sku( 'CABLE-' . str_replace( ' ', '', $option ) );
+	$variation->set_attributes( array( 'width' => $option ) );
+	$variation->set_sku( 'SHELF-' . str_replace( ' ', '', $option ) );
 	$variation->set_regular_price( (string) $price );
 	$counts( $variation, $stock, $made_to_order );
 }
 // Made to order only: one with a number that can be made, one without a limit.
-foreach ( array( '5 m' => array( 6, 18 ), '10 m' => array( null, 29 ) ) as $option => list( $made_to_order, $price ) ) {
+foreach ( array( '100 cm' => array( 6, 18 ), '120 cm' => array( null, 29 ) ) as $option => list( $made_to_order, $price ) ) {
 	$variation = new WC_Product_Variation();
-	$variation->set_parent_id( $cable->get_id() );
+	$variation->set_parent_id( $shelf->get_id() );
 	$variation->set_menu_order( (int) $option );
-	$variation->set_attributes( array( 'length' => $option ) );
-	$variation->set_sku( 'CABLE-' . str_replace( ' ', '', $option ) );
+	$variation->set_attributes( array( 'width' => $option ) );
+	$variation->set_sku( 'SHELF-' . str_replace( ' ', '', $option ) );
 	$variation->set_regular_price( (string) $price );
 	Stock::set_availability( $variation, 'made_to_order', null );
 	$variation->set_manage_stock( null !== $made_to_order );
 	$variation->set_stock_quantity( $made_to_order );
 	$variation->save();
 }
-WC_Product_Variable::sync( $cable->get_id() );
+WC_Product_Variable::sync( $shelf->get_id() );
 
-// One number of units that can be made for all lengths, and units on the shelf for two of them.
-$length = clone $length;
-$length->set_options( array( '1 m', '2 m', '5 m' ) );
-$speaker = new WC_Product_Variable();
-$speaker->set_name( 'Speaker Cable' );
-$speaker->set_attributes( array( $length ) );
-$speaker->set_manage_stock( true );
-$speaker->set_stock_quantity( 20 );
-Stock::set_availability( $speaker, 'buckets', null );
-$speaker->save();
-foreach ( array( '1 m' => array( 3, 9 ), '2 m' => array( null, 12 ), '5 m' => array( 1, 19 ) ) as $option => list( $stock, $price ) ) {
+// One number of units that can be made for all sizes, and units on the shelf for two of them.
+$size = clone $width;
+$size->set_name( 'Size' );
+$size->set_options( array( 'S', 'M', 'L' ) );
+$belt = new WC_Product_Variable();
+$belt->set_name( 'Leather Belt' );
+$belt->set_attributes( array( $size ) );
+$belt->set_manage_stock( true );
+$belt->set_stock_quantity( 20 );
+Stock::set_availability( $belt, 'buckets', null );
+$belt->save();
+foreach ( array( 'S' => array( 3, 9 ), 'M' => array( null, 12 ), 'L' => array( 1, 19 ) ) as $option => list( $stock, $price ) ) {
 	$variation = new WC_Product_Variation();
-	$variation->set_parent_id( $speaker->get_id() );
-	$variation->set_menu_order( (int) $option );
-	$variation->set_attributes( array( 'length' => $option ) );
+	$variation->set_parent_id( $belt->get_id() );
+	$variation->set_menu_order( (int) array_search( $option, $size->get_options(), true ) );
+	$variation->set_attributes( array( 'size' => $option ) );
 	$variation->set_regular_price( (string) $price );
 	$variation->set_manage_stock( null !== $stock );
 	$variation->set_stock_quantity( $stock );
 	$variation->save();
 }
-WC_Product_Variable::sync( $speaker->get_id() );
+WC_Product_Variable::sync( $belt->get_id() );
 
 $product = static function ( string $name, string $price ): WC_Product_Simple {
 	$product = new WC_Product_Simple();

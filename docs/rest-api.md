@@ -61,7 +61,7 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 ```json
 {
   "id": 123,
-  "sku": "CABLE-2M",
+  "sku": "SHELF-60cm",
   "manage_stock": true,
   "stock_quantity": 2,
   "stock_status": "instock",

@@ -173,11 +173,11 @@ await shoot(admin, 'product-inventory', [productData], 8);
 await edit('Brass Wall Hook', 'inventory_options');
 await shoot(admin, 'product-made-to-order', [productData], 8);
 
-await edit('Speaker Cable', 'inventory_options');
+await edit('Leather Belt', 'inventory_options');
 await shoot(admin, 'product-shared-quantity', [productData], 8);
 
-await edit('Patch Cable', 'variations_options');
-const variation = admin.locator('.woocommerce_variation').filter({ has: admin.locator('select option[selected][value="2 m"]') });
+await edit('Wall Shelf', 'variations_options');
+const variation = admin.locator('.woocommerce_variation').filter({ has: admin.locator('select option[selected][value="60 cm"]') });
 await variation.locator('h3').click({ position: { x: 5, y: 5 } });
 await variation.locator('.cwcc-variation-mode').waitFor();
 // WooCommerce's box can be scrolled from code, and the click did: the rows above would be under its title.
@@ -196,22 +196,22 @@ await shoot(
 await admin.setViewportSize({ width: 1600, height: 2600 });
 
 writeFileSync('/site/wp-content/uploads/demo-waiting', '');
-await edit('Patch Cable', 'cwcc_bulk_tab');
+await edit('Wall Shelf', 'cwcc_bulk_tab');
 await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
 await admin.mouse.move(0, 0);
 await shoot(admin, 'bulk-availability', [productData], 8);
 
-await edit('Speaker Cable', 'cwcc_bulk_tab');
+await edit('Leather Belt', 'cwcc_bulk_tab');
 await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
 await admin.mouse.move(0, 0);
 await shoot(admin, 'bulk-availability-shared', [productData], 8);
-await edit('Patch Cable', 'cwcc_bulk_tab');
+await edit('Wall Shelf', 'cwcc_bulk_tab');
 await admin.locator('.cwcc-row').first().waitFor();
 await admin.waitForLoadState('networkidle');
 
-// More units for 3 m and 5 m, which customers wait for. The question is cancelled, so nothing is saved.
+// More units for 80 cm and 100 cm, which customers wait for. The question is cancelled, so nothing is saved.
 await admin.setViewportSize({ width: 1280, height: 900 });
 await admin.locator('.cwcc-row').nth(2).locator('[data-field="stock"]').fill('6');
 await admin.locator('.cwcc-row').nth(3).locator('[data-field="stock"]').fill('12');
@@ -226,7 +226,7 @@ await admin.setViewportSize({ width: 1280, height: 2600 });
 
 // Product page, before and after the quantity passes what is in stock.
 const buyer = await (await context()).newPage();
-await buyer.goto(`${base}/product/patch-cable/`);
+await buyer.goto(`${base}/product/wall-shelf/`);
 await buyer.waitForLoadState('networkidle');
 const summary = buyer.locator('.wp-block-column').filter({ has: buyer.locator('form.cart, form.wc-block-add-to-cart-with-options') }).last();
 await summary.getByText('In Stock', { exact: true }).waitFor();
@@ -238,7 +238,7 @@ await summary.getByText('Only 2 available to ship immediately').waitFor();
 await buyer.mouse.move(0, 0);
 await shoot(buyer, 'product-more-than-stock', details);
 
-// The availability banner, before anything is chosen and for a length that is made to order.
+// The availability banner, before anything is chosen and for a width that is made to order.
 const setExcerpt = (excerpt) =>
 	admin.evaluate(async (text) => {
 		const send = (path, options = {}) =>
@@ -246,24 +246,24 @@ const setExcerpt = (excerpt) =>
 				...options,
 				headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': window.wpApiSettings.nonce },
 			}).then((response) => response.json());
-		const [cable] = await send('?slug=patch-cable');
-		await send(`/${cable.id}`, { method: 'PUT', body: JSON.stringify({ short_description: text }) });
+		const [shelf] = await send('?slug=wall-shelf');
+		await send(`/${shelf.id}`, { method: 'PUT', body: JSON.stringify({ short_description: text }) });
 	}, excerpt);
 await setExcerpt('[cwcc_availability_banner]');
-await buyer.goto(`${base}/product/patch-cable/`);
+await buyer.goto(`${base}/product/wall-shelf/`);
 await buyer.waitForLoadState('networkidle');
 await buyer.click('.reset_variations');
-await summary.getByText('Some lengths ship immediately').waitFor();
+await summary.getByText('Some options ship immediately').waitFor();
 await buyer.mouse.move(0, 0);
 await buyer.waitForTimeout(500);
 await shoot(buyer, 'product-banner', details);
-await buyer.selectOption('select#length', '3 m');
+await buyer.selectOption('select#width', '80 cm');
 await summary.getByText('Current Production Lead Time').waitFor();
 await buyer.waitForTimeout(1000);
 await shoot(buyer, 'product-banner-made-to-order', details);
 await setExcerpt('');
 
-// A made-to-order table switches the cable, which is in stock, to made to order.
+// A made-to-order table switches the shelf, which is in stock, to made to order.
 const addToCart = async (page, slug, quantity = 1) => {
 	await page.goto(`${base}/product/${slug}/`);
 	await page.waitForLoadState('networkidle');
@@ -273,7 +273,7 @@ const addToCart = async (page, slug, quantity = 1) => {
 };
 const mixed = await (await context()).newPage();
 await addToCart(mixed, 'oak-side-table');
-await addToCart(mixed, 'patch-cable');
+await addToCart(mixed, 'wall-shelf');
 await mixed.goto(`${base}/cart/`);
 await mixed.getByText('Made to order because this order contains').first().waitFor();
 await mixed.waitForSelector('.cwcc-order-notice');
@@ -281,9 +281,9 @@ await mixed.waitForLoadState('networkidle');
 await mixed.waitForTimeout(1000);
 await shoot(mixed, 'cart-switched', [mixed.locator('.wp-block-woocommerce-cart')]);
 
-// Last, because it takes stock: more cables than are in stock, and what the order screen says about them.
+// Last, because it takes stock: more shelves than are in stock, and what the order screen says about them.
 const big = await (await context()).newPage();
-await addToCart(big, 'patch-cable', 6);
+await addToCart(big, 'wall-shelf', 6);
 await big.goto(`${base}/checkout/`);
 await big.waitForSelector('.cwcc-order-notice');
 await big.waitForLoadState('networkidle');
@@ -306,18 +306,18 @@ await shoot(
 	8
 );
 
-// The list of restock emails that are held back. Units that another program adds put both lengths on it.
-await edit('Patch Cable', 'inventory_options');
+// The list of restock emails that are held back. Units that another program adds put both widths on it.
+await edit('Wall Shelf', 'inventory_options');
 await admin.evaluate(async () => {
 	const send = (path, options = {}) =>
 		fetch(`/wp-json/wc/v3/products${path}`, {
 			...options,
 			headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': window.wpApiSettings.nonce },
 		}).then((response) => response.json());
-	const [cable] = await send('?slug=patch-cable');
-	for (const variation of await send(`/${cable.id}/variations`)) {
-		const units = { 'CABLE-3m': 6, 'CABLE-5m': 12 }[variation.sku];
-		if (units) await send(`/${cable.id}/variations/${variation.id}`, { method: 'PUT', body: JSON.stringify({ stock_quantity: units }) });
+	const [shelf] = await send('?slug=wall-shelf');
+	for (const variation of await send(`/${shelf.id}/variations`)) {
+		const units = { 'SHELF-80cm': 6, 'SHELF-100cm': 12 }[variation.sku];
+		if (units) await send(`/${shelf.id}/variations/${variation.id}`, { method: 'PUT', body: JSON.stringify({ stock_quantity: units }) });
 	}
 });
 await openTab('restock');

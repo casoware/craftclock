@@ -71,30 +71,30 @@ It is only the default for variations set to **Follow product**. A variation wit
 
 ### One number for all variations
 
-A cable comes in three lengths. You have a few of them in stock, and material for 20 more cables of any length.
+A belt comes in three sizes. You have a few of them in stock, and material for 20 more belts of any size.
 
-1. On the product's **Inventory** tab, set **Availability** to **In stock first, then made to order**. Its quantity is now called **Units that can be made, for all variations**. Enter 20. If the product had a quantity already, it stays as it is. Press **Update** before you turn on **Manage stock?** for a length, so that units of earlier orders go back to the number they came from.
-2. Leave the variations on **Follow product**. For a length with units in stock, turn on **Manage stock?** and enter how many, or type the number in the **In stock** column of the [Bulk availability](#many-variations) tab. Leave the others alone.
+1. On the product's **Inventory** tab, set **Availability** to **In stock first, then made to order**. Its quantity is now called **Units that can be made, for all variations**. Enter 20. If the product had a quantity already, it stays as it is. Press **Update** before you turn on **Manage stock?** for a size, so that units of earlier orders go back to the number they came from.
+2. Leave the variations on **Follow product**. For a size with units in stock, turn on **Manage stock?** and enter how many, or type the number in the **In stock** column of the [Bulk availability](#many-variations) tab. Leave the others alone.
 
-![Inventory tab of a Speaker Cable: Availability In stock first, then made to order, Units that can be made, for all variations 20](images/product-shared-quantity.png)
+![Inventory tab of a Leather Belt: Availability In stock first, then made to order, Units that can be made, for all variations 20](images/product-shared-quantity.png)
 
-| Length | In stock | Can be made | A shopper who buys 1 gets | A shopper who buys 5 gets |
+| Size | In stock | Can be made | A shopper who buys 1 gets | A shopper who buys 5 gets |
 |---|---|---|---|---|
-| 1 m | 3 | 20, shared | 1 from stock | 5 made to order |
-| 2 m | none | 20, shared | 1 made to order | 5 made to order |
-| 5 m | 1 | 20, shared | 1 from stock | 5 made to order |
+| S | 3 | 20, shared | 1 from stock | 5 made to order |
+| M | none | 20, shared | 1 made to order | 5 made to order |
+| L | 1 | 20, shared | 1 from stock | 5 made to order |
 
-![Bulk availability table of the Speaker Cable: 3 in stock for 1 m, none for 2 m, 1 for 5 m, and 20 that can be made in each row as plain text](images/bulk-availability-shared.png)
+![Bulk availability table of the Leather Belt: 3 in stock for S, none for M, 1 for L, and 20 that can be made in each row as plain text](images/bulk-availability-shared.png)
 
-- Each length sells its own units in stock first. After that, or without any, it sells units that can be made. Those count down in the one number of the product.
-- All lengths together never sell more than that number, also in one cart, at the same moment or in unpaid orders.
-- When the number is 0 or below, lengths with units in stock stay for sale, and the others are out of stock. The product is in stock as long as one length can be bought.
+- Each size sells its own units in stock first. After that, or without any, it sells units that can be made. Those count down in the one number of the product.
+- All sizes together never sell more than that number, also in one cart, at the same moment or in unpaid orders.
+- When the number is 0 or below, sizes with units in stock stay for sale, and the others are out of stock. The product is in stock as long as one size can be bought.
 - When an order is cancelled, each unit goes back to the number it came from.
-- When an order [has to be made anyway](#how-an-order-is-allocated), the units in stock stay there as far as the shared number allows. If that is too small for the whole cart, lengths without units in stock get it first.
-- WooCommerce's emails about low stock and no stock for the product are about the shared number. No email says that a length is sold out as long as it can be made.
+- When an order [has to be made anyway](#how-an-order-is-allocated), the units in stock stay there as far as the shared number allows. If that is too small for the whole cart, sizes without units in stock get it first.
+- WooCommerce's emails about low stock and no stock for the product are about the shared number. No email says that a size is sold out as long as it can be made.
 - Backorders are not used.
 
-A length with a choice of its own is different: **In stock only** sells its own units, **Made to order only** with **Manage stock?** on has its own number, and **In stock first, then made to order** has two. **Made to order only** without a number of its own uses the shared one, and so does **In stock only**, as with WooCommerce itself.
+A size with a choice of its own is different: **In stock only** sells its own units, **Made to order only** with **Manage stock?** on has its own number, and **In stock first, then made to order** has two. **Made to order only** without a number of its own uses the shared one, and so does **In stock only**, as with WooCommerce itself.
 
 If your product already has the number of units you can make as its stock quantity, changing the choice is the whole changeover. No number changes, not one below 0 either, and nobody is told that something is back.
 
@@ -133,17 +133,17 @@ Then:
 3. If that number is too small, the rest comes from the shelf. An item with 0 that can be made therefore stays in stock.
 4. **In stock only** items never switch. They ship with the rest.
 
-A Patch Cable with 2 in stock and 5 that can be made:
+A Wall Shelf with 2 in stock and 5 that can be made:
 
-| Cart | The cable is | Left in stock / can be made |
+| Cart | The item is | Left in stock / can be made |
 |---|---|---|
-| 1 cable | 1 from the shelf | 1 / 5 |
-| 1 cable and a made-to-order table | 1 made to order | 2 / 4 |
-| 3 cables | 3 made to order | 2 / 2 |
-| 6 cables | 5 made to order, 1 from the shelf | 1 / 0 |
-| 8 cables | Cannot be added. 7 is the most. | 2 / 5 |
+| 1 item | 1 from the shelf | 1 / 5 |
+| 1 item and a made-to-order table | 1 made to order | 2 / 4 |
+| 3 items | 3 made to order | 2 / 2 |
+| 6 items | 5 made to order, 1 from the shelf | 1 / 0 |
+| 8 items | Cannot be added. 7 is the most. | 2 / 5 |
 
-When the table is removed from the cart, the cable comes from the shelf again.
+When the table is removed from the cart, the item comes from the shelf again.
 
 If you ship a made-to-order unit from the shelf after all, lower **Quantity in stock** and raise **Can be made to order** by hand.
 
@@ -155,7 +155,7 @@ The examples use a lead time of `2-3 Weeks`. All wording [can be changed](settin
 
 Items with their own availability and items with the made-to-order tag get a text here. It shows no count of the units on the shelf. The [availability banner](storefront.md#availability-banner) can take its place, and works for all products.
 
-![Product page of a Patch Cable, 2 m, quantity 1, with the text In Stock](images/product-in-stock.png){ width="600" }
+![Product page of a Wall Shelf, 60 cm, quantity 1, with the text In Stock](images/product-in-stock.png){ width="600" }
 
 When the chosen quantity is more than the shelf holds, the text changes at once. In a grouped product, each row follows its own quantity.
 
@@ -175,7 +175,7 @@ The product page does not know what else is in the cart.
 
 When something in the cart could ship sooner in an order of its own, the made-to-order notice gets one more paragraph saying so.
 
-![Cart with a made-to-order table and a Patch Cable that was switched to made to order, with its note and the extra paragraph in the notice](images/cart-switched.png)
+![Cart with a made-to-order table and a Wall Shelf that was switched to made to order, with its note and the extra paragraph in the notice](images/cart-switched.png)
 
 If stock changes before the shopper places the order, and more of it would now be made than the shopper saw, checkout stops with "Availability has changed", names the items and asks to place the order again. It does the same with "The production lead time has changed" when you change the lead time in that moment and something in the order has to be made. What counts is what that checkout page showed, so other open tabs and devices do not matter.
 
@@ -209,7 +209,7 @@ Go to **Product data → Variations** and open the variation.
 
 The **Bulk availability** tab of a variable product lists every variation with its choice and the numbers it uses.
 
-![Bulk availability table with five lengths of the Patch Cable: three with both numbers, one with only Can be made, one without a limit](images/bulk-availability.png)
+![Bulk availability table with five widths of the Wall Shelf: three with both numbers, one with only Can be made, one without a limit](images/bulk-availability.png)
 
 - A row has a number only where its choice uses one: **In stock** for units on the shelf, **Can be made** for units with the lead time. **No limit** means that nothing is counted.
 - Edit single rows, or enter values in the top row and press **Apply** to fill all rows that use them.
@@ -240,7 +240,7 @@ In the editor, the row of each variation has a badge with its choice.
 
 The numbers go down when WooCommerce takes stock for an order: when it is paid, or set to processing, on hold or completed. The order screen shows how many units of each line were promised from the shelf and made to order, and an order note lists both numbers before and after.
 
-![Order screen of 6 Patch Cables: In stock 1, Made to order 5](images/admin-order-split.png)
+![Order screen of 6 Wall Shelves: In stock 1, Made to order 5](images/admin-order-split.png)
 
 | What happens | Effect on the numbers |
 |---|---|
