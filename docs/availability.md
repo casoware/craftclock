@@ -98,6 +98,8 @@ A length with a choice of its own is different: **In stock only** sells its own 
 
 If your product already has the number of units you can make as its stock quantity, changing the choice is the whole changeover. No number changes, not one below 0 either, and nobody is told that something is back.
 
+Two things to look at before: a variation on **Follow product** with a number of its own sells that number as units in stock from then on, whatever it counted before. And backorders are turned off for the product.
+
 ### Which quantity counts
 
 With **Stock management** on, the product has a quantity too. It is one number that several variations share. It is never added to a variation's own number.
