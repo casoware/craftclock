@@ -8,9 +8,9 @@ defined( 'ABSPATH' ) || exit;
 
 use Casoware\CraftClock\Stock;
 
-const IN_STOCK      = 'This cable is in stock for immediate shipment.';
-const MADE_TO_ORDER = 'This cable is made to order. Current Production Lead Time: 2-3 Weeks';
-const MIXED         = 'Some lengths ship immediately. Make a selection below.';
+const IN_STOCK      = 'This item is in stock for immediate shipment.';
+const MADE_TO_ORDER = 'This item is made to order. Current Production Lead Time: 2-3 Weeks';
+const MIXED         = 'Some options ship immediately. Make a selection below.';
 
 $managed = static fn( int $stock, string $backorders = 'no' ): array => array( 'manage_stock' => true, 'stock_quantity' => $stock, 'backorders' => $backorders );
 /** Give a product a mode, or null for the tag, and other properties. */
@@ -88,7 +88,7 @@ foreach ( array(
 set_settings( array( 'option_status' => false, 'banner_mixed_text' => '', 'lead_time' => '' ) );
 $mixed = $variable( array( array( 2, 5 ), $made, $sold_out ) );
 check( 'no status, no text for this state', array( '', array( '', '', '' ) ), array( $banner( $mixed ), $options( $mixed ) ) );
-check( 'no second line without a lead time', 'This cable is made to order.', $banner( bucket_product( 0, 1 ) ) );
+check( 'no second line without a lead time', 'This item is made to order.', $banner( bucket_product( 0, 1 ) ) );
 reset_store();
 
 // Two attributes: the status is in the first whose choice alone decides. An empty value is a variation for any.

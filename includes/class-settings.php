@@ -96,12 +96,12 @@ final class Settings {
 			'restock_made_to_order_to'  => 'made_to_order',
 			// Product page. The states of the banner are part of the keys, see Availability_Banner.
 			'banner_in_stock_icon'      => '🚚',
-			'banner_in_stock_text'      => __( 'This cable is in stock for immediate shipment.', 'casoware-craftclock' ),
+			'banner_in_stock_text'      => __( 'This item is in stock for immediate shipment.', 'casoware-craftclock' ),
 			'banner_made_to_order_icon' => '⏱️',
-			'banner_made_to_order_text' => __( 'This cable is made to order.', 'casoware-craftclock' ),
+			'banner_made_to_order_text' => __( 'This item is made to order.', 'casoware-craftclock' ),
 			'banner_lead_time_text'     => __( 'Current Production Lead Time: {lead_time}', 'casoware-craftclock' ),
 			'banner_mixed_icon'         => '📦',
-			'banner_mixed_text'         => __( 'Some lengths ship immediately. Make a selection below.', 'casoware-craftclock' ),
+			'banner_mixed_text'         => __( 'Some options ship immediately. Make a selection below.', 'casoware-craftclock' ),
 			'banner_style_mode'         => 'custom',
 			'banner_style'              => array_merge(
 				$style,
@@ -557,7 +557,7 @@ final class Settings {
 				self::render_group_row(
 					'cwcc-option-status',
 					__( 'Status', 'casoware-craftclock' ),
-					__( 'For example “2 m · In Stock”. Only when the variations differ. With several dropdowns, only in the first one whose choice alone decides. Themes that replace the dropdown with buttons may not show it.', 'casoware-craftclock' ),
+					__( 'For example “Large · In Stock”. Only when the variations differ. With several dropdowns, only in the first one whose choice alone decides. Themes that replace the dropdown with buttons may not show it.', 'casoware-craftclock' ),
 					static fn() => self::render_checkbox( 'option_status', __( 'Show in each choice whether it is in stock or made to order', 'casoware-craftclock' ), $settings['option_status'] )
 				);
 				?>
