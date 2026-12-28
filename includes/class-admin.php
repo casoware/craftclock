@@ -539,7 +539,7 @@ final class Admin {
 		);
 		$fresh ??= $product;
 		$chosen  = $change['availability'][1] ?? null;
-		$stock   = $fresh->get_stock_quantity( 'edit' );
+		$stock   = true === $fresh->get_manage_stock( 'edit' ) ? $fresh->get_stock_quantity( 'edit' ) : null; // An old number can still be stored.
 		$stored  = array(
 			'availability' => Stock::get_own_mode( $fresh ),
 			'stock'        => null === $stock ? '' : (string) wc_stock_amount( $stock ),
