@@ -145,6 +145,21 @@ final class Stock {
 	}
 
 	/**
+	 * The same as get_shared_id() for the ID of a variation, from the stored values. Loads no product.
+	 */
+	public static function get_shared_id_of( int $variation_id ): int {
+		$parent = (int) wp_get_post_parent_id( $variation_id );
+		return self::has_pool_meta( $parent ) && self::shares_pool( (string) get_post_meta( $variation_id, self::MODE_META, true ), 'yes' === get_post_meta( $variation_id, '_manage_stock', true ) ) ? $parent : 0;
+	}
+
+	/**
+	 * Whether a variation with this stored choice sells units of the pool, if its product has one.
+	 */
+	public static function shares_pool( string $mode, bool $is_counted ): bool {
+		return ! in_array( $mode, self::MODES, true ) || ( ! $is_counted && 'buckets' !== $mode );
+	}
+
+	/**
 	 * Whether all units of an item come from the pool, because it has no count of its own.
 	 */
 	public static function has_pool_only( \WC_Product $product ): bool {

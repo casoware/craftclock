@@ -1883,7 +1883,7 @@ final class Order_Stock {
 	/**
 	 * The product whose pool the made-to-order units of a line came from, 0 for the item's own count.
 	 */
-	private static function get_pool_id( \WC_Order_Item_Product $item ): int {
+	public static function get_pool_id( \WC_Order_Item_Product $item ): int {
 		$id = (int) $item->get_meta( self::POOL_META );
 		return $id ?: ( self::has_taken_from_product( $item ) ? $item->get_product_id() : 0 );
 	}

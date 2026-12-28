@@ -8,6 +8,9 @@
  *   of stock. true after a yes, false after a no and while the question is open, otherwise the value passed in;
  * - action cwcc_tell_waiting_customers( int $product_id ): tell them now, somebody said yes.
  *
+ * When the variations of a product share its number of units that can be made, they come back together. That is one question
+ * and one row of the list, about the product, for the customers of all these variations.
+ *
  * An answer counts for one request and is not stored. Whatever changes the stock without an answer puts the item on a list,
  * which decides nothing by itself. With the setting "restock_emails" on "send" only the answers of API clients count.
  *
@@ -19,7 +22,10 @@ namespace Casoware\CraftClock;
 defined( 'ABSPATH' ) || exit;
 
 final class Waiting_Customers {
-	/** On the item while its question is open: "since", a time, and "order", a number, or "api" where that is known. */
+	/**
+	 * On the item while its question is open: "since", a time, "order", a number, or "api" where that is known, and "pool" when
+	 * the units that can be made for its product brought it back.
+	 */
 	private const QUESTION_META = '_cwcc_waiting_question';
 
 	/** Fields of the forms: yes or no, and the IDs of the items the question named. */
@@ -35,6 +41,9 @@ final class Waiting_Customers {
 	/** @var array<int, bool> Answers for this request. */
 	private static array $answers = array();
 	private static bool $is_form_read = false;
+
+	/** @var array<int, true> Variations whose answer was given for their product and is about its shared units. */
+	private static array $inherited = array();
 
 	/** @var array<int, ?array> What an item offered before this request changed it. Null when nobody waits for it. */
 	private static array $before = array();
@@ -107,6 +116,39 @@ final class Waiting_Customers {
 	}
 
 	/**
+	 * The same for a product and the variations that sell its units that can be made, together.
+	 */
+	public static function count_all( int $product_id ): ?int {
+		$count = self::count( $product_id );
+		return null !== $count && Stock::has_pool_meta( $product_id ) ? self::count_each( $product_id, array( $product_id, ...self::get_sharing( $product_id ) ) ) : $count;
+	}
+
+	/**
+	 * @param int   $product_id Variable product.
+	 * @param int[] $ids        The product and variations of it, or some of these.
+	 */
+	private static function count_each( int $product_id, array $ids ): int {
+		$variations = count( array_diff( $ids, array( $product_id ) ) );
+		return array_sum( array_map( array( __CLASS__, 'count' ), $ids ) ) - max( 0, $variations - 1 ) * Back_In_Stock_Notifier::count_people_of_parent( $product_id );
+	}
+
+	/**
+	 * @return int[] Public variations that sell the units that can be made for their product.
+	 */
+	private static function get_sharing( int $product_id ): array {
+		$rows = array_filter( Stock::read_variations( $product_id ), static fn( $row ): bool => 'publish' === $row->post_status && Stock::shares_pool( (string) $row->mode, 'yes' === $row->managed ) );
+		return array_map( 'intval', array_column( $rows, 'ID' ) );
+	}
+
+	/**
+	 * The product to ask about when its shared units are what brings an item back. 0 when it has none, or the item uses none.
+	 */
+	private static function get_group( int $id ): int {
+		$product_id = Stock::has_pool_meta( $id ) ? $id : Stock::get_shared_id_of( $id );
+		return $product_id && Stock::get_pool_quantity( $product_id ) > 0 ? $product_id : 0;
+	}
+
+	/**
 	 * Whether a connected plugin has to wait for an answer.
 	 */
 	private static function is_asking(): bool {
@@ -138,7 +180,10 @@ final class Waiting_Customers {
 	 */
 	private static function get_answer( int $product_id ): ?bool {
 		self::read_form();
-		return self::$is_repair ? null : self::$answers[ $product_id ] ?? null;
+		if ( self::$is_repair || ( isset( self::$inherited[ $product_id ] ) && ! self::get_group( $product_id ) ) ) {
+			return null;
+		}
+		return self::$answers[ $product_id ] ?? null;
 	}
 
 	/**
@@ -148,7 +193,7 @@ final class Waiting_Customers {
 	 * @param bool|null $answer Null for no answer.
 	 */
 	public static function set_answer( \WC_Product $product, ?bool $answer ): void {
-		unset( self::$answers[ $product->get_id() ] );
+		unset( self::$answers[ $product->get_id() ], self::$inherited[ $product->get_id() ] );
 		if ( null === $answer || null === self::count( $product->get_id() ) ) {
 			return;
 		}
@@ -158,8 +203,12 @@ final class Waiting_Customers {
 		} elseif ( $product->is_type( 'variable' ) ) {
 			foreach ( $product->get_children() as $id ) {
 				$variation = $answer ? wc_get_product( $id ) : null;
-				if ( ! $answer || ( $variation && true === $product->managing_stock() && ! $variation->get_manage_stock( 'edit' ) ) ) {
+				$is_shared = $answer && Stock::get_shared_id_of( $id );
+				if ( ! $answer || $is_shared || ( $variation && true === $product->managing_stock() && ! $variation->get_manage_stock( 'edit' ) ) ) {
 					self::$answers += array( $id => $answer );
+					if ( $is_shared ) {
+						self::$inherited[ $id ] = true;
+					}
 				}
 			}
 		}
@@ -170,7 +219,7 @@ final class Waiting_Customers {
 	 */
 	public static function follow_answer( int $product_id ): void {
 		foreach ( array_keys( self::$answers, true, true ) as $id ) {
-			if ( $id === $product_id || wp_get_post_parent_id( $id ) === $product_id ) {
+			if ( ( $id === $product_id || wp_get_post_parent_id( $id ) === $product_id ) && self::get_answer( $id ) ) {
 				self::tell( $id );
 			}
 		}
@@ -190,7 +239,8 @@ final class Waiting_Customers {
 			$repair();
 		} finally {
 			self::$is_repair = false;
-			foreach ( $again ? array_filter( array( $id, (int) wp_get_post_parent_id( $id ) ) ) : array() as $one ) {
+			$ids = $again ? array_filter( array( $id, (int) wp_get_post_parent_id( $id ), ...( Stock::has_pool_meta( $id ) ? self::get_sharing( $id ) : array() ) ) ) : array();
+			foreach ( $ids as $one ) {
 				if ( self::count( $one ) && self::read_offer( $one )['for_sale'] ) {
 					self::ask( $one );
 				}
@@ -282,7 +332,8 @@ final class Waiting_Customers {
 	 * What a shopper can get, from the stored values. An item is listed when only its stock or its product can keep it
 	 * from being for sale.
 	 *
-	 * @return array{listed: bool, for_sale: bool, backorder: bool, ready: float, made_to_order: int, state: string, name: string}
+	 * @return array{listed: bool, for_sale: bool, backorder: bool, ready: float, made_to_order: int, shares: bool, number: int, state: string, name: string}
+	 *         "shares" says whether it sells the units that can be made for the whole product, "number" is the count of the product.
 	 */
 	private static function read_offer( int $id ): array {
 		Stock::forget_caches( $id );
@@ -294,19 +345,34 @@ final class Waiting_Customers {
 				'backorder'     => false,
 				'ready'         => 0.0,
 				'made_to_order' => 0,
+				'shares'        => false,
+				'number'        => 0,
 				'state'         => 'out_of_stock',
 				'name'          => '',
 			);
 		}
 		// WooCommerce lets a merchant buy what is not published yet.
 		$is_listed = 'publish' === $product->get_status() && $product->is_purchasable();
+		$is_pool   = Stock::is_pool( $product );
+		$number    = Stock::get_pool_quantity( $product->get_parent_id() ?: $id );
+		$is_shared = $is_pool || Stock::get_shared_id( $product );
 		return array(
 			'listed'        => $is_listed,
 			'for_sale'      => $is_listed && $product->is_in_stock() && ( ! $product->get_parent_id() || 'publish' === get_post_status( $product->get_parent_id() ) ),
 			'backorder'     => 'onbackorder' === $product->get_stock_status(),
-			'ready'         => $product->managing_stock() ? (float) $product->get_stock_quantity() : 0.0,
-			'made_to_order' => Stock::is_bucket( $product ) ? Stock::get_made_to_order_quantity( $product ) : 0,
-			'state'         => $product->is_type( 'variable' ) ? '' : Stock::get_state( $product ),
+			'ready'         => match ( true ) {
+				$is_pool || Stock::has_pool_only( $product ) => 0.0,
+				(bool) $product->managing_stock()            => (float) $product->get_stock_quantity(),
+				default                                      => 0.0,
+			},
+			'made_to_order' => match ( true ) {
+				$is_shared                   => $number,
+				Stock::is_bucket( $product ) => Stock::get_made_to_order_quantity( $product ),
+				default                      => 0,
+			},
+			'shares'        => (bool) $is_shared,
+			'number'        => $number,
+			'state'         => $is_pool && $number > 0 ? 'made_to_order' : ( $product->is_type( 'variable' ) ? '' : Stock::get_state( $product ) ),
 			'name'          => html_entity_decode( wp_strip_all_tags( $product->get_title() . ( $product->is_type( 'variation' ) ? ' - ' . Admin::variation_name( $product ) : '' ) ), ENT_QUOTES ),
 		);
 	}
@@ -349,14 +415,20 @@ final class Waiting_Customers {
 	public static function settle(): void {
 		foreach ( array_filter( self::$before ) as $id => $before ) {
 			$offer   = self::read_offer( $id );
-			$is_more = ! $before['for_sale'] || $offer['ready'] > $before['ready'] || $offer['made_to_order'] > $before['made_to_order'] || ( $before['backorder'] && ! $offer['backorder'] );
+			$is_more = ! $before['for_sale'];
+			if ( $before['shares'] !== $offer['shares'] ) {
+				// The same number means something else now. That gives nobody more units.
+				$is_more = $is_more || $offer['number'] > $before['number'];
+			} else {
+				$is_more = $is_more || $offer['ready'] > $before['ready'] || $offer['made_to_order'] > $before['made_to_order'] || ( $before['backorder'] && ! $offer['backorder'] );
+			}
 			if ( ! $offer['for_sale'] || ! $is_more ) {
 				continue; // Also with a yes: the variation panels were saved and told in a request of their own.
 			}
 			match ( self::get_answer( $id ) ) {
 				true  => self::tell( $id ),
 				false => delete_post_meta( $id, self::QUESTION_META ),
-				null  => self::ask( $id ),
+				null  => self::ask( $id, $before['for_sale'] && $offer['number'] <= $before['number'] ),
 			};
 		}
 	}
@@ -364,18 +436,27 @@ final class Waiting_Customers {
 	/**
 	 * Put an item on the list, right when its message is held back. Of two requests at the same moment both may do it:
 	 * it is one entry, and an answer removes both.
+	 *
+	 * @param bool $is_own Whether only the item has more units, not its product for all variations.
 	 */
-	private static function ask( int $id ): void {
+	private static function ask( int $id, bool $is_own = false ): void {
 		if ( ! self::is_asking() || ! self::count( $id ) ) {
 			return;
 		}
-		$row = array( 'since' => time() );
+		$row = array( 'since' => time() ) + ( ! $is_own && self::get_group( $id ) ? array( 'pool' => true ) : array() );
 		if ( '' !== self::$order_number ) {
 			$row['order'] = self::$order_number;
 		} elseif ( self::$has_api_key ) {
 			$row['api'] = true;
 		}
-		add_post_meta( $id, self::QUESTION_META, $row, true );
+		if ( ! add_post_meta( $id, self::QUESTION_META, $row, true ) && isset( $row['pool'] ) && ! self::is_about_pool( $id ) ) {
+			update_post_meta( $id, self::QUESTION_META, $row );
+		}
+	}
+
+	private static function is_about_pool( int $id ): bool {
+		$row = get_post_meta( $id, self::QUESTION_META, true );
+		return is_array( $row ) && isset( $row['pool'] );
 	}
 
 	/**
@@ -404,7 +485,8 @@ final class Waiting_Customers {
 		$names = array();
 		foreach ( self::$named as $id ) {
 			if ( ! isset( self::$told[ $id ] ) && self::count( $id ) ) {
-				$names[ $id ] = self::read_offer( $id );
+				$one           = self::get_group( $id ) ?: $id;
+				$names[ $one ] = self::read_offer( $one );
 			}
 		}
 		self::$named = array();
@@ -514,7 +596,9 @@ final class Waiting_Customers {
 		return $items ? array(
 			'items'     => $items,
 			'product'   => $product_id,
+			'name'      => self::read_offer( $product_id )['name'],
 			'published' => 'publish' === get_post_status( $product_id ),
+			'repeated'  => Back_In_Stock_Notifier::count_people_of_parent( $product_id ),
 			'action'    => self::REFRESH_ACTION,
 			'nonce'     => wp_create_nonce( self::REFRESH_ACTION ),
 		) : array();
@@ -530,6 +614,19 @@ final class Waiting_Customers {
 		foreach ( $order instanceof \WC_Order ? $order->get_items() : array() as $line_id => $line ) {
 			$product = $line->get_meta( '_reduced_stock' ) ? $line->get_product() : null;
 			if ( ! $product ) {
+				continue;
+			}
+			$pool = Order_Stock::get_pool_id( $line ) ?: ( Stock::has_pool_only( $product ) ? $product->get_parent_id() : 0 );
+			if ( Stock::has_pool_meta( $pool ) ) {
+				// The units come back for all variations that share them: one question, about the product.
+				$items = array_filter( self::get_items( $pool ), static fn( array $item ): bool => ! $item['for_sale'] && $item['shares'] );
+				if ( $items ) {
+					$lines[ $line_id ][] = array(
+						'id'      => implode( ',', array_keys( $items ) ),
+						'name'    => self::read_offer( $pool )['name'],
+						'waiting' => self::count_each( $pool, array_keys( $items ) ),
+					);
+				}
 				continue;
 			}
 			$owner = $product->get_stock_managed_by_id();
@@ -569,6 +666,9 @@ final class Waiting_Customers {
 				$items[ $id ] = self::read_offer( $id ) + array(
 					'waiting' => $count,
 					'shared'  => $item && 'parent' === $item->managing_stock(),
+					// Whether it sells the units that can be made for the whole product when that has them, and its own units.
+					'follows' => $item && $item->is_type( 'variation' ) && Stock::shares_pool( (string) $item->get_meta( Stock::MODE_META, true, 'edit' ), true === $item->get_manage_stock( 'edit' ) ),
+					'own'     => $item && true === $item->get_manage_stock( 'edit' ) ? (float) $item->get_stock_quantity( 'edit' ) : 0.0,
 					'sold_as' => $item && Stock::is_made_to_order( $item ) ? 'made_to_order' : 'ready_to_ship',
 				);
 			}
@@ -594,7 +694,8 @@ final class Waiting_Customers {
 	 * Items whose question is open: they are for sale and somebody waits. Runs on every admin page for the menu, so it
 	 * reads only items on the list and loads no products.
 	 *
-	 * @return int[]
+	 * @return array<int, int[]> For each row the items that it asks about, by the item it names. That is the product itself for
+	 *                           the variations that sell its units that can be made.
 	 */
 	private static function get_open(): array {
 		if ( ! self::is_asking() || ! current_user_can( 'edit_products' ) ) {
@@ -627,12 +728,17 @@ final class Waiting_Customers {
 			)
 		);
 		_prime_post_caches( array_filter( array( ...array_keys( $parents ), ...array_values( $parents ) ) ), false, false );
-		return array_values(
-			array_filter(
-				array_keys( $parents ),
-				static fn( int $id ): bool => ( ! $parents[ $id ] || 'publish' === get_post_status( $parents[ $id ] ) ) && current_user_can( 'edit_post', $id ) && self::count( $id )
-			)
+		$open   = array_filter(
+			array_keys( $parents ),
+			static fn( int $id ): bool => ( ! $parents[ $id ] || 'publish' === get_post_status( $parents[ $id ] ) ) && current_user_can( 'edit_post', $id ) && self::count( $id )
 		);
+		$groups = array_combine( $open, array_map( array( __CLASS__, 'get_group' ), $open ) );
+		$shared = array_flip( array_filter( array_map( static fn( int $id ): int => self::is_about_pool( $id ) ? $groups[ $id ] : 0, $open ) ) );
+		$rows   = array();
+		foreach ( $groups as $id => $group ) {
+			$rows[ isset( $shared[ $group ] ) ? $group : $id ][] = $id;
+		}
+		return $rows;
 	}
 
 	/**
@@ -671,7 +777,7 @@ final class Waiting_Customers {
 
 		$open  = self::get_open();
 		$items = array();
-		foreach ( array_slice( $open, 0, self::ROWS_PER_PAGE ) as $id ) {
+		foreach ( array_keys( array_slice( $open, 0, self::ROWS_PER_PAGE, true ) ) as $id ) {
 			$items[ $id ] = self::read_offer( $id );
 		}
 		$items  = self::tell_apart( $items );
@@ -707,9 +813,9 @@ final class Waiting_Customers {
 					<?php foreach ( $items as $id => $item ) : ?>
 						<tr>
 							<td><a href="<?php echo esc_url( (string) get_edit_post_link( wp_get_post_parent_id( $id ) ?: $id ) ); ?>"><?php echo esc_html( $item['name'] ); ?></a></td>
-							<td data-label="<?php esc_attr_e( 'Waiting', 'casoware-craftclock' ); ?>"><?php echo esc_html( number_format_i18n( self::count( $id ) ) ); ?></td>
+							<td data-label="<?php esc_attr_e( 'Waiting', 'casoware-craftclock' ); ?>"><?php echo esc_html( number_format_i18n( self::count_each( $id, $open[ $id ] ) ) ); ?></td>
 							<td data-label="<?php esc_attr_e( 'Now', 'casoware-craftclock' ); ?>"><?php echo esc_html( self::describe_offer( $item ) ); ?></td>
-							<td data-label="<?php esc_attr_e( 'Since', 'casoware-craftclock' ); ?>"><?php echo esc_html( self::describe_question( $id ) ); ?></td>
+							<td data-label="<?php esc_attr_e( 'Since', 'casoware-craftclock' ); ?>"><?php echo esc_html( self::describe_question( $open[ $id ][0] ) ); ?></td>
 							<td>
 								<?php
 								$button( (string) $id, 'yes', $yes, "$yes: {$item['name']}" );
@@ -787,15 +893,20 @@ final class Waiting_Customers {
 
 		$told   = 0;
 		$missed = 0;
+		$open   = self::get_open();
 		foreach ( $answers as $id => $answer ) {
 			$id = absint( $id );
 			if ( ! current_user_can( 'edit_post', $id ) || ! in_array( $answer, array( 'yes', 'no' ), true ) ) {
 				continue;
 			}
-			// Of two people who answer at the same moment, only one removes the question.
-			$is_first = delete_post_meta( $id, self::QUESTION_META );
+			$is_told = false;
+			foreach ( $open[ $id ] ?? array( $id ) as $one ) {
+				// Of two people who answer at the same moment, only one removes the question.
+				$is_first = delete_post_meta( $one, self::QUESTION_META );
+				$is_told  = ( $is_first && 'yes' === $answer && self::tell( $one ) ) || $is_told;
+			}
 			if ( 'yes' === $answer ) {
-				$is_first && self::tell( $id ) ? ++$told : ++$missed;
+				$is_told ? ++$told : ++$missed;
 			}
 		}
 

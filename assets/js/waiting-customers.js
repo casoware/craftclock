@@ -90,7 +90,13 @@
 					});
 				}
 			});
-			return $.map(found, function (item) { return item; });
+			// An item that is in the question about all variations of its product needs no other.
+			return $.map(found, function (item) {
+				var isPart = Object.keys(found).some(function (ids) {
+					return ids !== String(item.id) && -1 !== $.inArray(String(item.id), ids.split(','));
+				});
+				return isPart ? null : item;
+			});
 		}
 
 		/*
@@ -183,6 +189,21 @@
 			return counted ? number(stock) <= 0 : 'onbackorder' === status;
 		}
 
+		/* Whether a variation will sell the units that can be made for the whole product, and how many there are then. */
+		function usesPool(mode, counted) {
+			return isVariable() && 'buckets' === $('#cwcc_product_availability').val() && ('follow' === mode || (!counted && 'buckets' !== mode));
+		}
+
+		function poolSize() {
+			return Math.max(0, number($('#_stock').val()));
+		}
+
+		/* The offer of a variation with its own units and those of the product. */
+		function readShared(ready) {
+			var pool = poolSize();
+			return { state: ready > 0 ? 'ready_to_ship' : pool > 0 ? 'made_to_order' : 'out_of_stock', ready: ready, made: pool, backorder: false, shares: true };
+		}
+
 		function sharedStock() {
 			return isVariable() && $('#_manage_stock').is(':checked') ? $('#_stock').val() : 0;
 		}
@@ -201,6 +222,9 @@
 			if (!$panel.find('[name^="variable_enabled"]').is(':checked') || !value($panel, '[name^="variable_regular_price"]')) {
 				return null;
 			}
+			if (usesPool(value($panel, '.cwcc-variation-mode'), $panel.find('.variable_manage_stock').is(':checked'))) {
+				return readShared($panel.find('.variable_manage_stock').is(':checked') ? number(value($panel, '[name^="variable_stock["]')) : 0);
+			}
 			return read(
 				$panel.find('.cwcc-summary'),
 				value($panel, '.cwcc-variation-mode'),
@@ -213,6 +237,9 @@
 		function readRow($row) {
 			var $stock = $row.find('[data-field="stock"]');
 			var item = data.items[$row.attr('data-id')];
+			if (item && item.listed && usesPool(value($row, '[data-field="availability"]'), '1' === $row.attr('data-managed'))) {
+				return readShared($stock.is(':enabled') ? number($stock.val()) : 0);
+			}
 			return item && item.listed && read(
 				$row.find('.cwcc-summary'),
 				value($row, '[data-field="availability"]'),
@@ -236,12 +263,33 @@
 			return !(button && 'save-post' === button.id) && !(date('') > date('cur_'));
 		}
 
+		/* The variations that sell the units that can be made for the whole product become one question about the product. */
+		function joinShared(found) {
+			var others = [];
+			var all = { id: [], name: data.name, waiting: 0, offer: { state: 'made_to_order' }, parts: [] };
+			var variations = 0;
+			$.each(found, function (i, item) {
+				if (!item.offer.shares && item.id !== data.product) {
+					others.push(item);
+					return;
+				}
+				all.id.push(item.id);
+				all.parts.push(item);
+				all.waiting += item.waiting;
+				variations += item.id === data.product ? 0 : 1;
+			});
+			all.waiting -= Math.max(0, variations - 1) * data.repeated; // People who wait for any variation.
+			all.id = all.id.join(',');
+			return [all].concat(others);
+		}
+
 		/* Items that somebody waits for, and that this save makes available or gives more units. */
 		function findItems(onlyPanels, button) {
 			var isPublic = onlyPanels ? data.published : willBePublic(button);
 			var offers = {};
 			var found = [];
 			var anyVariation = false;
+			var isAboutPool = false;
 
 			if (!isPublic) {
 				return found;
@@ -251,7 +299,9 @@
 					// Variations that are not on the page change only with the stock of the product, or with its publication.
 					$.each(data.items, function (id, item) {
 						var stock = item.shared ? number(sharedStock()) : item.ready;
-						if (Number(id) !== data.product && item.listed && ('out_of_stock' !== item.state || stock > item.ready)) {
+						if (Number(id) !== data.product && item.follows && 'buckets' === $('#cwcc_product_availability').val()) {
+							offers[id] = item.listed && readShared(item.own);
+						} else if (Number(id) !== data.product && item.listed && ('out_of_stock' !== item.state || stock > item.ready)) {
 							offers[id] = { state: 'out_of_stock' === item.state ? item.sold_as : item.state, ready: stock, made: item.made_to_order, backorder: item.backorder };
 						}
 					});
@@ -271,22 +321,36 @@
 			$.each(offers, function (id, offer) {
 				var item = data.items[id];
 				var available = offer && 'out_of_stock' !== offer.state;
+				var isRaised = item && poolSize() > item.number;
+				var isMore;
 				anyVariation = anyVariation || (available && Number(id) !== data.product);
-				if (item && available && (!item.for_sale || offer.ready > item.ready || offer.made > item.made_to_order || (item.backorder && !offer.backorder))) {
+				if (!item || !available) {
+					return;
+				}
+				if (Boolean(offer.shares) !== item.shares) {
+					isMore = isRaised; // The same number means something else now. That gives nobody more units.
+				} else {
+					isMore = offer.ready > item.ready || offer.made > item.made_to_order || (item.backorder && !offer.backorder);
+				}
+				if (!item.for_sale || isMore) {
 					found.push({ id: Number(id), name: item.name, waiting: item.waiting, offer: offer });
+					isAboutPool = isAboutPool || (offer.shares && offer.made > 0 && (!item.for_sale || isRaised));
 				}
 			});
 			// A product as a whole becomes available with its first variation.
 			if (isVariable() && data.items[data.product] && !data.items[data.product].for_sale && anyVariation) {
 				found.unshift({ id: data.product, name: data.items[data.product].name, waiting: data.items[data.product].waiting, offer: { state: '' } });
 			}
-			return found;
+			return isAboutPool ? joinShared(found) : found;
 		}
 
 		/* Whether the answer that was given for the product is about these items, as they are now. */
 		function isAnswered(items) {
-			var known = given ? $.map(given.items, JSON.stringify) : [];
-			return given && $.grep(items, function (item) { return -1 === $.inArray(JSON.stringify(item), known); }).length === 0;
+			var split = function (list) {
+				return $.map(list, function (item) { return item.parts || item; });
+			};
+			var known = given ? $.map(split(given.items), JSON.stringify) : [];
+			return given && $.grep(split(items), function (item) { return -1 === $.inArray(JSON.stringify(item), known); }).length === 0;
 		}
 
 		/* ---- Update and Publish ---- */

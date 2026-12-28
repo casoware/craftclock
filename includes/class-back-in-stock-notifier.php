@@ -125,6 +125,17 @@ final class Back_In_Stock_Notifier {
 	}
 
 	/**
+	 * People who wait for any variation of a product. add_count() has them for each variation, and each gets one mail.
+	 */
+	public static function count_people_of_parent( int $product_id ): int {
+		if ( ! self::$is_connected || ! self::tells_people_of_parent() ) {
+			return 0;
+		}
+		self::add_count( 0, 0 );
+		return self::$counts[ $product_id ] ?? 0;
+	}
+
+	/**
 	 * For a variable product the notifier sends nothing. It goes on to the variations with the stock of the product then, and
 	 * asks for each of them.
 	 *

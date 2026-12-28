@@ -434,7 +434,7 @@ final class Adjustments {
 					'made_to_order_quantity' => null === Rest::get_quantity( $product ) ? null : $units['made_to_order'],
 					'state'                  => Stock::get_state( $product ),
 					'stock_status'           => $product->get_stock_status(),
-					'waiting_customers'      => Waiting_Customers::count( $change['id'] ),
+					'waiting_customers'      => Waiting_Customers::count_all( $change['id'] ),
 				)
 			);
 		}

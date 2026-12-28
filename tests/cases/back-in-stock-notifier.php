@@ -210,6 +210,33 @@ check( 'any variation with the check for the product: refused, and a notice', ar
 $option( 'variable_product_stock_check', null );
 $option( 'variable_any_variation_backinstock', null );
 
+// Variations that share one number of units that can be made. Each person gets one mail, after one answer.
+$row = static fn( WC_Product $product ): ?string => preg_match( "/<td data-label=\"Waiting\">(\d+)<\/td>(?:(?!<tr>).)*name=\"answer\[{$product->get_id()}\]\"/s", $list(), $match ) ? $match[1] : null;
+foreach ( array( '' => 5, '1' => 7 ) as $any => $people ) {
+	$option( 'variable_any_variation_backinstock', $any ?: null );
+	list( $parent, $all ) = pool_product( 0, array( 'a' => null, 'b' => 0, 'c' => null ) );
+	WC_Product_Variable::sync( $parent->get_id() );
+	$sign_up( $all['a'], 3 );
+	$sign_up( $all['b'], 2 );
+	$sign_up( $all['a'], 2, true ); // For any variation. Without the setting they get nothing, as ever.
+	$save( $parent, 5 );
+	check( "shared$any: one row, nobody told", array( 0, (string) $people, false, false ), array( $sent(), $row( $parent ), $asked( $all['a'] ), $asked( $all['b'] ) ) );
+	$click( $parent, 'no' );
+	check( "shared$any: no", array( 0, false ), array( $sent(), $asked( $parent ) ) );
+	$save( $parent, 0 );
+	$save( $parent, 4 );
+	$click( $parent, 'yes' );
+	check( "shared$any: each once", array( $people, 0, false ), array( $sent(), $sent(), $asked( $parent ) ) );
+	$save( $parent, 0 );
+	$save( $parent, 4 );
+	check( "shared$any: nobody again", array( 0, false, false ), array( $sent(), $asked( $parent ), str_contains( $page(), $error ) ) );
+	$sign_up( $all['c'], 2 );
+	rest_api( $key, 'PUT', "products/{$parent->get_id()}", array( 'stock_quantity' => 0 ) );
+	rest_api( $key, 'PUT', "products/{$parent->get_id()}", array( 'stock_quantity' => 3, 'casoware_craftclock' => array( 'tell_waiting_customers' => true ) ) );
+	check( "shared$any: API, yes", array( 2, 0, false ), array( $sent(), $sent(), $asked( $parent ) ) );
+}
+$option( 'variable_any_variation_backinstock', null );
+
 // Fair Sending: as many people as units.
 $option( 'enable_fcfs_notification', '1' );
 $item = $simple();

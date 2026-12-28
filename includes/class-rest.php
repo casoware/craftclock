@@ -124,7 +124,7 @@ final class Rest {
 				'pool'                   => self::get_pool( $product ),
 				'state'                  => Stock::get_state( $product ),
 				'warning'                => self::get_warning( $product ),
-				'waiting_customers'      => Waiting_Customers::count( $product->get_id() ),
+				'waiting_customers'      => Waiting_Customers::count_all( $product->get_id() ),
 			);
 		}
 

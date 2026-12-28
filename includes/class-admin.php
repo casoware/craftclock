@@ -253,7 +253,7 @@ final class Admin {
 	 */
 	public static function watch_list_edit( $product_id ): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended
-		if ( ! Stock::has_bucket_meta( (int) $product_id ) && ! Stock::has_pool_meta( (int) $product_id ) ) {
+		if ( ! Stock::has_bucket_meta( (int) $product_id ) && ! Stock::has_pool_meta( (int) $product_id ) && empty( $_REQUEST['cwcc_bulk_edit_availability'] ) ) {
 			return;
 		}
 		if ( ! empty( $_REQUEST['woocommerce_quick_edit'] ) ) {
