@@ -71,26 +71,26 @@ It is only the default for variations set to **Follow product**. A variation wit
 
 ### One number for all variations
 
-A cable comes in three lengths. You have a few finished ones on the shelf, and material for 20 more cables of any length.
+A cable comes in three lengths. You have a few of them in stock, and material for 20 more cables of any length.
 
 1. On the product's **Inventory** tab, set **Availability** to **In stock first, then made to order**. Its quantity is now called **Units that can be made, for all variations**. Enter 20. If the product had a quantity already, it stays as it is.
-2. Leave the variations on **Follow product**. For a length with finished cables, turn on **Manage stock?** and enter how many, or type the number in the **In stock** column of the [Bulk availability](#many-variations) tab. Leave the others alone.
+2. Leave the variations on **Follow product**. For a length with units in stock, turn on **Manage stock?** and enter how many, or type the number in the **In stock** column of the [Bulk availability](#many-variations) tab. Leave the others alone.
 
 ![Inventory tab of a Speaker Cable: Availability In stock first, then made to order, Units that can be made, for all variations 20](images/product-shared-quantity.png)
 
 | Length | In stock | Can be made | A shopper who buys 1 gets | A shopper who buys 5 gets |
 |---|---|---|---|---|
-| 1 m | 3 | 20, shared | A finished one | 5 made to order |
+| 1 m | 3 | 20, shared | 1 from stock | 5 made to order |
 | 2 m | none | 20, shared | 1 made to order | 5 made to order |
-| 5 m | 1 | 20, shared | A finished one | 5 made to order |
+| 5 m | 1 | 20, shared | 1 from stock | 5 made to order |
 
 ![Bulk availability table of the Speaker Cable: 3 in stock for 1 m, none for 2 m, 1 for 5 m, and 20 that can be made in each row as plain text](images/bulk-availability-shared.png)
 
-- Each length sells its own finished units first. After that, or without any, it sells units that can be made. Those count down in the one number of the product.
+- Each length sells its own units in stock first. After that, or without any, it sells units that can be made. Those count down in the one number of the product.
 - All lengths together never sell more than that number, also in one cart, at the same moment or in unpaid orders.
-- When the number is 0 or below, lengths with finished units stay for sale, and the others are out of stock. The product is in stock as long as one length can be bought.
+- When the number is 0 or below, lengths with units in stock stay for sale, and the others are out of stock. The product is in stock as long as one length can be bought.
 - When an order is cancelled, each unit goes back to the number it came from.
-- When an order [has to be made anyway](#how-an-order-is-allocated), the finished units stay on the shelf as far as the shared number allows. If that is too small for the whole cart, lengths without finished units get it first.
+- When an order [has to be made anyway](#how-an-order-is-allocated), the units in stock stay there as far as the shared number allows. If that is too small for the whole cart, lengths without units in stock get it first.
 - WooCommerce's emails about low stock and no stock for the product are about the shared number. No email says that a length is sold out as long as it can be made.
 - Backorders are not used.
 
