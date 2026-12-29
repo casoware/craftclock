@@ -306,7 +306,11 @@ final class Rest {
 		try {
 			Stock::set_availability( $product, $mode, $quantity );
 		} catch ( \InvalidArgumentException $exception ) {
-			return self::error( $exception->getMessage() );
+			return self::error(
+				Stock::REFUSED_UNDER_POOL === $exception->getCode()
+					? __( '“buckets” is not available for a variation of a product with one shared made-to-order number. Set availability to “follow” to use that number.', 'casoware-craftclock' )
+					: $exception->getMessage()
+			);
 		}
 
 		// WooCommerce drops these two for an item without managed stock. Buckets have just turned it on.

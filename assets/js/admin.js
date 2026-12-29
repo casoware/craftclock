@@ -277,11 +277,74 @@
 			$('.cwcc-product-on-backorder').toggleClass('cwcc-off', !tracked || !buckets || !allowsBackorders());
 		}
 
+		/* ---- A number that the variations share ---- */
+
+		function isShared() {
+			return isVariable() && 'buckets' === $productMode.val();
+		}
+
+		/**
+		 * Under a shared number no variation gets two counts of its own: offer that choice only where it is saved. One
+		 * that was chosen and is not saved goes back to saved. Returns whether that happened.
+		 */
+		function offerBoth($select, saved) {
+			var $option = $select.data('cwcc-both') || $select.find('option[value="buckets"]');
+			var taken;
+
+			$select.data('cwcc-both', $option);
+			if (!isShared() || 'buckets' === saved) {
+				if (!$option.parent().length) {
+					$select.append($option);
+				}
+				return false;
+			}
+			taken = 'buckets' === $select.val();
+			// Removed, because Safari offers hidden options. Not selected, or it would be again when it comes back.
+			$option.detach().prop('selected', false);
+			if (taken) {
+				$select.val(saved);
+			}
+			return taken;
+		}
+
+		/* A variation that keeps two counts of its own under a shared number: say so in $scope, after $after. */
+		function warnUnshared($scope, $after, chosen) {
+			var $warning = $scope.find('.cwcc-unshared');
+			if (!$warning.length) {
+				$warning = $('<div class="cwcc-warning cwcc-unshared" role="status"><p></p><button type="button" class="button cwcc-use-shared"></button></div>');
+				$warning.find('p').text(labels.unshared);
+				$warning.find('button').text(labels.useShared);
+			}
+			$warning.toggleClass('cwcc-off', !isShared() || 'buckets' !== chosen).insertAfter($after);
+		}
+
+		$editor.on('click', '.cwcc-use-shared', function () {
+			$(this).closest('.woocommerce_variation, .cwcc-row').find('.cwcc-variation-mode, [data-field="availability"]')
+				.val('follow').trigger('change').trigger('focus');
+		});
+
+		// With Update, WooCommerce saves the changed variations first and the product after them: send the choice that the
+		// product is about to get. Otherwise the stored one counts, which someone else may have changed since.
+		$editor.on('woocommerce_variations_save_variations_on_submit', function () {
+			$editor.find('.cwcc-product-choice').remove();
+			if ($productMode.val() !== savedProductMode) {
+				$editor.find('.variation-needs-update').append($('<input type="hidden" class="cwcc-product-choice" name="cwcc_product_choice">').val($productMode.val()));
+			}
+		});
+		// Its "Save changes" button leaves the product as it is.
+		$editor.on('woocommerce_variations_save_variations_button', function () {
+			$editor.find('.cwcc-product-choice').remove();
+		});
+
 		/* ---- Variation panels ---- */
 
 		function refreshVariation($variation, changed) {
 			var $mode = $variation.find('.cwcc-variation-mode');
 			var $manage = $variation.find('.variable_manage_stock');
+			// Before anything reads the choice: it can be taken back, with the stock management that it turned on.
+			if (offerBoth($mode, $variation.find('[name^="cwcc_original_availability"]').val())) {
+				holdManaged($manage, false);
+			}
 			var $stock = $variation.find('[name^="variable_stock["]');
 			var $stockField = $stock.closest('.form-field');
 			var $quantityField = $variation.find('.cwcc-quantity-field');
@@ -333,6 +396,7 @@
 			);
 			$quantityField.toggleClass('cwcc-off', !buckets).find('input').prop('disabled', !buckets);
 			$summaryLine.insertAfter(pool ? $pool : counted && buckets ? $quantityField : counted && made ? $stockField : $mode.closest('.form-field'));
+			warnUnshared($variation, $summaryLine, $mode.val());
 			if (pool) {
 				show($summaryLine.find('.cwcc-summary'), { mode: mode, stock: counted ? $stock.val() : 0, quantity: $('#_stock').val() });
 				return;
@@ -414,6 +478,8 @@
 		}
 
 		function refreshRow($row) {
+			offerBoth(field($row, 'availability'), was($row, 'availability'));
+
 			var fields = fieldsOf($row, field($row, 'availability').val());
 			var $stock = field($row, 'stock').prop('disabled', !fields.counted);
 			var $cells = $row.find('.cwcc-in-stock, .cwcc-can-be-made');
@@ -449,6 +515,7 @@
 			}
 
 			markEmpty($row);
+			warnUnshared($row, field($row, 'availability'), field($row, 'availability').val());
 
 			$row.find('[data-field]').each(function () {
 				$(this).toggleClass('cwcc-changed', !this.disabled && $(this).val() !== was($row, $(this).attr('data-field')));
@@ -562,7 +629,9 @@
 
 		/* Offer a number only if a row to be filled has it, with the availability it will have. */
 		function showFillFields() {
-			var chosen = $table.find('[data-fill="availability"]').val();
+			var $fill = $table.find('[data-fill="availability"]');
+			offerBoth($fill, ''); // Back to "No change".
+			var chosen = $fill.val();
 			var stock = false;
 			var made = false;
 			fillRows().each(function () {

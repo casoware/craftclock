@@ -51,7 +51,8 @@ A variable product set to `buckets` shares [one number of units that can be made
 - `pool.product_id` is the product to read, write or [adjust](#adjust) for that number. `pool.quantity` is its `stock_quantity`, which can be below 0. `pool` is `null` for all other items, and read only.
 - `stock_quantity` of a variation that manages its own stock counts its units on the shelf. They are sold first. A variation that does not manage its own stock has none, and WooCommerce shows it the number of the product as its `stock_quantity`: do not add that up.
 - To switch a product over, send `{ "casoware_craftclock": { "availability": "buckets" } }` for the product. A product that manages its stock keeps its number, whatever it is, and nothing changes on its variations. To count units on the shelf of a variation, send `manage_stock: true` and its `stock_quantity`.
-- Do not send a `made_to_order_quantity` for the product: it is refused. A variation can still be set to `buckets` with two counts of its own. It has no `pool` then.
+- Do not send a `made_to_order_quantity` for the product: it is refused. The switch works whatever its variations are set to.
+- A variation of such a product cannot be set to `buckets`: the request is refused with status 400 and `casoware_craftclock_invalid`. Set `follow` to use the shared number. A variation that is `buckets` already keeps its two counts and has no `pool`. You can send its `buckets` back unchanged, also with a new `made_to_order_quantity`.
 
 ## Read
 
@@ -255,6 +256,7 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 - an `availability` other than the four values;
 - a `made_to_order_quantity` that is negative or a fraction;
 - a number as `made_to_order_quantity` for an item that is not `buckets` and does not become so in the request;
+- `buckets` for a variation of a product with [one shared number](#one-number-for-all-variations), unless it is `buckets` already;
 - a `tell_waiting_customers` that is not `true` or `false`;
 - a `made_to_order_quantity` on a variable product itself. Send its `stock_quantity` instead;
 - `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;

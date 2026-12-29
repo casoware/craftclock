@@ -24,6 +24,9 @@ final class Stock {
 	 */
 	private const POOL_MODE = 'shared';
 
+	/** Code of the exception of set_availability() for two counts of its own on a variation of a product with a pool. */
+	const REFUSED_UNDER_POOL = 1;
+
 	/** IDs of the variations that had a count of their own when their product got its pool, stored on the product. */
 	private const COUNTED_META = '_cwcc_counted_variations';
 
@@ -226,9 +229,11 @@ final class Stock {
 	 * @param \WC_Product $product                Product or variation.
 	 * @param string|null $mode                   follow, ready, made_to_order or buckets. Null leaves it alone.
 	 * @param int|null    $made_to_order_quantity 0 or more. Null leaves it alone.
+	 * @param bool|null   $has_pool               Whether the product of a variation has a pool once everything is saved.
+	 *                                            Null: as it is stored.
 	 * @throws \InvalidArgumentException When a value does not fit the item.
 	 */
-	public static function set_availability( \WC_Product $product, ?string $mode, ?int $made_to_order_quantity ): void {
+	public static function set_availability( \WC_Product $product, ?string $mode, ?int $made_to_order_quantity, ?bool $has_pool = null ): void {
 		if ( null !== $mode && 'follow' !== $mode && ! in_array( $mode, self::MODES, true ) ) {
 			throw new \InvalidArgumentException( esc_html__( 'Unknown availability.', 'casoware-craftclock' ) );
 		}
@@ -241,6 +246,11 @@ final class Stock {
 
 		if ( null !== $made_to_order_quantity && 'buckets' === $mode && $product->is_type( 'variable' ) ) {
 			throw new \InvalidArgumentException( esc_html__( 'What a variable product can make is its stock quantity.', 'casoware-craftclock' ) );
+		}
+
+		// Under a shared number no variation gets two counts of its own. One that has them already keeps them.
+		if ( 'buckets' === $mode && $product->is_type( 'variation' ) && 'buckets' !== get_post_meta( $product->get_id(), self::MODE_META, true ) && ( $has_pool ?? self::has_pool_meta( $product->get_parent_id() ) ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'Availability and quantities were not saved: “In stock first, then made to order” is not available for a variation of a product with one shared made-to-order number. Choose “Follow product” to use that number.', 'casoware-craftclock' ), self::REFUSED_UNDER_POOL );
 		}
 
 		if ( 'follow' === $mode ) {

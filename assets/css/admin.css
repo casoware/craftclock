@@ -71,6 +71,16 @@
 	padding: 0;
 }
 
+/* At a variation, in its form and in its row. */
+#woocommerce-product-data .cwcc-warning.cwcc-unshared {
+	clear: both;
+	margin: 6px 0;
+}
+
+#woocommerce-product-data .cwcc-unshared .button {
+	margin-top: 6px;
+}
+
 /* Longer than WooCommerce's label, so it takes two lines. */
 #inventory_product_data .cwcc-stock-label {
 	line-height: 1.5;

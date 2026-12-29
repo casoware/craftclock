@@ -21,8 +21,7 @@ $nonce    = static function ( string $action ) use ( $merchant ): string {
 /** 3 people wait for the variation a, 2 for b, 4 for c, which has two counts of its own. */
 $cable = static function ( int $pool, array $ready = array( 'a' => null, 'b' => 0 ) ): array {
 	list( $parent, $all ) = pool_product( $pool, $ready + array( 'c' => null ), array( 'name' => 'Cable' ) );
-	Stock::set_availability( $all['c'], 'buckets', 0 );
-	$all['c']->save();
+	store_own_counts( $all['c'], 0 );
 	foreach ( array( 'a' => 3, 'b' => 2, 'c' => 4 ) as $name => $people ) {
 		set_waiting( $all[ $name ], $people );
 	}

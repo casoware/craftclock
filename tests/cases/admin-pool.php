@@ -54,7 +54,31 @@ check( 'table: no number', array( array(), array( 8, null, 2, null ) ), array( $
 check( 'in stock through the product then', 'instock', reload_product( $all['a'] )->get_stock_status() );
 check( 'table: 0 is a count', array( array(), array( 8, 0, 2, null ) ), array( $submit( $parent, $edit( 'a', '', '0' ) ), $counts() ) );
 check( 'table: out of date', array( 1, array( 8, 0, 2, null ) ), array( count( $submit( $parent, $edit( 'b', '5', '9' ) ) ), $counts() ) );
-check( 'table: two counts of its own', array( array(), 'buckets', 4 ), array( $submit( $parent, array( $all['c']->get_id() => array( 'availability' => array( 'follow', 'buckets' ), 'quantity' => array( '0', '4' ) ) ) ), Stock::get_own_mode( reload_product( $all['c'] ) ), Stock::get_own_quantity( reload_product( $all['c'] ) ) ) );
+// Under the shared number no variation gets two counts of its own, and nothing of the refused choice is saved.
+$own = static fn( string $length ): array => array( Stock::get_own_mode( reload_product( $all[ $length ] ) ), Stock::get_own_quantity( reload_product( $all[ $length ] ) ) );
+$to  = static fn( string $length, array $more = array() ): array => array( $all[ $length ]->get_id() => $more + array( 'availability' => array( 'follow', 'buckets' ), 'quantity' => array( '0', '4' ) ) );
+check( 'table: two counts refused', array( 1, array( 'follow', 0 ), array( 8, 0, 2, null ) ), array( count( $submit( $parent, $to( 'b', array( 'stock' => array( '2', '6' ) ) ) ) ), $own( 'b' ), $counts() ) );
+// The variation's own form, as WooCommerce saves it: stock management is locked there, so it is not sent.
+$panel = static function ( string $length, array $form ) use ( $parent, $all ): int {
+	WC_Admin_Meta_Boxes::$meta_box_errors = array();
+	$_POST = wp_slash( $form + array( 'product-type' => 'variable', 'variable_post_id' => array( $all[ $length ]->get_id() ), 'variable_enabled' => array( 'on' ), 'variable_regular_price' => array( '10' ), 'attribute_length' => array( $length ), 'cwcc_availability' => array( 'buckets' ), 'cwcc_original_availability' => array( 'follow' ), 'cwcc_made_to_order_quantity' => array( '4' ), 'cwcc_original_made_to_order_quantity' => array( '0' ) ) );
+	WC_Meta_Box_Product_Data::save_variations( $parent->get_id(), get_post( $parent->get_id() ) );
+	$_POST = array();
+	return count( WC_Admin_Meta_Boxes::$meta_box_errors );
+};
+$stock = static fn( string $from, string $to ): array => array( 'variable_stock' => array( $to ), 'variable_original_stock' => array( $from ) );
+check( 'form: two counts refused', array( 1, array( 'follow', 0 ), array( 8, 0, 2, null ) ), array( $panel( 'b', $stock( '2', '6' ) ), $own( 'b' ), $counts() ) );
+// With Update the variations are saved first: the choice that the product gets counts.
+check( 'form: allowed when the product stops sharing', array( 0, array( 'buckets', 4 ) ), array( $panel( 'b', array( 'cwcc_product_choice' => 'follow' ) + $stock( '2', '2' ) ), $own( 'b' ) ) );
+$submit( $parent, array( $all['b']->get_id() => array( 'availability' => array( 'buckets', 'follow' ) ) ) );
+check( 'table: the same in one save', array( array(), array( 'buckets', 4 ) ), array( $submit( $parent, $to( 'c' ), array( 'cwcc_product_availability' => 'follow', 'cwcc_original_product_availability' => 'buckets' ) ), $own( 'c' ) ) );
+check( 'form: refused when the product is about to share', array( 1, array( 'follow', 0 ), array( 8, 0, 2 ) ), array( $panel( 'a', array( 'cwcc_product_choice' => 'buckets' ) + $stock( '0', '6' ) ), $own( 'a' ), array_slice( $counts(), 0, 3 ) ) );
+$submit( $parent, array(), array( 'cwcc_product_availability' => 'buckets' ) );
+// One that is stored with two counts.
+store_own_counts( $all['c'] = reload_product( $all['c'] ), 4 );
+check( 'stored: untouched by a save', array( array(), array( 'buckets', 4 ) ), array( $submit( $parent, array() ), $own( 'c' ) ) );
+check( 'stored: saved again with a new number', array( array(), array( 'buckets', 5 ) ), array( $submit( $parent, array( $all['c']->get_id() => array( 'availability' => array( 'buckets', 'buckets' ), 'quantity' => array( '4', '5' ) ) ) ), $own( 'c' ) ) );
+$submit( $parent, array( $all['c']->get_id() => array( 'quantity' => array( '5', '4' ) ) ) );
 
 // The product: a sale since the page was opened wins.
 check( 'new number', array( array(), 12 ), array( $submit( $parent, array(), array( '_stock' => '12' ) ), $counts()[0] ) );

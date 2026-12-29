@@ -67,7 +67,7 @@ It is only the default for variations set to **Follow product**. A variation wit
 | **Follow the made-to-order tag** | Made to order if the product has the tag, otherwise in stock |
 | **In stock only** | In stock, also with the tag |
 | **Made to order only** | Made to order, also without the tag |
-| **In stock first, then made to order** | In stock while they have units of their own, then made to order from [one number for all](#one-number-for-all-variations) |
+| **In stock first, then made to order** | In stock while they have units of their own, then made to order from [one number for all](#one-number-for-all-variations). The variations are not offered this choice themselves. |
 
 ### One number for all variations
 
@@ -94,11 +94,13 @@ A belt comes in three sizes. You have a few of them in stock, and material for 2
 - WooCommerce's emails about low stock and no stock for the product are about the shared number. No email says that a size is sold out as long as it can be made.
 - Backorders are not used.
 
-A size with a choice of its own is different: **In stock only** sells its own units, **Made to order only** with **Manage stock?** on has its own number, and **In stock first, then made to order** has two. **Made to order only** without a number of its own uses the shared one, and so does **In stock only**, as with WooCommerce itself.
+A size with a choice of its own is different: **In stock only** sells its own units, and **Made to order only** with **Manage stock?** on has its own number. **Made to order only** without a number of its own uses the shared one, and so does **In stock only**, as with WooCommerce itself.
+
+**In stock first, then made to order** is not offered for a size here, because the number that can be made is the product's. A size that has it already, for example from before the product shared its number, keeps it: it sells from two numbers of its own and never uses the shared one. The editor says so at that size. To change it, press **Use the shared number** there, then **Update**. The size is then on **Follow product**, and its number in stock stays.
 
 If your product already has the number of units you can make as its stock quantity, changing the choice is the whole changeover. No number changes, not one below 0 either, and nobody is told that something is back.
 
-Two things to look at before: a variation on **Follow product** with a number of its own sells that number as units in stock from then on, whatever it counted before. And backorders are turned off for the product.
+Three things to look at before: a variation on **Follow product** with a number of its own sells that number as units in stock from then on, whatever it counted before. A variation set to **In stock first, then made to order** keeps its own two numbers until you change it. And backorders are turned off for the product.
 
 ### Which quantity counts
 
@@ -215,7 +217,7 @@ The **Bulk availability** tab of a variable product lists every variation with i
 - Edit single rows, or enter values in the top row and press **Apply** to fill all rows that use them.
 - Tick rows to fill only those. Shift-click ticks a range.
 - Press **Update** on the product to save. Only what you changed is saved.
-- With [one number for all variations](#one-number-for-all-variations), a row shows that number under **Can be made** as plain text. Change it on the **Inventory** tab. A number under **In stock** turns on **Manage stock?** for that variation, and an empty field turns it off.
+- With [one number for all variations](#one-number-for-all-variations), a row shows that number under **Can be made** as plain text. Change it on the **Inventory** tab. A number under **In stock** turns on **Manage stock?** for that variation, and an empty field turns it off. **In stock first, then made to order** is offered only in rows that have it already.
 - If a sale or another person changed a value since the table was loaded, it is not overwritten. A message names it.
 
 To set **Availability** for many products at once, use **Bulk actions → Edit** in the products list. It changes no quantity.

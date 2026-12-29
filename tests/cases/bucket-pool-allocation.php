@@ -78,7 +78,7 @@ $mode = static function ( string $name, string $mode, ?int $made = null ) use ( 
 	WC_Post_Data::do_deferred_product_sync();
 	$length[ $name ] = reload_product( $product );
 };
-$mode( 'own', 'buckets', 4 );
+store_own_counts( $length['own'] = reload_product( $length['own'] ), 4 );
 $mode( 'made', 'made_to_order' );
 $mode( 'counted', 'made_to_order' );
 $mode( 'ready', 'ready' );

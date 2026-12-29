@@ -526,7 +526,7 @@ final class Admin {
 	 * editor changed it meanwhile, and the user is told instead.
 	 *
 	 * @param \WC_Product $product Product.
-	 * @param array       $change  Field => array( value the user saw, new value ).
+	 * @param array       $change  Field => array( value the user saw, new value ). "has_pool": see Stock::set_availability().
 	 * @param string      $name    Name for messages.
 	 * @param \WC_Product $fresh   The same item with its stored values, if $product has others already.
 	 * @return bool Whether anything was set.
@@ -609,9 +609,17 @@ final class Admin {
 		}
 
 		try {
-			Stock::set_availability( $product, $mode, isset( $new['quantity'] ) ? (int) $new['quantity'] : null );
+			Stock::set_availability( $product, $mode, isset( $new['quantity'] ) ? (int) $new['quantity'] : null, $change['has_pool'] ?? null );
 		} catch ( \InvalidArgumentException $exception ) {
 			self::add_error( $name . ': ' . $exception->getMessage() );
+			if ( Stock::REFUSED_UNDER_POOL === $exception->getCode() ) {
+				// WooCommerce saves a variation's form anyway, filled in for that choice: stock management locked and so not sent.
+				$product->set_manage_stock( $fresh->get_manage_stock( 'edit' ) );
+				$product->set_stock_quantity( $fresh->get_stock_quantity( 'edit' ) );
+				$product->set_stock_status( $fresh->get_stock_status( 'edit' ) );
+				$product->set_backorders( $fresh->get_backorders( 'edit' ) );
+				$product->set_low_stock_amount( $fresh->get_low_stock_amount( 'edit' ) );
+			}
 			return false;
 		}
 
@@ -734,6 +742,10 @@ final class Admin {
 		$change = array( 'availability' => array( $value( 'cwcc_original_availability' ), $value( 'cwcc_availability' ) ) );
 		if ( isset( $_POST['cwcc_made_to_order_quantity'][ $loop ] ) ) {
 			$change['quantity'] = array( $value( 'cwcc_original_made_to_order_quantity' ), $value( 'cwcc_made_to_order_quantity' ) );
+		}
+		// With Update, WooCommerce saves the changed variations before the product. The script sends what the product gets.
+		if ( isset( $_POST['cwcc_product_choice'] ) ) {
+			$change['has_pool'] = 'buckets' === sanitize_key( wp_unslash( $_POST['cwcc_product_choice'] ) );
 		}
 		// phpcs:enable
 
@@ -1154,6 +1166,8 @@ final class Admin {
 			'made'           => __( 'Can be made to order', 'casoware-craftclock' ),
 			'pool'           => __( 'Units that can be made, for all variations', 'casoware-craftclock' ),
 			'poolHelp'       => __( 'One number for all variations. Change it on the Inventory tab of the product.', 'casoware-craftclock' ),
+			'unshared'       => __( 'This variation does not use the shared number of the product.', 'casoware-craftclock' ),
+			'useShared'      => __( 'Use the shared number', 'casoware-craftclock' ),
 			'help'           => __( 'Out of stock at 0. For no limit, turn off Stock management.', 'casoware-craftclock' ),
 			'helpVariation'  => __( 'Out of stock at 0. For no limit, turn off “Manage stock?”.', 'casoware-craftclock' ),
 			'forSale'        => __( 'Can be ordered', 'casoware-craftclock' ),

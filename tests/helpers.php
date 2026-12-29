@@ -128,6 +128,17 @@ function pool( WC_Product $parent, array $variations ): array {
 	return array( $stock( reload_product( $parent ) ), ...array_map( static fn( WC_Product $variation ): ?int => $stock( reload_product( $variation ) ), array_values( $variations ) ) );
 }
 
+/** Two counts of its own as they are stored, for a variation of a product with a pool: nothing sets them there. */
+function store_own_counts( WC_Product $variation, int $made_to_order ): void {
+	$variation->update_meta_data( Casoware\CraftClock\Stock::MODE_META, 'buckets' );
+	$variation->update_meta_data( Casoware\CraftClock\Stock::QUANTITY_META, $made_to_order );
+	$variation->set_manage_stock( true );
+	$variation->set_backorders( 'no' );
+	$variation->set_stock_quantity( $variation->get_stock_quantity( 'edit' ) ?? 0 );
+	$variation->save();
+	WC_Post_Data::do_deferred_product_sync();
+}
+
 /** Put both counts on a product, as someone editing it would. */
 function set_buckets( WC_Product $product, int $ready, int $made_to_order ): void {
 	$product = reload_product( $product );
