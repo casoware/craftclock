@@ -1,7 +1,7 @@
 <?php
 /**
  * The availability banner and the status in the variation dropdown: what they say about products, and that the page of a
- * product hides its stock text only for a banner that says the same.
+ * product hides its stock text only for a banner that says the same. That of a sold-out item stays.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -11,6 +11,7 @@ use Casoware\CraftClock\Stock;
 const IN_STOCK      = 'This item is in stock for immediate shipment.';
 const MADE_TO_ORDER = 'This item is made to order. Current Production Lead Time: 2-3 Weeks';
 const MIXED         = 'Some options ship immediately. Make a selection below.';
+const UNAVAILABLE   = 'This item is currently unavailable.';
 
 $managed = static fn( int $stock, string $backorders = 'no' ): array => array( 'manage_stock' => true, 'stock_quantity' => $stock, 'backorders' => $backorders );
 /** Give a product a mode, or null for the tag, and other properties. */
@@ -50,10 +51,11 @@ foreach ( array(
 	'made to order only'         => array( MADE_TO_ORDER, $change( simple_product(), 'made_to_order' ) ),
 	'both counts'                => array( IN_STOCK, bucket_product( 2, 5 ) ),
 	'both counts, none in stock' => array( MADE_TO_ORDER, bucket_product( 0, 5 ) ),
-	'both counts, none at all'   => array( '', bucket_product( 0, 0 ) ),
-	'sold out'                   => array( '', simple_product( $managed( 0 ) ) ),
+	'both counts, none at all'   => array( UNAVAILABLE, bucket_product( 0, 0 ) ),
+	'sold out'                   => array( UNAVAILABLE, simple_product( $managed( 0 ) ) ),
 	'on backorder'               => array( '', simple_product( $managed( 0, 'notify' ) ) ),
 	'no price'                   => array( '', simple_product( array( 'regular_price' => '' ) ) ),
+	'sold out and no price'      => array( '', simple_product( array( 'regular_price' => '' ) + $managed( 0 ) ) ),
 	'grouped'                    => array( '', $grouped ),
 	'no product'                 => array( '', null ),
 ) as $name => list( $expected, $product ) ) {
@@ -80,11 +82,29 @@ foreach ( array(
 	'made to order and sold out'      => array( MADE_TO_ORDER, array( 'Made to Order', 'Out of stock' ), array( $made, $sold_out ) ),
 	'made to order and not published' => array( IN_STOCK, array( '', '' ), array( $ready, $disabled ) ),
 	'in stock and on backorder'       => array( '', array( 'In Stock', 'Available on backorder' ), array( $ready, $waiting ) ),
-	'all sold out'                    => array( '', array( '', '' ), array( $sold_out, $sold_out ) ),
+	'all sold out'                    => array( UNAVAILABLE, array( '', '' ), array( $sold_out, $sold_out ) ),
+	'sold out and on backorder'       => array( '', array( 'Out of stock', 'Available on backorder' ), array( $sold_out, $waiting ) ),
 ) as $name => $case ) {
 	$product = $variable( $case[2], $case[3] ?? array() );
 	check( $name, array( $case[0], array_map( static fn( string $status ): string => $status ? " · $status" : '', $case[1] ) ), array( $banner( $product ), $options( $product ) ) );
 }
+
+// Nothing to choose: only the stock status of the product can say that it is sold out.
+foreach ( array( 'outofstock' => UNAVAILABLE, 'instock' => '' ) as $status => $expected ) {
+	$empty = save_product( new WC_Product_Variable(), array( 'name' => 'No variations' ) );
+	$empty->set_stock_status( $status );
+	$empty->save();
+	// Saving a variable product without variations does not keep every status.
+	update_post_meta( $empty->get_id(), '_stock_status', $status );
+	check( "no variations, $status", $expected, $banner( $empty ) );
+}
+
+set_settings( array( 'banner_out_of_stock_text' => '' ) );
+check( 'no text for sold out', array( '', '' ), array( $banner( simple_product( $managed( 0 ) ) ), $banner( $variable( array( $sold_out, $sold_out ) ) ) ) );
+set_settings( array( 'banner_out_of_stock_text' => 'Sold out, sorry.' ) );
+check( 'own text for sold out', 'Sold out, sorry.', $banner( simple_product( $managed( 0 ) ) ) );
+reset_store();
+
 set_settings( array( 'option_status' => false, 'banner_mixed_text' => '', 'lead_time' => '' ) );
 $mixed = $variable( array( array( 2, 5 ), $made, $sold_out ) );
 check( 'no status, no text for this state', array( '', array( '', '', '' ) ), array( $banner( $mixed ), $options( $mixed ) ) );
@@ -135,6 +155,16 @@ $html   = $page( $simple, '[cwcc_availability_banner]' );
 check( 'simple product: banner, covered stock text, data', array( 1, 1, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-in-stock cwcc-banner-covers"' ), substr_count( $html, 'cwcc-covered' ), str_contains( $html, '{"state":"in_stock","ready":2,"beyond":"made_to_order","note":"Only 2 available to ship immediately"}' ) ) );
 $html = $page( $mixed, '[cwcc_availability_banner]' );
 check( 'variable product: nothing is covered without the script', array( 1, 0, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-mixed"' ), substr_count( $html, 'cwcc-covered' ), str_contains( $html, 'cwccBanners' ) ) );
+// Sold out: there is no form, and the stock text of WooCommerce stays.
+$gone = simple_product( $managed( 0 ) );
+$html = $page( $gone, '[cwcc_availability_banner]' );
+check( 'sold-out product: banner and the stock text', array( 1, 0, 0, true ), array( substr_count( $html, 'class="cwcc-banner cwcc-banner-out-of-stock"' ), substr_count( $html, 'cwcc-covered' ), substr_count( $html, '<form class="cart"' ), str_contains( visible_text( $html ), 'Out of stock' ) ) );
+$one = $variable( array( $ready, $sold_out ) );
+$html = $page( $one, '[cwcc_availability_banner]' );
+preg_match( '/window\.cwccBanners \|\| \{\}, (.*) \);/', $html, $match );
+$data = json_decode( $match[1] ?? '', true )[ $one->get_id() ] ?? array();
+list( $in, $out ) = $one->get_children();
+check( 'one of two sold out: before a choice and for each', array( 'in_stock', 'in_stock', array( 'state' => 'out_of_stock', 'keeps_line' => true ), 'This item is currently unavailable.' ), array( $data['start'] ?? null, $data['items'][ $in ]['state'] ?? null, $data['items'][ $out ] ?? null, $data['looks']['out_of_stock']['lines'][0] ?? null ) );
 $html = $page( $simple, 'No banner.' );
 check( 'without a banner', array( false, false, true ), array( str_contains( $html, 'cwcc-covered' ), str_contains( $html, 'cwccBanners' ), str_contains( visible_text( $html ), 'In Stock' ) ) );
 set_settings( array( 'hide_stock_line' => false ) );

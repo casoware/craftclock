@@ -1,6 +1,6 @@
 <?php
 /**
- * The shortcode [cwcc_availability_banner]: a box that says whether a product is in stock or made to order.
+ * The shortcode [cwcc_availability_banner]: a box that says whether a product is in stock, made to order or sold out.
  *
  * @package Casoware\CraftClock
  */
@@ -62,12 +62,12 @@ final class Availability_Banner {
 		}
 		$items = Product_Page::get_items( $product );
 		$looks = self::get_looks();
-		$used  = array_merge( array_column( $items, 'state' ), array_column( $items, 'beyond' ) );
+		$state = self::get_start_state( $product, $items );
+		$used  = array_merge( array( $state ), array_column( $items, 'state' ), array_column( $items, 'beyond' ) );
 		if ( ! array_intersect( $used, array_keys( $looks ) ) ) {
-			return ''; // Sold out, for example. No choice changes that.
+			return ''; // On backorder, for example. No choice changes that.
 		}
 
-		$state        = self::get_start_state( $items );
 		$is_following = is_product() && get_queried_object_id() === $product->get_id();
 		$look         = $looks[ $state ] ?? null;
 		if ( ! $look && ! $is_following ) {
@@ -106,15 +106,21 @@ final class Availability_Banner {
 
 	/**
 	 * What the banner says before anything is chosen. That some variations are in stock and some made to order is true only if
-	 * there is one of each that can be bought.
+	 * there is one of each that can be bought. Sold out is true only if nothing can be bought because of the stock.
 	 *
-	 * @param array[] $items Items from Product_Page::get_items().
+	 * @param \WC_Product $product Product.
+	 * @param array[]     $items   Its items from Product_Page::get_items().
 	 * @return string A state, or "mixed". Empty for no banner.
 	 */
-	private static function get_start_state( array $items ): string {
-		$states = array_values( array_diff( array_unique( array_column( $items, 'state' ) ), array( 'out_of_stock' ) ) );
+	private static function get_start_state( \WC_Product $product, array $items ): string {
+		$all    = array_unique( array_column( $items, 'state' ) );
+		$states = array_values( array_diff( $all, array( 'out_of_stock' ) ) );
+		if ( ! $states ) {
+			// Every item for sale is sold out, or the product is and has no variation to choose.
+			return $all || ( $product instanceof \WC_Product_Variable && ! $product->is_in_stock() ) ? 'out_of_stock' : '';
+		}
 		if ( count( $states ) < 2 ) {
-			return $states[0] ?? '';
+			return $states[0];
 		}
 		return array_diff( array( 'in_stock', 'made_to_order' ), $states ) ? '' : 'mixed';
 	}
@@ -126,7 +132,7 @@ final class Availability_Banner {
 	 */
 	private static function get_looks(): array {
 		$looks = array();
-		foreach ( array( 'in_stock', 'made_to_order', 'mixed' ) as $state ) {
+		foreach ( array( 'in_stock', 'made_to_order', 'mixed', 'out_of_stock' ) as $state ) {
 			$lines = array( Settings::get_product_text( "banner_{$state}_text" ) );
 			if ( 'made_to_order' === $state && '' !== Plugin::get_lead_time() ) {
 				$lines[] = Settings::get_product_text( 'banner_lead_time_text' );

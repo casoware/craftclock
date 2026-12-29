@@ -6,7 +6,7 @@ The examples use an Oak Side Table with the `made-to-order` tag, a Ceramic Mug w
 
 ### Availability banner
 
-The shortcode `[cwcc_availability_banner]` prints a box that says whether the product is in stock or made to order. Put it in the short description of a product. It replaces a text you would otherwise type and keep up to date yourself.
+The shortcode `[cwcc_availability_banner]` prints a box that says whether the product is in stock, made to order or sold out. Put it in the short description of a product. It replaces a text you would otherwise type and keep up to date yourself.
 
 ![Product page of a Wall Shelf without a chosen width. The banner says: Some options ship immediately, make a selection below](images/product-banner.png){ width="600" }
 
@@ -15,11 +15,12 @@ The shortcode `[cwcc_availability_banner]` prints a box that says whether the pr
 | In stock | 🚚 This item is in stock for immediate shipment. |
 | Made to order | ⏱️ This item is made to order. Current Production Lead Time: 2-3 Weeks |
 | Variable, some variations in stock and some made to order, none chosen | 📦 Some options ship immediately. Make a selection below. |
-| Sold out, on backorder, grouped or external | No banner. The text of WooCommerce stays. |
+| Sold out. For a variable product before a choice: every variation for sale is sold out, or the product is and has no variation to choose | 🚫 This item is currently unavailable. |
+| On backorder, not purchasable (for example without a price), grouped or external | No banner. The text of WooCommerce stays. |
 
 All texts, icons and colors [can be changed](settings.md#product-page).
 
-It works for products that follow the made-to-order tag and for those with their own [availability](availability.md). When a shopper chooses a variation, the banner says what that variation is. When the quantity is more than what is in stock, it changes to made to order and says how many ship immediately.
+It works for products that follow the made-to-order tag and for those with their own [availability](availability.md). When a shopper chooses a variation, the banner says what that variation is. Sold-out variations do not change what it says before a choice, as long as another can be bought. When the quantity is more than what is in stock, it changes to made to order and says how many ship immediately.
 
 ![The same page with a width that is made to order. The banner gives the lead time, and the dropdown says 80 cm · Made to Order](images/product-banner-made-to-order.png){ width="600" }
 

@@ -73,6 +73,7 @@ These are for the [availability banner](storefront.md#availability-banner), whic
 | Made to order | ⏱️ `This item is made to order.` | Icon and text while it is made to order. When more units are chosen than are in stock, **Note: more than are in stock** from the [Availability](#availability) tab follows. |
 | Made to order: second line | `Current Production Lead Time: {lead_time}` | Left out while no lead time is set. |
 | Variations differ | 📦 `Some options ship immediately. Make a selection below.` | Icon and text before a variation is chosen, when some are in stock and some are made to order. |
+| Out of stock | 🚫 `This item is currently unavailable.` | Icon and text while the chosen item is sold out, and before a choice when every variation is. WooCommerce's “Out of stock” stays. |
 | Formatting | Own | **Use global** gives the banner the look of the [notice](#formatting). **Own** has the same fields. The defaults differ from those of the notice only in padding (5 px) and margin (5 px and 15 px). |
 | Stock text | on | Hides the text under the price where a banner says in stock or made to order. “Out of stock” and backorder texts always stay, and so does the text on product pages without a banner. |
 | Status | on | Adds the status to the choices of the variation dropdown when the variations differ. It uses **In-stock field value** and **Made-to-order label** from the [General](#general) tab, and WooCommerce's “Out of stock”. |

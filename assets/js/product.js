@@ -52,7 +52,7 @@
 			return; // Nothing changes, and nothing is announced.
 		}
 
-		element.className = element.className.replace(/ cwcc-banner-(in-stock|made-to-order|mixed)/g, '');
+		element.className = element.className.replace(/ cwcc-banner-(in-stock|made-to-order|mixed|out-of-stock)/g, '');
 		element.hidden = !look;
 		if (look) {
 			element.className += ' cwcc-banner-' + state.replace(/_/g, '-');
