@@ -8,7 +8,7 @@ Requires Plugins: woocommerce
 License: MIT
 License URI: https://opensource.org/license/mit
 x-release-please-start-version:
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 x-release-please-end:
 
 Made-to-order lead times for WooCommerce
