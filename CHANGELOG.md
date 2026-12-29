@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/casoware/craftclock/compare/v1.1.0...v1.2.0) (2026-12-29)
+
+
+### Features
+
+* expose resolved availability even when sold out ([0b67476](https://github.com/casoware/craftclock/commit/0b67476b9166505041a7807a6035e6ce5da566b4))
+
+
+### Bug Fixes
+
+* show no availability on the lines of parts in emails to the store ([3e6349a](https://github.com/casoware/craftclock/commit/3e6349a676b77bad04fddadd79a7e5f2c05bb44c))
+
 ## [1.1.0](https://github.com/casoware/craftclock/compare/v1.0.0...v1.1.0) (2026-12-28)
 
 

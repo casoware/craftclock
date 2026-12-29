@@ -4,7 +4,7 @@
  * Plugin URI: https://github.com/casoware/craftclock
  * Description: Made-to-order lead times for WooCommerce
  * x-release-please-start-version
- * Version: 1.1.0
+ * Version: 1.2.0
  * x-release-please-end
  * Author: casoware
  * Author URI: https://github.com/casoware
@@ -22,7 +22,7 @@ namespace Casoware\CraftClock;
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'CWCC_VERSION', '1.1.0' ); // x-release-please-version
+define( 'CWCC_VERSION', '1.2.0' ); // x-release-please-version
 define( 'CWCC_FILE', __FILE__ );
 define( 'CWCC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CWCC_URL', plugin_dir_url( __FILE__ ) );
