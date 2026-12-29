@@ -18,12 +18,15 @@ check( 'before', array( 'follow', null, null ), array_slice( array_values( $fiel
 $response = rest_api( $key, 'PUT', $product, array( 'casoware_craftclock' => array( 'availability' => 'buckets' ) ) );
 $pool     = array( 'product_id' => $cable->get_id(), 'quantity' => 7 );
 check( 'set', array( 200, 7, 'buckets', null, $pool ), array( $response['status'], $response['json']['stock_quantity'] ?? null, ...array_slice( array_values( $field( $response ) ), 0, 3 ) ) );
+check( 'product with a pool', 'buckets', $response['json']['casoware_craftclock']['resolved_availability'] );
+check( 'variation following a pool', 'buckets', rest_api( $key, 'GET', $route( 0 ) )['json']['casoware_craftclock']['resolved_availability'] );
 check( 'variation without a count', array( 'availability' => 'follow', 'made_to_order_quantity' => null, 'pool' => $pool, 'state' => 'made_to_order', 'warning' => null ), $field( rest_api( $key, 'GET', $route( 0 ) ) ) );
 $response = rest_api( $key, 'PUT', $route( 0 ), array( 'manage_stock' => true, 'stock_quantity' => 3 ) );
 check( 'cut units', array( 3, 'ready_to_ship', $pool ), array( $response['json']['stock_quantity'], $field( $response )['state'], $field( $response )['pool'] ) );
 $response = rest_api( $key, 'PUT', $route( 1 ), array( 'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 2 ) ) );
 check( 'its own two counts', array( 'buckets', 2, null ), array_slice( array_values( $field( $response ) ), 0, 3 ) );
 $response = rest_api( $key, 'PUT', $route( 2 ), array( 'casoware_craftclock' => array( 'availability' => 'ready' ) ) );
+check( 'ready overrides the pool', 'ready', $response['json']['casoware_craftclock']['resolved_availability'] );
 check( 'in stock only still uses the number', array( 'ready', null, $pool ), array_slice( array_values( $field( $response ) ), 0, 3 ) );
 rest_api( $key, 'PUT', $route( 2 ), array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) );
 

@@ -16,7 +16,7 @@ $summary          = static function ( WC_Product $product ): array {
 // Stock quantity and buckets together, on a variation that did not manage stock.
 $response = rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 4, 'casoware_craftclock' => array( 'availability' => 'buckets', 'made_to_order_quantity' => 10 ) ) );
 check( 'buckets', 200, $response['status'] );
-check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $response['json']['casoware_craftclock'] ?? $response['json'] );
+check( 'response', array( 'availability' => 'buckets', 'made_to_order_quantity' => 10, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null, 'resolved_availability' => 'buckets' ), $response['json']['casoware_craftclock'] ?? $response['json'] );
 check( 'stored', array( 'buckets', 10, true, 4, 'no' ), $summary( $all[0] ) );
 
 rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 3 ) ) );
@@ -62,6 +62,14 @@ check( 'variation follows it', 'made_to_order', rest_api( $key, 'GET', "products
 
 rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'availability' => 'follow' ) ) );
 check( 'follow removes the mode', array( 'follow', false ), array( $summary( $all[0] )[0], metadata_exists( 'post', $all[0]->get_id(), Stock::MODE_META ) ) );
+
+// The variation now follows the product and still has zero units of its own.
+$response = rest_api( $key, 'PUT', $route, array( 'casoware_craftclock' => array( 'resolved_availability' => 'ready' ) ) );
+$field    = $response['json']['casoware_craftclock'];
+check( 'sold out, ignores a write to the resolved setting', array( 'follow', 'made_to_order', 'out_of_stock' ), array( $field['availability'], $field['resolved_availability'], $field['state'] ) );
+$response = rest_api( $key, 'PUT', $route, array( 'stock_quantity' => 1 ) );
+$field    = $response['json']['casoware_craftclock'];
+check( 'restocked, still follows the product', array( 'follow', 'made_to_order', 'made_to_order' ), array( $field['availability'], $field['resolved_availability'], $field['state'] ) );
 
 // The quantity belongs to items that sell from both counts, and to no others.
 foreach ( array( 'follow', 'ready', 'made_to_order' ) as $mode ) {

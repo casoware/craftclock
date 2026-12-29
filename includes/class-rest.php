@@ -87,6 +87,13 @@ final class Rest {
 							'context'     => array( 'view', 'edit' ),
 							'readonly'    => true,
 						),
+						'resolved_availability'  => array(
+							'description' => __( 'The setting that applies after following the product and its tag, even when sold out.', 'casoware-craftclock' ),
+							'type'        => 'string',
+							'enum'        => Stock::MODES,
+							'context'     => array( 'view', 'edit' ),
+							'readonly'    => true,
+						),
 						// No context, so it is not part of a response.
 						'tell_waiting_customers' => array(
 							'description' => __( 'Only in a request. true: tell the waiting customers, if the item can be bought. false: do not. Left out: when the item goes from sold out to available, a person is asked in the admin first.', 'casoware-craftclock' ),
@@ -125,10 +132,22 @@ final class Rest {
 				'state'                  => Stock::get_state( $product ),
 				'warning'                => self::get_warning( $product ),
 				'waiting_customers'      => Waiting_Customers::count_all( $product->get_id() ),
+				'resolved_availability'  => self::get_resolved_availability( $product ),
 			);
 		}
 
 		return $response;
+	}
+
+	/**
+	 * What the counts mean even when they are empty. A variable product owns the pool
+	 * but is never itself sold from it, so get_mode() alone would miss that case.
+	 */
+	private static function get_resolved_availability( \WC_Product $product ): string {
+		if ( Stock::is_pool( $product ) ) {
+			return 'buckets';
+		}
+		return Stock::get_mode( $product ) ?: ( Stock::has_tag( $product ) ? 'made_to_order' : 'ready' );
 	}
 
 	/**
@@ -233,7 +252,7 @@ final class Rest {
 			return self::error( __( 'casoware_craftclock must be an object.', 'casoware-craftclock' ) );
 		}
 
-		$unknown = array_diff( array_keys( $value ), array( 'availability', 'made_to_order_quantity', 'pool', 'state', 'warning', 'waiting_customers', 'tell_waiting_customers' ) );
+		$unknown = array_diff( array_keys( $value ), array( 'availability', 'resolved_availability', 'made_to_order_quantity', 'pool', 'state', 'warning', 'waiting_customers', 'tell_waiting_customers' ) );
 		if ( $unknown ) {
 			/* translators: %s: field name */
 			return self::error( sprintf( __( 'Unknown field: %s.', 'casoware-craftclock' ), reset( $unknown ) ) );

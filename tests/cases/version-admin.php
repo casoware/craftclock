@@ -41,7 +41,7 @@ check( 'badge', $supported, str_contains( apply_filters( 'woocommerce_admin_stoc
 // REST.
 $key  = api_key();
 $read = rest_api( $key, 'GET', "products/{$product->get_id()}" )['json'];
-check( 'read', array( 'availability' => 'buckets', 'made_to_order_quantity' => 5, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null ), $read['casoware_craftclock'] ?? null );
+check( 'read', array( 'availability' => 'buckets', 'made_to_order_quantity' => 5, 'pool' => null, 'state' => 'ready_to_ship', 'warning' => null, 'waiting_customers' => null, 'resolved_availability' => $supported ? 'buckets' : 'ready' ), $read['casoware_craftclock'] ?? null );
 $response = rest_api( $key, 'PUT', "products/{$product->get_id()}", array( 'casoware_craftclock' => array( 'made_to_order_quantity' => 7 ) ) );
 check( 'write', $supported ? 200 : 400, $response['status'] );
 check( 'error names the version', ! $supported, 'casoware_craftclock_invalid' === ( $response['json']['code'] ?? '' ) && str_contains( $response['json']['message'], '11.3.1' ) );

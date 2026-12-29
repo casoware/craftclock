@@ -23,7 +23,7 @@ Only `buckets` items have the second count. For all others `made_to_order_quanti
 
 A variation with a `pool` also sells the units of its product, see below.
 
-So do not read `stock_quantity` as "on the shelf" without looking at `state` or `availability`.
+Before restocking an item, read `resolved_availability` and `pool` to find out what its counts mean, even when `state` is `out_of_stock`.
 
 For a `buckets` item, both at 0 means out of stock. The store lowers the counts when WooCommerce takes stock for an order, and returns units on cancellation or a restocked refund. [How an order is allocated](availability.md#how-an-order-is-allocated) decides which count they come from. Backorders are not used.
 
@@ -42,7 +42,8 @@ A variable product set to `buckets` shares [one number of units that can be made
     "pool": { "product_id": 120, "quantity": 20 },
     "state": "ready_to_ship",
     "warning": null,
-    "waiting_customers": null
+    "waiting_customers": null,
+    "resolved_availability": "buckets"
   }
 }
 ```
@@ -71,7 +72,8 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
     "pool": null,
     "state": "ready_to_ship",
     "warning": null,
-    "waiting_customers": null
+    "waiting_customers": null,
+    "resolved_availability": "buckets"
   }
 }
 ```
@@ -84,6 +86,8 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 | `ready` | In stock only |
 | `made_to_order` | Made to order only |
 | `buckets` | In stock first, then made to order |
+
+`resolved_availability` is read only. It gives the setting that applies after following the product and its tag. Its values are `ready`, `made_to_order` and `buckets`. The current quantities do not affect it. For example, a sold-out variation that follows a product set to **Made to order only** has `availability: "follow"`, `resolved_availability: "made_to_order"` and `state: "out_of_stock"`. Raising its own `stock_quantity` allows more units to be made. A product with a shared pool and the variations that follow it resolve to `buckets`.
 
 `state` is read only: `ready_to_ship`, `made_to_order` or `out_of_stock`. It says what a shopper who buys the item on its own gets now, after following the product and its tag. It has no useful meaning on a variable product itself.
 
@@ -113,7 +117,7 @@ GET /wp-json/wc/v3/products/{product_id}/variations?per_page=100
 ```
 
 - Send only what changes. Values you leave out stay as they are.
-- `pool`, `state`, `warning` and `waiting_customers` are ignored on write, so you can send back a value you read.
+- `resolved_availability`, `pool`, `state`, `warning` and `waiting_customers` are ignored on write, so you can send back a value you read.
 - Setting `buckets` turns on `manage_stock` and turns off backorders for the item.
 - An item that did not manage its own stock starts with 0 in stock when you set `buckets`, unless the same request has a `stock_quantity`. This is also so if it showed a product-level number before.
 - Send `made_to_order_quantity` as a number only for an item that is `buckets`, or becomes so in the same request. `null` changes nothing, so you can send back what you read.
@@ -254,7 +258,7 @@ A value that is not allowed gives the error code `casoware_craftclock_invalid` a
 - a `tell_waiting_customers` that is not `true` or `false`;
 - a `made_to_order_quantity` on a variable product itself. Send its `stock_quantity` instead;
 - `manage_stock` as `false` or `"parent"` on an item that is, or becomes, `buckets`;
-- any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `state` follows the tag, because [only that is used](availability.md#with-an-older-woocommerce).
+- any change of `availability` or `made_to_order_quantity` with a WooCommerce older than 11.3.1. Reading still works: `availability` and the count are what is stored, `resolved_availability` and `state` follow the tag, because [only that is used](availability.md#with-an-older-woocommerce).
 
 A single request answers with HTTP 400. A batch answers with HTTP 200 even when items fail, so check every item for an `error` object:
 
