@@ -61,8 +61,11 @@ foreach ( array( '', 'yes' ) as $how ) {
 		$pages( $fill_all() )
 	);
 
-	$real     = array( 'Oak Side Table', 'Availability: In Stock', 'Walnut Top', 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks', 'Ceramic Mug', 'Availability: In Stock' );
-	$expected = $how ? array( 'Oak Side Table', 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks', 'Ceramic Mug', 'Availability: In Stock' ) : $real;
+	$expected = $how
+		? array( 'Oak Side Table', 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks', 'Ceramic Mug', 'Availability: In Stock' )
+		: array( 'Oak Side Table', 'Availability: In Stock', 'Walnut Top', 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks', 'Ceramic Mug', 'Availability: In Stock' );
+	// The mail to the store lists the part, without texts.
+	$to_store = $how ? array( 'Oak Side Table', 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks', 'Walnut Top', 'Ceramic Mug', 'Availability: In Stock' ) : $expected;
 	foreach ( array( 'classic', 'blocks' ) as $path ) {
 		reset_mail();
 		$shopper = $fill_all();
@@ -70,7 +73,7 @@ foreach ( array( '', 'yes' ) as $how ) {
 		check( "$name, $path: order page", $expected, $texts( $table( $shopper->get( $order->get_checkout_order_received_url() )['body'], 'order-(?:confirmation-totals__table|details)' ) ) );
 		$mails = array_map( static fn( string $mail ): array => $texts( strstr( strstr( $mail, 'Oak Side Table' ), 'Subtotal', true ) ), array_column( mails(), 'message', 'to' ) );
 		ksort( $mails );
-		check( "$name, $path: mail to the store and to the shopper", array( 'admin@example.com' => $real, 'shopper@example.com' => $expected ), $mails );
+		check( "$name, $path: mail to the store and to the shopper", array( 'admin@example.com' => $to_store, 'shopper@example.com' => $expected ), $mails );
 		$placed[ $path ][ $how ] = array( line_meta( $order ), $order->get_meta( '_cwcc_has_made_to_order' ), $order->get_meta( '_cwcc_made_to_order_label' ), buckets( $top ) );
 	}
 	check( "$name: counts", array( 0, 3 ), buckets( $top ) );

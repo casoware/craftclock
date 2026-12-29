@@ -25,9 +25,6 @@ final class Plugin {
 	/** Order line whose details a page or an email prints right now. Null in all other uses of its data. */
 	private static ?\WC_Order_Item $printed_item = null;
 
-	/** Whether the table of an email to the store is printed right now. */
-	private static bool $is_store_email = false;
-
 	/**
 	 * Initialize hooks.
 	 */
@@ -49,10 +46,6 @@ final class Plugin {
 		add_action( 'woocommerce_order_item_meta_start', array( __CLASS__, 'start_order_item' ), PHP_INT_MAX, 2 );
 		add_action( 'woocommerce_order_item_meta_end', array( __CLASS__, 'end_order_item' ), PHP_INT_MIN, 0 );
 		add_filter( 'woocommerce_order_item_get_formatted_meta_data', array( __CLASS__, 'show_text_of_parts' ), 30, 2 );
-
-		// The hooks around a line do not say whose email it is. The customer's can follow in the same request.
-		add_action( 'woocommerce_email_before_order_table', array( __CLASS__, 'start_email_table' ), PHP_INT_MIN, 2 );
-		add_action( 'woocommerce_email_after_order_table', array( __CLASS__, 'end_email_table' ), PHP_INT_MIN, 0 );
 
 		// Customer, admin, and email order presentation.
 		add_action( 'woocommerce_order_details_after_order_table', array( __CLASS__, 'render_order_notice' ), 20, 1 );
@@ -515,31 +508,15 @@ final class Plugin {
 	}
 
 	/**
-	 * @param \WC_Order $order         Order.
-	 * @param bool      $sent_to_admin Whether the email is for the store.
-	 */
-	public static function start_email_table( $order, $sent_to_admin = false ): void {
-		self::$is_store_email = (bool) $sent_to_admin;
-	}
-
-	/**
-	 * The table of the email is printed.
-	 */
-	public static function end_email_table(): void {
-		self::$is_store_email = false;
-	}
-
-	/**
 	 * On order pages and in emails, a line also speaks for its parts that are not shown. When one of them was promised as
 	 * made to order, the line says so. What is stored does not change: the text on a line is the promise of that line only.
-	 * An email to the store lists the parts, and whoever makes them needs to know which: every line has its own text there.
 	 *
 	 * @param array          $meta Meta to display by meta ID: objects with a "key".
 	 * @param \WC_Order_Item $item Order line.
 	 * @return array
 	 */
 	public static function show_text_of_parts( $meta, $item ) {
-		if ( self::$is_store_email || null === self::$printed_item || $item !== self::$printed_item ) {
+		if ( null === self::$printed_item || $item !== self::$printed_item ) {
 			return $meta;
 		}
 		$is_text = static fn( $entry ): bool => in_array( $entry->key, self::LINE_TEXT_META, true );
