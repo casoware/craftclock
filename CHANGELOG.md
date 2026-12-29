@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](https://github.com/casoware/craftclock/compare/v1.2.0...v1.3.0) (2026-12-29)
+
+
+### Features
+
+* add an availability banner for items that are out of stock ([200badb](https://github.com/casoware/craftclock/commit/200badba5cb7ccf5dfc9c55da1367dfff14eea4f))
+* offer in stock first only on the product when variations share a number ([f723dad](https://github.com/casoware/craftclock/commit/f723dad0b9653478342c9a932689b8dd7c291d3a))
+
 ## [1.2.0](https://github.com/casoware/craftclock/compare/v1.1.0...v1.2.0) (2026-12-29)
 
 
