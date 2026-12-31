@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/casoware/craftclock/compare/v1.3.0...v1.3.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* store the availability of a group on its main line only ([7c22d66](https://github.com/casoware/craftclock/commit/7c22d668e82d829551a1b9c948dd19960076ede7))
+
 ## [1.3.0](https://github.com/casoware/craftclock/compare/v1.2.0...v1.3.0) (2026-12-29)
 
 
