@@ -367,7 +367,8 @@ final class Order_Stock {
 			unset( self::$replaced[ $item->get_id() ] );
 			self::refresh( $item ); // It does not know yet what remember_item() has written.
 		}
-		if ( ! self::is_outdated( $item ) ) {
+		// Read it again: another line that was saved before can have changed what this one says for its parts.
+		if ( ! self::is_outdated( $item ) || ! self::refresh( $item ) ) {
 			return;
 		}
 
@@ -400,11 +401,11 @@ final class Order_Stock {
 	 * @param int $item_id Line ID.
 	 */
 	public static function remember_order( $item_id ): void {
-		self::$deleted[ $item_id ] = Stock::is_used() ? (int) wc_get_order_id_by_order_item_id( $item_id ) : 0;
+		self::$deleted[ $item_id ] = Stock::is_used() || Plugin::can_find_shown_rows() ? (int) wc_get_order_id_by_order_item_id( $item_id ) : 0;
 	}
 
 	/**
-	 * The deleted line can have been the only one that has to be made.
+	 * The deleted line can have been the only one that has to be made, of the order or of the parts of another line.
 	 *
 	 * @param int $item_id Line ID.
 	 */
@@ -415,6 +416,8 @@ final class Order_Stock {
 		$order = $order_id ? wc_get_order( $order_id ) : null;
 		if ( $order instanceof \WC_Order && Plugin::is_flagged( $order ) ) {
 			Plugin::flag_order( $order, false, true );
+		} elseif ( $order ) {
+			Plugin::store_order_texts( $order );
 		}
 	}
 
@@ -1004,7 +1007,7 @@ final class Order_Stock {
 		} else {
 			self::decide( $order, $item, $product );
 		}
-		Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
+		self::follow_line( $order, $item );
 		return $note;
 	}
 
@@ -1445,6 +1448,7 @@ final class Order_Stock {
 		$changes = Stock::locked(
 			self::get_lock_ids( $order ),
 			static function () use ( $order ): array {
+				array_map( array( __CLASS__, 'refresh' ), $order->get_items() ); // One that was just decided can have changed the text of another.
 				$lines   = self::get_lines( $order );
 				$is_open = static fn( array $line ): bool => ! $line['is_taken'] && ( Stock::is_bucket( $line['product'] ) || self::has_to_be_made_now( $line ) );
 				$splits  = Stock::allocate( array_map( static fn( array $line ): array => $is_open( $line ) ? array_diff_key( $line, array( 'split' => 0 ) ) : $line, $lines ), $order->get_id() );
@@ -1542,7 +1546,7 @@ final class Order_Stock {
 				$product = $item->get_product();
 				if ( $product && ! $item->get_meta( '_reduced_stock' ) && self::is_outdated( $item ) ) {
 					self::decide( $order, $item, $product );
-					Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
+					self::follow_line( $order, $item );
 				}
 				return self::get_promise( $item ) ?? self::pair( 0, 0 );
 			}
@@ -2205,7 +2209,17 @@ final class Order_Stock {
 		$ready = $more > 0 ? $promise['ready'] + min( $more, $ready ) : min( $quantity, $promise['ready'] );
 		self::set_promise( $item, $item->get_product() ?: null, self::pair( $ready, $quantity - $ready ), Plugin::get_line_lead_time( $item ) ?: Plugin::get_lead_time() );
 		$item->save();
+		self::follow_line( $order, $item );
+	}
+
+	/**
+	 * The promise of a line was changed and saved: update what the order and its other lines say.
+	 *
+	 * @param \WC_Order_Item_Product $item The line. It is read again, because its text can be stored in another way now.
+	 */
+	private static function follow_line( \WC_Order $order, \WC_Order_Item_Product $item ): void {
 		Plugin::flag_order( wc_get_order( $order->get_id() ), false, true ); // The given order still has the old line.
+		self::refresh( $item );
 	}
 
 	/**

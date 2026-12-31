@@ -70,7 +70,7 @@ Another plugin can sell an item together with parts that are cart and order line
 
 Emails to the store, such as the one about a new order, follow the same rules. Where such an email lists the parts, they have no availability of their own: the line of the item speaks for them.
 
-Only the display changes. Units are counted and [stored](orders.md#what-is-saved-at-checkout) for each line, and the REST API and webhooks show every line with its own availability. The [admin order screen](orders.md#admin-order-screen) shows the units of each line that has its own [availability](availability.md): how many were promised from stock and how many made to order.
+Units are counted for each line, and the REST API and webhooks show every line. The [text saved with the order](orders.md#items-with-hidden-parts) is on the line of the item only. The [admin order screen](orders.md#admin-order-screen) shows the units of each line that has its own [availability](availability.md): how many were promised from stock and how many made to order.
 
 For developers: a plugin that hides rows of parts can say which rows a visible row stands for. CraftClock asks each time it shows a row.
 

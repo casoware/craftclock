@@ -19,8 +19,14 @@ final class Plugin {
 	const UNITS_FIELD     = 'made_to_order_units';
 	const LEAD_TIME_FIELD = 'lead_time';
 
-	/** Keys of the text on an order line. */
+	/** Keys of the text on an order line: availability and lead time. Pages, exports and other programs read it. */
 	const LINE_TEXT_META = array( self::ITEM_META_AVAILABILITY, self::ITEM_META_LEAD_TIME );
+
+	/**
+	 * What the line itself was promised. Only on lines whose text says something else: a part whose row is not shown has no
+	 * text, and the text of its main line can be about the part. An empty availability means that nothing was said about the line.
+	 */
+	const OWN_TEXT_META = array( '_cwcc_own_availability', '_cwcc_own_lead_time' );
 
 	/** Order line whose details a page or an email prints right now. Null in all other uses of its data. */
 	private static ?\WC_Order_Item $printed_item = null;
@@ -34,6 +40,14 @@ final class Plugin {
 		add_action( 'woocommerce_checkout_create_order', array( __CLASS__, 'snapshot_classic_order' ), 20, 2 );
 		add_action( 'woocommerce_store_api_checkout_update_order_meta', array( __CLASS__, 'snapshot_store_api_order' ), 20 );
 		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( __CLASS__, 'snapshot_store_api_order' ), 5, 2 );
+
+		// The rows that belong together are known once the lines of an order have IDs. After Order_Stock has confirmed what the
+		// order promises, before payment and before mail.
+		add_action( 'woocommerce_checkout_order_created', array( __CLASS__, 'store_order_texts' ), 12 );
+		add_action( 'woocommerce_store_api_checkout_order_processed', array( __CLASS__, 'store_order_texts' ), 2 );
+		foreach ( array( 'processing', 'on-hold', 'completed' ) as $status ) {
+			add_action( "woocommerce_order_status_$status", array( __CLASS__, 'store_paid_order_texts' ), 13, 3 );
+		}
 
 		// Classic Cart/Checkout notice fallbacks. Blocks use Store API extension data and SlotFill.
 		add_action( 'woocommerce_before_cart_totals', array( __CLASS__, 'render_classic_cart_notice' ), 20 );
@@ -63,19 +77,33 @@ final class Plugin {
 
 	/**
 	 * Rows that a row of the cart or of an order stands for: the row itself, then the parts that belong to it and that
-	 * another plugin does not show. Only for display. Every row keeps its own units and its own text.
+	 * another plugin does not show. Only for texts. Every row keeps its own units and its own promise.
 	 *
 	 * @param array|\WC_Order_Item $row Cart item or order line.
 	 * @return array Rows of the same kind, empty for a row that is not shown.
 	 */
 	public static function get_shown_rows( $row ): array {
-		$alone = array( $row );
-		if ( ! function_exists( 'cwchoice_shown_rows' ) || ! ( is_array( $row ) || $row instanceof \WC_Order_Item_Product ) ) {
-			return $alone;
+		return self::find_shown_rows( $row ) ?? array( $row );
+	}
+
+	/**
+	 * Whether another plugin can say which rows belong together.
+	 */
+	public static function can_find_shown_rows(): bool {
+		return function_exists( 'cwchoice_shown_rows' );
+	}
+
+	/**
+	 * @param array|\WC_Order_Item $row Cart item or order line.
+	 * @return array|null See get_shown_rows(). Null when nothing says which rows belong together.
+	 */
+	private static function find_shown_rows( $row ): ?array {
+		if ( ! self::can_find_shown_rows() || ! ( is_array( $row ) || $row instanceof \WC_Order_Item_Product ) ) {
+			return null;
 		}
 		$rows = \cwchoice_shown_rows( $row );
 		if ( ! is_array( $rows ) ) {
-			return $alone;
+			return null;
 		}
 
 		// A list with anything but rows of this cart or order, or without the row itself in front, says nothing.
@@ -90,7 +118,7 @@ final class Plugin {
 				$id            = $is_same_order ? $other->get_id() : 0;
 			}
 			if ( ! $id || ! $other ) {
-				return $alone;
+				return null;
 			}
 			$result[ $id ] = $other;
 		}
@@ -98,7 +126,7 @@ final class Plugin {
 			return array();
 		}
 		$own_id = is_array( $row ) ? $row['key'] ?? '' : $row->get_id();
-		return array_key_first( $result ) === $own_id ? array_values( array( $own_id => $row ) + $result ) : $alone;
+		return array_key_first( $result ) === $own_id ? array_values( array( $own_id => $row ) + $result ) : null;
 	}
 
 	/**
@@ -242,6 +270,11 @@ final class Plugin {
 		$has_made_to_order = false;
 
 		foreach ( $order->get_items( 'line_item' ) as $item ) {
+			// WooCommerce keeps the lines of an earlier attempt with the same cart. This one can stop before store_order_texts().
+			if ( $item->meta_exists( self::OWN_TEXT_META[0] ) ) {
+				self::save_line_text( $item, self::get_own_text( $item ), self::get_own_text( $item ) );
+			}
+
 			$product = $item->get_product();
 			$info    = self::get_product_info( $product );
 
@@ -508,8 +541,8 @@ final class Plugin {
 	}
 
 	/**
-	 * On order pages and in emails, a line also speaks for its parts that are not shown. When one of them was promised as
-	 * made to order, the line says so. What is stored does not change: the text on a line is the promise of that line only.
+	 * On order pages and in emails, a line also speaks for its parts that are not shown, and these have no text. That is
+	 * stored so, see store_order_texts(), but not in older orders.
 	 *
 	 * @param array          $meta Meta to display by meta ID: objects with a "key".
 	 * @param \WC_Order_Item $item Order line.
@@ -521,33 +554,105 @@ final class Plugin {
 		}
 		$is_text = static fn( $entry ): bool => in_array( $entry->key, self::LINE_TEXT_META, true );
 		$rows    = self::get_shown_rows( $item );
-		if ( ! $rows ) {
-			return array_filter( $meta, static fn( $entry ): bool => ! $is_text( $entry ) );
-		}
-
-		// The line itself is the first of the rows, so its own text comes before that of a part.
-		$made      = array_filter( $rows, array( __CLASS__, 'is_line_promised_made_to_order' ) );
-		$has_ready = static fn( $row ): bool => ! empty( Order_Stock::get_promise( $row )['ready'] );
-		if ( ! array_diff_key( $made, array( 0 => 0 ) ) || ( isset( $made[0] ) && ! $has_ready( $item ) ) ) {
+		$text    = $rows ? self::get_text_of_parts( $rows ) : array();
+		if ( null === $text ) {
 			return $meta;
 		}
-		$first = reset( $made );
-		$texts = array_filter( $first === $item ? $meta : $first->get_formatted_meta_data(), $is_text );
-		foreach ( $texts as $id => $entry ) {
-			if ( self::ITEM_META_AVAILABILITY === $entry->key && $has_ready( $first ) ) {
-				$order                       = $item->get_order();
-				$label                       = ( $order instanceof \WC_Order ? self::get_order_label( $order ) : '' ) ?: (string) Settings::get( 'made_to_order_label' );
-				$texts[ $id ]                = clone $entry;
-				$texts[ $id ]->value         = $label;
-				$texts[ $id ]->display_value = wpautop( esc_html( $label ) );
-			}
+		$text = array_filter( $text ? array_combine( self::LINE_TEXT_META, $text ) : array(), 'strlen' );
+		if ( array_column( array_filter( $meta, $is_text ), 'value', 'key' ) === $text ) {
+			return $meta;
 		}
 
+		$texts = array();
+		foreach ( $text as $key => $value ) {
+			$entry = new \WC_Meta_Data( compact( 'key', 'value' ) );
+			/* These filters are documented in WooCommerce: includes/class-wc-order-item.php */
+			$texts[ $key ] = (object) array(
+				'key'           => $key,
+				'value'         => $value,
+				'display_key'   => apply_filters( 'woocommerce_order_item_display_meta_key', $key, $entry, $item ),
+				'display_value' => wpautop( make_clickable( apply_filters( 'woocommerce_order_item_display_meta_value', wp_kses_post( $value ), $entry, $item ) ) ),
+			);
+		}
 		$result = array();
 		foreach ( $meta as $id => $entry ) {
 			$result += $is_text( $entry ) ? $texts : array( $id => $entry );
 		}
 		return $result + $texts;
+	}
+
+	/**
+	 * What a line says when one of its parts that are not shown was promised as made to order: all of it is made to order.
+	 *
+	 * @param \WC_Order_Item[] $rows The line, then its parts, see get_shown_rows().
+	 * @return string[]|null Availability and lead time. Null when the line says what it was promised itself.
+	 */
+	private static function get_text_of_parts( array $rows ): ?array {
+		// The line itself is the first of the rows, so its own text comes before that of a part.
+		$made      = array_filter( $rows, array( __CLASS__, 'is_line_promised_made_to_order' ) );
+		$has_ready = static fn( $row ): bool => ! empty( Order_Stock::get_promise( $row )['ready'] );
+		if ( ! array_diff_key( $made, array( 0 => 0 ) ) || ( isset( $made[0] ) && ! $has_ready( $rows[0] ) ) ) {
+			return null;
+		}
+		$first = reset( $made );
+		$text  = self::get_own_text( $first );
+		if ( $has_ready( $first ) ) {
+			$order   = $rows[0]->get_order();
+			$text[0] = ( $order instanceof \WC_Order ? self::get_order_label( $order ) : '' ) ?: (string) Settings::get( 'made_to_order_label' );
+		}
+		return $text;
+	}
+
+	/**
+	 * Store the text of each line as a reader needs it who sees only the rows that are shown: a line speaks for its parts,
+	 * and these have none. What each line was promised itself stays on it, see OWN_TEXT_META, and only that counts for its
+	 * units. Can run any number of times. Only the lines' meta is saved, so nothing is decided about an edited line here.
+	 *
+	 * @param \WC_Order|mixed $order Order whose lines are saved.
+	 */
+	public static function store_order_texts( $order ): void {
+		if ( ! $order instanceof \WC_Order || ! self::can_find_shown_rows() ) {
+			return;
+		}
+		$items     = $order->get_items();
+		$is_simple = static fn( $item ): bool => array( $item ) === self::get_shown_rows( $item ) && ! $item->meta_exists( self::OWN_TEXT_META[0] );
+		if ( ! array_diff_key( $items, array_filter( $items, $is_simple ) ) ) {
+			return;
+		}
+		try {
+			Stock::locked(
+				array( $order->get_id() ),
+				static function () use ( $items ): void {
+					// Another copy of the order can have changed the lines.
+					array_walk( $items, static fn( $item ) => $item->read_meta_data( true ) );
+					foreach ( $items as $item ) {
+						$rows = self::find_shown_rows( $item );
+						if ( null === $rows ) {
+							continue;
+						}
+						$own  = self::get_own_text( $item );
+						$rows = array_map( static fn( $row ) => $items[ $row->get_id() ] ?? $row, $rows );
+						self::save_line_text( $item, $own, $rows ? self::get_text_of_parts( $rows ) ?? $own : array( '', '' ) );
+					}
+				}
+			);
+		} catch ( Busy ) {
+			return; // Somebody else keeps the order. The lines still say what they were promised.
+		}
+	}
+
+	/**
+	 * An order is paid or active again. WooCommerce makes the lines of an unpaid order again when the shopper looks at a page
+	 * with the Checkout block. This is also the copy of the order that the emails are about.
+	 *
+	 * @param int       $order_id   Order ID.
+	 * @param \WC_Order $order      Order.
+	 * @param array     $transition Change of the status.
+	 */
+	public static function store_paid_order_texts( $order_id, $order = null, $transition = array() ): void {
+		if ( in_array( $transition['from'] ?? '', array( '', 'checkout-draft', 'pending', 'failed', 'cancelled' ), true ) ) {
+			self::store_order_texts( $order );
+		}
 	}
 
 	/**
@@ -559,6 +664,7 @@ final class Plugin {
 	public static function hide_order_item_meta_from_admin( array $hidden_meta ): array {
 		$hidden_meta[] = self::ITEM_META_AVAILABILITY;
 		$hidden_meta[] = self::ITEM_META_LEAD_TIME;
+		array_push( $hidden_meta, ...self::OWN_TEXT_META );
 		$hidden_meta[] = Order_Stock::READY_META;
 		$hidden_meta[] = Order_Stock::MADE_TO_ORDER_META;
 		$hidden_meta[] = Order_Stock::READY_TAKEN_META;
@@ -630,51 +736,109 @@ final class Plugin {
 	}
 
 	/**
-	 * Store what the shopper is told on an order line. The caller saves it.
+	 * Set what the shopper is told about an order line itself. The caller saves it.
 	 *
 	 * @param \WC_Order_Item $item Order line.
 	 */
 	public static function set_line_text( $item, string $availability, string $lead_time ): void {
-		$item->update_meta_data( self::ITEM_META_AVAILABILITY, $availability );
+		list( $availability_key, $lead_time_key ) = self::get_own_text_keys( $item );
+		$item->update_meta_data( $availability_key, $availability );
 		if ( '' !== $lead_time ) {
-			$item->update_meta_data( self::ITEM_META_LEAD_TIME, $lead_time );
+			$item->update_meta_data( $lead_time_key, $lead_time );
 		} else {
-			$item->delete_meta_data( self::ITEM_META_LEAD_TIME );
+			$item->delete_meta_data( $lead_time_key );
 		}
 	}
 
 	/**
-	 * Say nothing about an order line any more. The caller saves it.
+	 * Say nothing about an order line itself any more. The caller saves it.
 	 *
 	 * @param \WC_Order_Item $item Order line.
 	 */
 	public static function clear_line_text( $item ): void {
-		array_map( array( $item, 'delete_meta_data' ), self::LINE_TEXT_META );
+		if ( self::OWN_TEXT_META === self::get_own_text_keys( $item ) ) {
+			self::set_line_text( $item, '', '' ); // Its text is about its parts.
+		} else {
+			array_map( array( $item, 'delete_meta_data' ), self::LINE_TEXT_META );
+		}
 	}
 
 	/**
-	 * Whether an order line has the text of a checkout.
+	 * Where the promise of an order line itself is stored.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 * @return string[] Keys for the availability and the lead time.
+	 */
+	private static function get_own_text_keys( $item ): array {
+		return $item->meta_exists( self::OWN_TEXT_META[0] ) ? self::OWN_TEXT_META : self::LINE_TEXT_META;
+	}
+
+	/**
+	 * What an order line itself was promised, whatever its text says for its parts.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 * @return string[] Availability and lead time, '' for what was not said.
+	 */
+	private static function get_own_text( $item ): array {
+		return array_map( static fn( string $key ): string => (string) $item->get_meta( $key ), self::get_own_text_keys( $item ) );
+	}
+
+	/**
+	 * Save the text of an order line, and what it was promised itself if that is something else. One after the other, so that
+	 * the promise can be read at any moment, also when this process ends in between.
+	 *
+	 * @param \WC_Order_Item $item Order line.
+	 * @param string[]       $own  Its own availability and lead time.
+	 * @param string[]       $text Those that it shows.
+	 */
+	private static function save_line_text( $item, array $own, array $text ): void {
+		$is_same = $own === $text;
+		if ( $is_same && ! $item->meta_exists( self::OWN_TEXT_META[0] ) ) {
+			return;
+		}
+		$save = static function ( array $values ) use ( $item ): void {
+			foreach ( $values as $key => $value ) {
+				if ( null === $value ) {
+					$item->delete_meta_data( $key );
+				} elseif ( ! $item->meta_exists( $key ) || $value !== $item->get_meta( $key ) ) {
+					$item->update_meta_data( $key, $value );
+				}
+			}
+			$item->save_meta_data();
+		};
+		if ( ! $is_same ) {
+			// The availability last: when it is there, these two are used.
+			$save( array( self::OWN_TEXT_META[1] => '' === $own[1] ? null : $own[1], self::OWN_TEXT_META[0] => $own[0] ) );
+		}
+		$save( array_combine( self::LINE_TEXT_META, array_map( static fn( string $value ): ?string => '' === $value ? null : $value, $text ) ) );
+		if ( $is_same ) {
+			$save( array_fill_keys( self::OWN_TEXT_META, null ) );
+		}
+	}
+
+	/**
+	 * Whether anything was said at a checkout about an order line itself.
 	 *
 	 * @param \WC_Order_Item $item Order line.
 	 */
 	public static function has_line_text( $item ): bool {
-		return '' !== (string) $item->get_meta( self::ITEM_META_AVAILABILITY );
+		return '' !== self::get_own_text( $item )[0];
 	}
 
 	/**
 	 * @param \WC_Order_Item $item Order line.
 	 */
 	public static function get_line_lead_time( $item ): string {
-		return trim( (string) $item->get_meta( self::ITEM_META_LEAD_TIME ) );
+		return trim( self::get_own_text( $item )[1] );
 	}
 
 	/**
-	 * Whether the text of an order line says that its units are made to order. For text without a split.
+	 * Whether an order line itself was called made to order. For text without a split.
 	 *
 	 * @param \WC_Order_Item $item Order line.
 	 */
 	public static function is_line_made_to_order( $item ): bool {
-		return '' !== self::get_line_lead_time( $item ) || Settings::get( 'made_to_order_label' ) === $item->get_meta( self::ITEM_META_AVAILABILITY );
+		return '' !== self::get_line_lead_time( $item ) || Settings::get( 'made_to_order_label' ) === self::get_own_text( $item )[0];
 	}
 
 	/**
@@ -688,7 +852,8 @@ final class Plugin {
 	}
 
 	/**
-	 * Flag an order from the promises of its lines, and keep the label it was placed with.
+	 * Flag an order from the promises of its lines, and keep the label it was placed with. For an existing order, the texts of
+	 * its lines follow as well. A new one can still be stopped, and nothing is said about parts then.
 	 *
 	 * @param \WC_Order $order Order.
 	 * @param bool      $new    Whether it was just made from the cart.
@@ -713,6 +878,9 @@ final class Plugin {
 			$order->update_meta_data( self::ORDER_FLAG_META, $promised || $tagged ? 'yes' : 'no' );
 		}
 		$order->save_meta_data();
+		if ( ! $new ) {
+			self::store_order_texts( $order );
+		}
 	}
 
 	/**

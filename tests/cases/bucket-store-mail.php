@@ -1,7 +1,7 @@
 <?php
 /**
  * Another plugin hides the rows of parts from the shopper and lists them in emails to the store. A listed part has no text of
- * its own there: the row of the main item speaks for it, as for the shopper. Both emails about an order are sent in one request.
+ * its own there: the row of the main item speaks for it, as for the shopper, and so it is stored. Both emails about an order are sent in one request.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -23,11 +23,10 @@ foreach ( array( 'html', 'plain' ) as $type ) {
 	foreach ( array( 'new_order', 'customer_processing_order' ) as $mail ) {
 		update_option( "woocommerce_{$mail}_settings", array( 'enabled' => 'yes', 'recipient' => 'admin@example.com', 'email_type' => $type ) );
 	}
-	// The main item, its part, and what is stored on the two lines.
 	foreach ( array(
-		'the part is made'                     => array( $table, $top, array( 'In Stock', 'Made to Order' ) ),
-		'the item is made, its part in stock'  => array( $made_table, $stocked_top, array( 'Made to Order', 'In Stock' ) ),
-	) as $case => list( $main, $part, $stored ) ) {
+		'the part is made'                     => array( $table, $top ),
+		'the item is made, its part in stock'  => array( $made_table, $stocked_top ),
+	) as $case => list( $main, $part ) ) {
 		$shopper = new Shopper();
 		$key     = $shopper->add( $main )['json']['items'][0]['key'];
 		$shopper->store_api( 'POST', "cart/add-item?part_of=$key", array( 'id' => $part->get_id(), 'quantity' => 1 ) );
@@ -35,7 +34,7 @@ foreach ( array( 'html', 'plain' ) as $type ) {
 		$order = Shopper::order_from( $shopper->checkout() );
 
 		$mails = array_map( $parts, array_column( mails(), 'message', 'to' ) );
-		check( "$type, $case: stored", $stored, array_column( line_meta( $order ), 'Availability' ) );
+		check( "$type, $case: stored", array( 'Made to Order' ), array_column( line_meta( $order ), 'Availability' ) );
 		check( "$type, $case: to the store", array( 'Oak Side Table', ...$made, 'Walnut Top' ), $mails['admin@example.com'] ?? null );
 		check( "$type, $case: to the shopper", array( 'Oak Side Table', ...$made ), $mails['shopper@example.com'] ?? null );
 		check( "$type, $case: is it", 'plain' === $type, ! str_contains( mails()[0]['message'], '<td' ) );

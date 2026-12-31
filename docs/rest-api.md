@@ -298,10 +298,10 @@ Lines of items that have their own availability carry these in `line_items[].met
 |---|---|
 | `_cwcc_ready_quantity` | Units promised from the shelf |
 | `_cwcc_made_to_order_quantity` | Units promised as made to order. For a `buckets` item they came from the made-to-order count, even if there were units on the shelf. If you ship them from the shelf, [adjust](#adjust) `stock_quantity` down and `made_to_order_quantity` up by that number. With a `pool`, adjust `stock_quantity` of the variation down and of the product up. |
-| `Availability`, `Production Lead Time` | The text the shopper was shown, for example `1 In Stock, 5 Made to Order` |
+| `Availability`, `Production Lead Time` | The text the shopper was shown, for example `1 In Stock, 5 Made to Order`. The line of an item also speaks for its [hidden parts](orders.md#items-with-hidden-parts), and the lines of these have none. |
 
 - The first two are whole numbers, sent as strings such as `"5"`, that add up to the quantity of the line. They change only when someone edits that quantity. Refunds do not change them, so subtract refunds yourself.
-- Lines without them are ordinary items. There, `Availability` equals the made-to-order label if the product is made to order.
+- Lines without them are ordinary items. There, `Availability` equals the made-to-order label if the product, or a hidden part of it, is made to order.
 - The order meta `_cwcc_has_made_to_order` is `yes` or `no`.
 - An order created through the REST API gets these keys when WooCommerce takes its stock (status `processing`, `on-hold` or `completed`), not when it is created.
-- `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_made_to_order_from`, `_cwcc_product_id` and `_cwcc_units_due` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.
+- `_cwcc_ready_taken`, `_cwcc_made_to_order_taken`, `_cwcc_made_to_order_from`, `_cwcc_product_id`, `_cwcc_units_due`, `_cwcc_own_availability` and `_cwcc_own_lead_time` are the plugin's own bookkeeping. Do not write any `_cwcc_` key on orders.

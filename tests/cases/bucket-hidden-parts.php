@@ -1,7 +1,7 @@
 <?php
 /**
- * Another plugin hides the rows of parts and says which row stands for them. That row then speaks for all of them. Only the
- * display changes: each line of an order keeps its own promise, and the counts are the same.
+ * Another plugin hides the rows of parts and says which row stands for them. That row then speaks for all of them, on pages
+ * and in what is stored. Each line of an order keeps its own promise, and the counts are the same.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -34,6 +34,16 @@ $texts = static function ( string $html ): array {
 };
 /** Just the table with the items. */
 $table = static fn( string $html, string $class ): string => preg_match( '/<(table|tbody)[^>]*(?:class|id)="[^"]*' . $class . '.*?<\/\1>/s', $html, $match ) ? $match[0] : '';
+/** What each line of an order says, and in brackets what it was promised itself if that is stored apart. */
+$stored = static fn( WC_Order $order ): array => array_map(
+	static function ( array $meta ): string {
+		$own = array_key_exists( '_cwcc_own_availability', $meta ) ? ' [' . implode( ', ', array_filter( array( $meta['_cwcc_own_availability'], $meta['_cwcc_own_lead_time'] ?? '' ) ) ) . ']' : '';
+		return implode( ', ', array_filter( array( $meta['Availability'] ?? '', $meta['Production Lead Time'] ?? '' ) ) ) . $own;
+	},
+	line_meta( reload_order( $order ) )
+);
+$is_made_text = 'Made to Order, 2-3 Weeks';
+$text_keys    = array_flip( array( 'Availability', 'Production Lead Time', '_cwcc_own_availability', '_cwcc_own_lead_time' ) );
 $pages = static fn( Shopper $shopper ): array => array(
 	'cart'     => $texts( $table( $shopper->get( '/classic-cart/' )['body'], 'shop_table' ) ),
 	'checkout' => $texts( $table( $shopper->get( '/classic-checkout/' )['body'], 'shop_table' ) ),
@@ -74,13 +84,13 @@ foreach ( array( '', 'yes' ) as $how ) {
 		$mails = array_map( static fn( string $mail ): array => $texts( strstr( strstr( $mail, 'Oak Side Table' ), 'Subtotal', true ) ), array_column( mails(), 'message', 'to' ) );
 		ksort( $mails );
 		check( "$name, $path: mail to the store and to the shopper", array( 'admin@example.com' => $to_store, 'shopper@example.com' => $expected ), $mails );
-		$placed[ $path ][ $how ] = array( line_meta( $order ), $order->get_meta( '_cwcc_has_made_to_order' ), $order->get_meta( '_cwcc_made_to_order_label' ), buckets( $top ) );
+		check( "$name, $path: stored texts", $how ? array( "$is_made_text [In Stock]", " [$is_made_text]", 'In Stock' ) : array( 'In Stock', $is_made_text, 'In Stock' ), $stored( $order ) );
+		$placed[ $path ][ $how ] = array( array_map( static fn( array $meta ): array => array_diff_key( $meta, $text_keys ), line_meta( $order ) ), $order->get_meta( '_cwcc_has_made_to_order' ), $order->get_meta( '_cwcc_made_to_order_label' ), buckets( $top ) );
 	}
 	check( "$name: counts", array( 0, 3 ), buckets( $top ) );
 }
 foreach ( $placed as $path => $results ) {
-	check( "$path: the same is stored with and without the function", $results[''], $results['yes'] );
-	check( "$path: the main line keeps its own text", array( 'In Stock', 'Made to Order' ), array_column( array_slice( $results['yes'][0], 0, 2 ), 'Availability' ) );
+	check( "$path: all but the texts is stored the same with and without the function", $results[''], $results['yes'] );
 }
 
 // The same order in every place that needs the real lines, with and without the function.
@@ -117,7 +127,7 @@ $shopper = $fill( array( $table_main, 1, array( array( $top, 1 ) ) ), array( $mu
 check( 'two rows: cart', array( array( 'Availability: In Stock' ), array(), array( 'Made to Order: 2-3 Weeks', 'Note: Walnut Top: Only 1 available to ship immediately' ), array() ), $cart( $shopper ) );
 $order = Shopper::order_from( $shopper->checkout() );
 check( 'two rows: order page', array( 'Oak Side Table', 'Availability: In Stock', 'Ceramic Mug', 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks' ), $texts( $table( $shopper->get( $order->get_checkout_order_received_url() )['body'], 'order-confirmation-totals__table' ) ) );
-check( 'two rows: stored', array( 'In Stock', 'In Stock', 'In Stock', 'Made to Order' ), array_column( line_meta( $order ), 'Availability' ) );
+check( 'two rows: stored', array( 'In Stock', ' [In Stock]', "$is_made_text [In Stock]", " [$is_made_text]" ), $stored( $order ) );
 
 // Some units of each: counted only as long as the row speaks for itself. Notes name the part, and the same reason comes once.
 $main = bucket_product( 2, 5, array( 'name' => 'Oak Side Table' ) );
@@ -192,7 +202,7 @@ foreach ( array( 'classic', 'blocks' ) as $path ) {
 		set_settings( array( 'lead_time' => '2-3 Weeks' ) );
 		check( "$path, $named: lead time", true, str_contains( $message( $place( $shopper ) ), "The production lead time has changed. $named: Made to Order (2-3 Weeks). Please" ) );
 		$order = Shopper::order_from( $place( $shopper ) );
-		check( "$path, $named: then it is placed", array( 'In Stock', 'Made to Order' ), $order ? array_column( line_meta( $order ), 'Availability' ) : null );
+		check( "$path, $named: then it is placed", $how ? array( "$is_made_text [In Stock]", " [$is_made_text]" ) : array( 'In Stock', $is_made_text ), $order ? $stored( $order ) : null );
 	}
 	$shopper = $open( array( $table_main, 1, array( array( $top, 1 ) ) ), array( $top, 1, array() ) );
 	set_buckets( $top, 0, 5 );
@@ -213,4 +223,124 @@ foreach ( array( '' => 'Walnut Top', 'yes' => 'Oak Side Table (Walnut Top)' ) as
 	check( "$named: too few to pay", true, str_contains( $page, "There are not enough units of “{$named}” for this order. Available: 0." ) );
 }
 delete_option( 'cwcc_test_no_payment' );
+
+// What is stored for the other combinations, for items on the tag and for items with counts.
+$hide();
+$tagged = simple_product( array( 'name' => 'Oak Side Table', 'tagged' => true ) );
+$kinds  = array(
+	'tag'    => array( 'stocked' => $leg, 'made' => $tagged ),
+	'counts' => array( 'stocked' => bucket_product( 90, 0 ), 'made' => bucket_product( 0, 90 ) ),
+);
+foreach ( array( 'classic', 'blocks' ) as $path ) {
+	foreach ( $kinds as $kind => $item ) {
+		foreach ( array(
+			'the part is made'    => array( 'stocked', 'made', array( "$is_made_text [In Stock]", " [$is_made_text]", 'In Stock' ) ),
+			'the item is made'    => array( 'made', 'stocked', array( $is_made_text, ' [In Stock]', 'In Stock' ) ),
+			'all of it is stocked' => array( 'stocked', 'stocked', array( 'In Stock', ' [In Stock]', 'In Stock' ) ),
+		) as $case => list( $a, $b, $texts_of_lines ) ) {
+			$shopper = $fill( array( $item[ $a ], 1, array( array( $item[ $b ], 1 ) ) ), array( $mug, 1, array() ) );
+			check( "$path, $kind, $case: stored", $texts_of_lines, $stored( Shopper::order_from( 'classic' === $path ? $shopper->classic_checkout() : $shopper->checkout() ) ) );
+		}
+	}
+}
+
+// The store edits the part, while the order has its units and while it has none. The main line follows, its own promise stays.
+$api  = static function ( WC_Order $order, array $data ) use ( $credentials ): void {
+	check( 'REST accepts it', 200, rest_api( $credentials, 'PUT', "orders/{$order->get_id()}", $data )['status'] );
+};
+$edit = static fn( WC_Order $order, int $quantity ) => $api( $order, array( 'line_items' => array( array( 'id' => array_keys( reload_order( $order )->get_items() )[1], 'quantity' => $quantity ) ) ) );
+$now  = static fn( WC_Order $order ): array => array( $stored( $order ), reload_order( $order )->get_meta( '_cwcc_has_made_to_order' ), buckets( $top ) );
+foreach ( array( 'processing' => array( 'ready' => array( 1, 5 ), 'made' => array( 0, 4 ), 'text' => '2 In Stock, 1 Made to Order, 2-3 Weeks' ), 'pending' => array( 'ready' => array( 2, 5 ), 'made' => array( 2, 5 ), 'text' => $is_made_text ) ) as $status => $is ) {
+	set_buckets( $top, 2, 5 );
+	$order = Shopper::order_from( $fill( array( $table_main, 1, array( array( $top, 1 ) ) ) )->checkout() );
+	$order->update_status( $status );
+	$ready = array( array( 'In Stock', ' [In Stock]' ), 'no', $is['ready'] );
+	$made  = array( array( "$is_made_text [In Stock]", " [{$is['text']}]" ), 'yes', $is['made'] );
+	check( "$status: placed", $ready, $now( $order ) );
+	$edit( $order, 3 );
+	check( "$status: more of the part", $made, $now( $order ) );
+	$edit( $order, 1 );
+	check( "$status: fewer again", $ready, $now( $order ) );
+	$edit( $order, 3 );
+	$edit( $order, 0 );
+	check( "$status: the part is deleted", array( array( 'In Stock' ), 'no', array( 2, 5 ) ), $now( $order ) );
+}
+set_buckets( $top, 2, 5 );
+$order = Shopper::order_from( $fill( array( $table_main, 1, array( array( $top, 7 ) ) ) )->checkout() );
+check( 'some of each: placed', array( array( "$is_made_text [In Stock]", ' [2 In Stock, 5 Made to Order, 2-3 Weeks]' ), 'yes', array( 0, 0 ) ), $now( $order ) );
+$api( $order, array( 'status' => 'cancelled' ) );
+check( 'some of each: cancelled', array( array( "$is_made_text [In Stock]", ' [2 In Stock, 5 Made to Order, 2-3 Weeks]' ), 'yes', array( 2, 5 ) ), $now( $order ) );
+
+// Both lines in one request: the second is stored in another way since the first was saved.
+foreach ( array( 'part first' => array( 1, 0 ), 'item first' => array( 0, 1 ) ) as $name => $sequence ) {
+	$main = bucket_product( 5, 5, array( 'name' => 'Oak Side Table' ) );
+	set_buckets( $top, 2, 5 );
+	$order = Shopper::order_from( $fill( array( $main, 1, array( array( $top, 1 ) ) ) )->checkout() );
+	$order->update_status( 'pending' );
+	$ids = array_keys( $order->get_items() );
+	$api( $order, array( 'line_items' => array_map( static fn( int $i ): array => array( 'id' => $ids[ $i ], 'quantity' => array( 2, 3 )[ $i ] ), $sequence ) ) );
+	// Once a unit has to be made, all of what is decided after that is made to order.
+	check( "$name: both lines", array( 'part first' === $name ? $is_made_text : "$is_made_text [In Stock]", " [$is_made_text]" ), $stored( $order ) );
+}
+
+// A part on the tag is deleted.
+$order = Shopper::order_from( $fill( array( $table_main, 1, array( array( $tagged, 1 ) ) ) )->classic_checkout() );
+$edit( $order, 0 );
+check( 'a part on the tag is deleted', array( array( 'In Stock' ), 'no' ), array_slice( $now( $order ), 0, 2 ) );
+
+// An order that was stored before the main line spoke for its parts: it shows the same, and a cancellation changes no text.
+$hide( '' );
+set_buckets( $top, 0, 5 );
+$shopper = $fill( array( $table_main, 1, array( array( $top, 1 ) ) ) );
+$order   = Shopper::order_from( $shopper->checkout() );
+$hide();
+$made_lines = array( 'Availability: Made to Order', 'Production Lead Time: 2-3 Weeks' );
+check( 'older order: page', array( 'Oak Side Table', ...$made_lines ), $texts( $table( $shopper->get( $order->get_checkout_order_received_url() )['body'], 'order-confirmation-totals__table' ) ) );
+$api( $order, array( 'status' => 'completed' ) );
+check( 'older order: completed', array( array( 'In Stock', $is_made_text ), 'yes', array( 0, 4 ) ), $now( $order ) );
+$api( $order, array( 'status' => 'cancelled' ) );
+check( 'older order: cancelled', array( array( 'In Stock', $is_made_text ), 'yes', array( 0, 5 ) ), $now( $order ) );
+
+// The main item is on the tag and was called in stock. It gets counts before the order is paid: the text for its part does not
+// make its own unit one that has to be made.
+update_option( 'cwcc_test_no_payment', 'yes' );
+foreach ( array( 'older order' => array( '', '' ), 'older order, paid now' => array( '', 'yes' ), 'order' => array( 'yes', 'yes' ) ) as $name => list( $at_checkout, $at_payment ) ) {
+	$main = simple_product( array( 'name' => 'Oak Side Table' ) );
+	$hide( $at_checkout );
+	set_buckets( $top, 0, 5 );
+	$shopper = $fill( array( $main, 1, array( array( $top, 1 ) ) ) );
+	$shopper->classic_checkout();
+	$order = wc_get_orders( array( 'limit' => 1, 'orderby' => 'id' ) )[0];
+	$hide( $at_payment );
+	$main->set_manage_stock( true );
+	$main->save();
+	set_buckets( $main, 5, 5 );
+	delete_option( 'cwcc_test_no_payment' );
+	reset_mail();
+	sleep( 1 ); // WooCommerce refuses to hold the same units twice in one second.
+	$shopper->pay( $order->get_checkout_payment_url() );
+	update_option( 'cwcc_test_no_payment', 'yes' );
+	check( "$name: paid later", array( 'processing', $at_payment ? array( "$is_made_text [In Stock]", " [$is_made_text]" ) : array( 'In Stock', $is_made_text ), array( 4, 5 ), array( 0, 4 ) ), array( reload_order( $order )->get_status(), $stored( $order ), buckets( $main ), buckets( $top ) ) );
+	if ( $at_payment ) {
+		check( "$name: mail", array( array( 'Oak Side Table', ...$made_lines, 'Walnut Top' ), array( 'Oak Side Table', ...$made_lines ) ), array_map( static fn( string $mail ): array => $texts( strstr( strstr( $mail, 'Oak Side Table' ), 'Subtotal', true ) ), array_values( array_column( mails(), 'message', 'to' ) ) ) );
+	}
+	reload_order( $order )->update_status( 'cancelled' );
+	check( "$name: cancelled", array( array( 5, 5 ), array( 0, 5 ) ), array( buckets( $main ), buckets( $top ) ) );
+}
+
+// The payment failed, and WooCommerce uses the lines again when the same cart is ordered once more. An attempt that stops leaves
+// each line with its own text.
+set_buckets( $top, 0, 5 );
+$shopper = $fill( array( $table_main, 1, array( array( $top, 1 ) ) ) );
+$shopper->cart();
+$shopper->checkout();
+$order = wc_get_orders( array( 'limit' => 1, 'orderby' => 'id' ) )[0];
+check( 'block, payment failed', array( "$is_made_text [In Stock]", " [$is_made_text]" ), $stored( $order ) );
+set_settings( array( 'lead_time' => '9 Months' ) );
+$response = $shopper->checkout();
+check( 'block, stopped', array( true, array( 'In Stock', 'Made to Order, 9 Months' ) ), array( str_contains( $message( $response ), 'The production lead time has changed' ), $stored( $order ) ) );
+delete_option( 'cwcc_test_no_payment' );
+$shopper->cart();
+$again = Shopper::order_from( $shopper->checkout() );
+check( 'block, placed', array( $order->get_id(), array( 'Made to Order, 9 Months [In Stock]', ' [Made to Order, 9 Months]' ), array( 0, 4 ) ), array( $again?->get_id(), $stored( $order ), buckets( $top ) ) );
 $hide( '' );

@@ -22,13 +22,14 @@ An order line or an order whose units cannot be returned at that moment cannot b
 
 | Where | Field | Value |
 |---|---|---|
-| Each order item | `Availability` | The made-to-order label, the in-stock value, or both with counts, such as `1 In Stock, 5 Made to Order` |
+| Each order item, except [hidden parts](#items-with-hidden-parts) | `Availability` | The made-to-order label, the in-stock value, or both with counts, such as `1 In Stock, 5 Made to Order` |
 | Made-to-order items, when a lead time is set | `Production Lead Time` | The lead time as text |
 | Items with their own availability | `_cwcc_ready_quantity`, `_cwcc_made_to_order_quantity` | Units promised from stock and made to order |
 | Items set to In stock first, then made to order, once stock is taken | `_cwcc_ready_taken`, `_cwcc_made_to_order_taken` | Units the line holds from each count. Bookkeeping: do not edit. |
 | Items that share [one number of units that can be made](availability.md#one-number-for-all-variations) | `_cwcc_made_to_order_from` | The product whose number the made-to-order units came from. Bookkeeping: do not edit. |
 | Items with their own availability | `_cwcc_product_id` | The product or variation that these values are about. Bookkeeping: do not edit. |
 | Items whose units could not be taken or returned at once | `_cwcc_units_due` | What still has to be done, `-` when it is done. Bookkeeping: do not edit. |
+| [Hidden parts, and items that speak for one](#items-with-hidden-parts) | `_cwcc_own_availability`, `_cwcc_own_lead_time` | What this line itself was promised. Bookkeeping: do not edit. |
 | The order | `_cwcc_has_made_to_order` | `yes` or `no` |
 | Orders with made-to-order units of items with their own availability | `_cwcc_made_to_order_label` | The made-to-order label at that time |
 
@@ -42,6 +43,17 @@ These are copies. After the order is placed:
 - editing the quantity of a line with its own availability on the order screen updates that line's counts and text;
 - putting another product or variation on a line, for example through the REST API, returns the units to the old item, takes new ones, and updates the line's counts and text;
 - the wording, colors and on/off switches of the notices always come from the current settings, also for old orders. Only the made-to-order label is kept, for orders that have `_cwcc_made_to_order_label`.
+
+### Items with hidden parts
+
+Another plugin can sell an item with [parts in rows of their own](storefront.md#items-with-parts-in-rows-of-their-own) and hide these rows. The order then has a line for the item and one for each part, and packing slips, exports and other systems find the same text on them that the customer sees:
+
+- The line of the item has `Availability` and `Production Lead Time` for itself and its hidden parts. If a part is made to order, so is the item.
+- The lines of the hidden parts have neither.
+
+What each of these lines was promised itself stays on it in `_cwcc_own_availability` and `_cwcc_own_lead_time`, wherever that is not what `Availability` says. Units are counted by that. When you change or delete the line of a part, the line of the item follows.
+
+Orders that were placed with version 1.3.0 or older have `Availability` on every line. They show the same as before, and get the new form when they are paid, or when something in them is edited or deleted.
 
 ## REST API and webhooks
 
